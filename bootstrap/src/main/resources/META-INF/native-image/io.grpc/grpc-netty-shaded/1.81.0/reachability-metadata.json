@@ -12,7 +12,7 @@
     {"condition": {"typeReached": "io.grpc.netty.shaded.io.grpc.netty.Utils"}, "type": "io.grpc.netty.shaded.io.netty.bootstrap.ServerBootstrap$1"},
     {"condition": {"typeReached": "io.grpc.netty.shaded.io.grpc.netty.Utils"}, "type": "io.grpc.netty.shaded.io.netty.bootstrap.ServerBootstrap$ServerBootstrapAcceptor"},
     {"condition": {"typeReached": "io.grpc.netty.shaded.io.grpc.netty.Utils"}, "type": "io.grpc.netty.shaded.io.netty.channel.AbstractChannelHandlerContext"},
-    {"condition": {"typeReached": "io.grpc.netty.shaded.io.grpc.netty.Utils"}, "jniAccessible": true, "type": "io.grpc.netty.shaded.io.netty.channel.ChannelException"},
+    {"condition": {"typeReached": "io.grpc.netty.shaded.io.grpc.netty.Utils"}, "jniAccessible": true, "methods": [{"name": "<init>", "parameterTypes": ["java.lang.String"]}], "type": "io.grpc.netty.shaded.io.netty.channel.ChannelException"},
     {"condition": {"typeReached": "io.grpc.netty.shaded.io.grpc.netty.Utils"}, "type": "io.grpc.netty.shaded.io.netty.channel.ChannelOutboundBuffer"},
     {"condition": {"typeReached": "io.grpc.netty.shaded.io.grpc.netty.Utils"}, "type": "io.grpc.netty.shaded.io.netty.channel.DefaultChannelConfig"},
     {"condition": {"typeReached": "io.grpc.netty.shaded.io.grpc.netty.Utils"}, "type": "io.grpc.netty.shaded.io.netty.channel.DefaultChannelPipeline"},
