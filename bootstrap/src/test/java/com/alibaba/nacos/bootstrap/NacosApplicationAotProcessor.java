@@ -51,6 +51,7 @@ import java.util.Properties;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 /**
@@ -64,7 +65,12 @@ public final class NacosApplicationAotProcessor {
     private static final List<String> PHASES = List.of("core", "web", "console", "ai-registry");
     
     public static void main(String[] args) throws Exception {
-        Path output = Path.of(args[0]);
+        generate(Path.of(args[0]), context -> {
+        });
+    }
+    
+    static void generate(Path output, Consumer<ConfigurableApplicationContext> configureContext)
+        throws Exception {
         System.setProperty(AbstractAotProcessor.AOT_PROCESSING, "true");
         DeploymentType deployment =
             DeploymentType.getType(System.getProperty("nacos.deployment.type", "merged"));
@@ -74,7 +80,8 @@ public final class NacosApplicationAotProcessor {
         try {
             if (deployment == DeploymentType.CONSOLE) {
                 GenericApplicationContext console =
-                    capture("console", new SpringApplicationBuilder(NacosConsole.class));
+                    capture("console", new SpringApplicationBuilder(NacosConsole.class),
+                        configureContext);
                 contexts.add(console);
                 initializers.putAll(
                     NacosAotManifest.snapshot(console.getEnvironment(), console.getClassLoader()));
@@ -83,7 +90,7 @@ public final class NacosApplicationAotProcessor {
             } else if (deployment == DeploymentType.SERVER || deployment == DeploymentType.MERGED) {
                 GenericApplicationContext core =
                     capture("core", new SpringApplicationBuilder(NacosServerBasicApplication.class)
-                        .web(WebApplicationType.NONE));
+                        .web(WebApplicationType.NONE), configureContext);
                 contexts.add(core);
                 initializers.putAll(
                     NacosAotManifest.snapshot(core.getEnvironment(), core.getClassLoader()));
@@ -91,14 +98,16 @@ public final class NacosApplicationAotProcessor {
                     new PhaseProcessor(NacosServerBasicApplication.class, output, "core")
                         .generate(core));
                 GenericApplicationContext web = capture("web",
-                    new SpringApplicationBuilder(NacosServerWebApplication.class).parent(core));
+                    new SpringApplicationBuilder(NacosServerWebApplication.class).parent(core),
+                    configureContext);
                 contexts.add(web);
                 initializers.setProperty("web",
                     new PhaseProcessor(NacosServerWebApplication.class, output, "web")
                         .generate(web));
                 if (deployment == DeploymentType.MERGED) {
                     GenericApplicationContext console = capture("console",
-                        new SpringApplicationBuilder(NacosConsole.class).parent(core));
+                        new SpringApplicationBuilder(NacosConsole.class).parent(core),
+                        configureContext);
                     contexts.add(console);
                     initializers.setProperty("console",
                         new PhaseProcessor(NacosConsole.class, output, "console")
@@ -106,7 +115,8 @@ public final class NacosApplicationAotProcessor {
                 }
                 if (NacosAotManifest.hasAiRegistry(core.getEnvironment())) {
                     GenericApplicationContext registry = capture("ai-registry",
-                        new SpringApplicationBuilder(NacosAiRegistry.class).parent(core));
+                        new SpringApplicationBuilder(NacosAiRegistry.class).parent(core),
+                        configureContext);
                     contexts.add(registry);
                     initializers.setProperty("ai-registry",
                         new PhaseProcessor(NacosAiRegistry.class, output, "aiRegistry")
@@ -212,7 +222,8 @@ public final class NacosApplicationAotProcessor {
     }
     
     private static GenericApplicationContext capture(String phase,
-        SpringApplicationBuilder builder) {
+        SpringApplicationBuilder builder,
+        Consumer<ConfigurableApplicationContext> configureContext) {
         NacosStartUpManager.start(phase);
         try {
             SpringApplication.withHook(
@@ -224,7 +235,10 @@ public final class NacosApplicationAotProcessor {
                     }
                 }, () -> builder.run());
         } catch (SpringApplication.AbandonedRunException captured) {
-            return (GenericApplicationContext) captured.getApplicationContext();
+            GenericApplicationContext context =
+                (GenericApplicationContext) captured.getApplicationContext();
+            configureContext.accept(context);
+            return context;
         }
         throw new IllegalStateException("Build-time context was unexpectedly refreshed");
     }

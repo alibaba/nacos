@@ -16,6 +16,13 @@
 
 package com.alibaba.nacos.bootstrap;
 
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.jdbc.EmbeddedDatabaseConnection;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.core.env.MapPropertySource;
+
 import javax.tools.JavaCompiler;
 import javax.tools.StandardJavaFileManager;
 import javax.tools.ToolProvider;
@@ -27,7 +34,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 import java.util.stream.Stream;
 
@@ -35,6 +44,8 @@ import java.util.stream.Stream;
  * Forked Maven build helper. Never packaged into the application or Native runtime classpath.
  */
 public final class NacosNativeBuild {
+    
+    private static final String AUTO_CONFIGURATION_EXCLUSIONS = "spring.autoconfigure.exclude";
     
     private NacosNativeBuild() {
     }
@@ -52,13 +63,14 @@ public final class NacosNativeBuild {
         }
         Path output = Path.of(args[0]);
         Path generated = output.resolve("aot");
-        NacosApplicationAotProcessor.main(new String[] {generated.toString()});
+        boolean derby = Boolean.getBoolean("nacos.native.derby.experimental");
+        NacosApplicationAotProcessor.generate(generated,
+            context -> configureDatasourceAutoConfiguration(context, derby));
         Properties manifest = new Properties();
         try (InputStream input = Files.newInputStream(generated.resolve("resources/")
             .resolve(NacosAotInitializer.INDEX))) {
             manifest.load(input);
         }
-        boolean derby = Boolean.getBoolean("nacos.native.derby.experimental");
         validateCapabilities(manifest, derby);
         Files.writeString(output.resolve("options.args"),
             derby ? Files.readString(Path.of(args[2]))
@@ -80,6 +92,26 @@ public final class NacosNativeBuild {
         try (OutputStream stream = Files.newOutputStream(output.resolve("build.properties"))) {
             build.store(stream, "Native build platform");
         }
+    }
+    
+    static void configureDatasourceAutoConfiguration(ConfigurableApplicationContext context,
+        boolean experimentalDerby) {
+        Binder binder = Binder.get(context.getEnvironment());
+        if (experimentalDerby
+            || EmbeddedDatabaseConnection
+                .get(context.getClassLoader()) != EmbeddedDatabaseConnection.NONE
+            || binder.bind("spring.datasource", Bindable.mapOf(String.class, Object.class))
+                .isBound()) {
+            return;
+        }
+        // Nacos manages its own pools. Without a configured or embedded Spring datasource,
+        // Boot's fallback pool cannot determine a JDBC URL or driver at Native startup.
+        var exclusions = new LinkedHashSet<>(binder.bind(AUTO_CONFIGURATION_EXCLUSIONS,
+            Bindable.listOf(String.class)).orElse(List.of()));
+        exclusions.add(DataSourceAutoConfiguration.class.getName());
+        context.getEnvironment().getPropertySources().addFirst(new MapPropertySource(
+            "nacosNativeDatasource",
+            Map.of(AUTO_CONFIGURATION_EXCLUSIONS, exclusions.toArray(String[]::new))));
     }
     
     static void writeClasspath(Path file, String classpath) throws IOException {

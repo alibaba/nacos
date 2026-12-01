@@ -22,16 +22,26 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
+import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
+import org.springframework.boot.context.properties.bind.Bindable;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
+import javax.sql.DataSource;
 import javax.tools.ToolProvider;
 import java.io.InputStream;
 
 import java.net.URLClassLoader;
 import java.io.File;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -39,11 +49,101 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 
 class NacosNativeBuildTest {
     
     @TempDir
     Path temporary;
+    
+    @Test
+    void shouldOmitUnconfiguredSpringPoolWithoutAnEmbeddedDriver() {
+        assertDatasourceBeans(Map.of(), false, false, false);
+    }
+    
+    @Test
+    void shouldKeepExplicitSpringDatasourceConfiguration() {
+        assertDatasourceBeans(Map.of("spring.datasource.url", "jdbc:mysql://localhost/nacos"),
+            false, false, true);
+    }
+    
+    @Test
+    void shouldKeepPluginDatasourceBean() {
+        assertDatasourceBeans(Map.of(), false, true, false);
+    }
+    
+    @Test
+    void shouldKeepSpringDatasourceConfigurationForExperimentalDerby() {
+        assertDatasourceBeans(Map.of(), true, false, true);
+    }
+    
+    @Test
+    void shouldKeepExistingAutoConfigurationExclusions() {
+        try (AnnotationConfigApplicationContext context = newContextWithoutEmbeddedDrivers(
+            Map.of("spring.autoconfigure.exclude[0]", "com.example.ExistingAutoConfiguration"))) {
+            NacosNativeBuild.configureDatasourceAutoConfiguration(context, false);
+            List<String> exclusions = Binder.get(context.getEnvironment())
+                .bind("spring.autoconfigure.exclude", Bindable.listOf(String.class)).get();
+            assertEquals(List.of("com.example.ExistingAutoConfiguration",
+                DataSourceAutoConfiguration.class.getName()), exclusions);
+        }
+        try (AnnotationConfigApplicationContext context = newContextWithoutEmbeddedDrivers(
+            Map.of("spring.autoconfigure.exclude[0]",
+                DataSourceAutoConfiguration.class.getName()))) {
+            NacosNativeBuild.configureDatasourceAutoConfiguration(context, false);
+            List<String> exclusions = Binder.get(context.getEnvironment())
+                .bind("spring.autoconfigure.exclude", Bindable.listOf(String.class)).get();
+            assertEquals(List.of(DataSourceAutoConfiguration.class.getName()), exclusions);
+        }
+        assertDatasourceBeans(Map.of("spring.autoconfigure.exclude[0]",
+            DataSourceAutoConfiguration.class.getName()), false, false, false);
+    }
+    
+    private AnnotationConfigApplicationContext newContextWithoutEmbeddedDrivers(
+        Map<String, Object> properties) {
+        AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext();
+        context.setClassLoader(new ClassLoader(getClass().getClassLoader()) {
+            
+            @Override
+            protected Class<?> loadClass(String name, boolean resolve)
+                throws ClassNotFoundException {
+                if (name.startsWith("org.apache.derby.") || name.startsWith("org.h2.")
+                    || name.startsWith("org.hsqldb.")) {
+                    throw new ClassNotFoundException(name);
+                }
+                return super.loadClass(name, resolve);
+            }
+        });
+        context.getEnvironment().getPropertySources()
+            .addFirst(new MapPropertySource("test", properties));
+        return context;
+    }
+    
+    private void assertDatasourceBeans(Map<String, Object> properties, boolean experimentalDerby,
+        boolean plugin, boolean springPool) {
+        try (AnnotationConfigApplicationContext context =
+            newContextWithoutEmbeddedDrivers(properties)) {
+            if (plugin) {
+                context.registerBean("pluginDatasource", DataSource.class,
+                    () -> new DriverManagerDataSource());
+            }
+            context.register(SpringDatasourceConfiguration.class);
+            NacosNativeBuild.configureDatasourceAutoConfiguration(context, experimentalDerby);
+            context.addBeanFactoryPostProcessor(factory -> {
+                if (factory.containsBeanDefinition("dataSource")) {
+                    factory.getBeanDefinition("dataSource").setLazyInit(true);
+                }
+            });
+            context.refresh();
+            assertEquals(springPool, context.containsBeanDefinition("dataSource"));
+            assertEquals(plugin, context.containsBeanDefinition("pluginDatasource"));
+        }
+    }
+    
+    @ImportAutoConfiguration(DataSourceAutoConfiguration.class)
+    static class SpringDatasourceConfiguration {
+    }
     
     @Test
     void shouldCompileAndLoadGeneratedSourcesWithCopiedResources() throws Exception {
@@ -119,8 +219,7 @@ class NacosNativeBuildTest {
                 Boolean.toString(experimentalDerby));
             NacosNativeBuild.main(new String[] {output.toString(), application.toString(),
                 derbyOptions.toString()});
-            processor.verify(() -> NacosApplicationAotProcessor.main(
-                new String[] {generated.toString()}));
+            processor.verify(() -> NacosApplicationAotProcessor.generate(eq(generated), any()));
             Path classes = output.resolve("classes");
             assertTrue(Files.isRegularFile(classes.resolve("example/Core.class")));
             assertEquals("application resource",

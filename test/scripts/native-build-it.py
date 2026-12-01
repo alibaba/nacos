@@ -37,6 +37,10 @@ def properties(path):
                 if "=" in line and not line.startswith("#"))
 
 
+def has_spring_datasource(native):
+    return any((native / "aot").rglob("DataSourceConfiguration__*BeanDefinitions.java"))
+
+
 def check_launcher(root, work):
     home = work / "launcher with spaces"
     for name in ("bin", "target", "conf"):
@@ -144,6 +148,7 @@ def main():
         assert all(key in manifest for key in ("core", "web", "console", "ai-registry"))
         assert manifest["deployment"] == "MERGED" and manifest["datasource"] == "derby"
         assert "RuntimeClassLoading" in (native / "options.args").read_text()
+        assert has_spring_datasource(native), "Experimental Derby must retain Spring's datasource"
         runtime = shlex.split((native / "classpath.args").read_text())[1]
         assert not any(part in runtime for part in ("test-classes", "tool-classes", "/junit/", "/mockito/"))
         assert list((native / "classes").rglob("*__CoreApplicationContextInitializer.class"))
@@ -175,6 +180,7 @@ def main():
         assert "sample.CustomDialect" in manifest["spi.com.alibaba.nacos.plugin.datasource.dialect.DatabaseDialect"]
         assert str(plugin) in shlex.split((native / "classpath.args").read_text())[1].split(os.pathsep)
         assert "RuntimeClassLoading" not in (native / "options.args").read_text()
+        assert not has_spring_datasource(native), "MySQL must not generate an unconfigured Spring pool"
         # The Native profile selects its plugins one by one: the MySQL and PostgreSQL datasources with
         # their drivers and the default auth and control plugins. The AI plugins, LDAP, OIDC, Oracle and
         # Derby are not on the classpath. Each JAR is matched by its file name, so that a dialect plugin
@@ -195,6 +201,7 @@ def main():
         assert "core" not in manifest and "web" not in manifest
         assert not (native / "aot/core").exists() and not (native / "aot/web").exists()
         assert not list((native / "classes").rglob("*__CoreApplicationContextInitializer.class"))
+        assert not has_spring_datasource(native), "PostgreSQL console must not generate a Spring pool"
         run("derby-opt-in-required", common + [configuration("derby", "derby", True),
             "-Dnacos.native.standalone=true", derby_plugins], "Embedded Derby Native requires")
         release = ["-pl", "distribution", "package"]
