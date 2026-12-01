@@ -64,17 +64,20 @@ import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -652,6 +655,14 @@ public class AiServiceJavaSdkITCase extends JavaSdkBaseITCase {
         SkillInfo byLabel = aiService.skill().getSkillInfoByLabel(skillName, "stable");
         assertEquals("1.0.0", byLabel.getVersion());
         assertNull(byLabel.getFrontMatter());
+        
+        // Description and update time are resource-level, so equality must keep the resolved
+        // version: deduplication has to retain latest (2.0.0) and the anchored 1.0.0 separately,
+        // while two queries that resolve to the same version stay interchangeable.
+        assertNotEquals(latest, byVersion);
+        assertEquals(byVersion, byLabel);
+        Set<SkillInfo> distinctVersions = new HashSet<>(Arrays.asList(latest, byVersion, byLabel));
+        assertEquals(2, distinctVersions.size());
     }
 
     @Test

@@ -17,6 +17,7 @@
 package com.alibaba.nacos.api.ai.model.skills;
 
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Runtime Skill metadata returned by the client Skill query API.
@@ -27,6 +28,9 @@ import java.util.Map;
  * are resource-level values; {@link #version} is the resolved online version token, and
  * {@link #frontMatter} is the display-version projection and is null when the resolved version is
  * not the display version.</p>
+ *
+ * <p>Equality covers the inherited basic fields and every runtime metadata field, so two objects
+ * describing different resolved versions never compare equal.</p>
  *
  * @author nacos
  * @since 3.3.1
@@ -98,5 +102,29 @@ public class SkillInfo extends SkillBasicInfo {
     
     public void setFrontMatterTruncated(Boolean frontMatterTruncated) {
         this.frontMatterTruncated = frontMatterTruncated;
+    }
+    
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (o == null || getClass() != o.getClass()) {
+            return false;
+        }
+        if (!super.equals(o)) {
+            return false;
+        }
+        SkillInfo that = (SkillInfo) o;
+        return enable == that.enable && Objects.equals(version, that.version)
+            && Objects.equals(labels, that.labels)
+            && Objects.equals(frontMatter, that.frontMatter)
+            && Objects.equals(frontMatterTruncated, that.frontMatterTruncated);
+    }
+    
+    @Override
+    public int hashCode() {
+        return Objects.hash(super.hashCode(), version, enable, labels, frontMatter,
+            frontMatterTruncated);
     }
 }

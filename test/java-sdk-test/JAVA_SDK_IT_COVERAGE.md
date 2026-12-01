@@ -282,6 +282,9 @@ additive SDK entry points: `getSkillInfo` resolves latest, `getSkillInfoByVersio
 returns the anchored token, and `getSkillInfoByLabel` resolves the label. Metadata
 assertions cover name, description, enable state, label mapping, and the
 display-version frontmatter projection (null for a non-display version). The
+same test also asserts object equality: the two resolved versions stay distinct
+in a `HashSet` even though description and update time are resource-level, while
+two queries that resolve to the same version compare equal. The
 missing-resource test asserts a controlled `NacosException`; the invalid-parameter
 test covers blank skill names and a blank label. The change is additive: existing
 download/subscription returns, listener callbacks, and exception contracts are
