@@ -116,7 +116,8 @@ public class McpRegistryAdaptorOpenApiITCase extends AiAdminApiBaseITCase {
         String mcpName = "oit-mcpreg-v01-" + suffix;
         String version = "1.0.0";
         
-        JsonNode created = postFormOk(ADMIN_MCP_PATH, directEndpointMcpForm(mcpName, version, suffix));
+        JsonNode created = postFormOk(ADMIN_MCP_PATH,
+                directEndpointMcpForm(mcpName, version, suffix, "http", "mcp-sse"));
         String mcpId = created.get("data").asText();
         assertFalse(mcpId.isBlank(), created.toString());
         addCleanup(() -> deleteMcpServerQuietly(mcpName, mcpId));

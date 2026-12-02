@@ -102,8 +102,9 @@ Nacos 鉴权信息。
 `/v0.1` 稳定前缀下：`/v0.1/servers`、`/v0.1/servers/{name}/versions` 和
 `/v0.1/servers/{serverName}/versions/{version}` 是同一 handler 的别名，返回完全相同的
 响应。`/v0` 仍是开发前缀，生产消费者应使用 `/v0.1`。上游的单 server 端点
-（`GET /v0/servers/{serverName}`，上游已移除并由 `/versions/latest` 替代）有意不做映射；
-`latest` 已通过版本详情端点解析。
+（`GET /v0/servers/{serverName}`，上游已移除并由 `/versions/latest` 替代）有意不做映射。
+与 `/v0` 一致，`/v0.1` 会将 `{version}` 路径参数原样透传给底层 MCP service（适配器当前未实现字面量
+`latest` 的版本解析）。
 
 响应模型遵循 MCP Registry 风格的 server list 和 server response 对象。Nacos 将 MCP
 metadata、version、packages、icons、website、repository、tools 和 endpoints 映射到

@@ -124,8 +124,9 @@ introduced by the official MCP Registry API changelog (2025-10-17): `/v0.1/serve
 are aliases of the same handlers and return identical responses. `/v0` remains the
 development prefix; production consumers should use `/v0.1`. The upstream single-server
 endpoint (`GET /v0/servers/{serverName}`, removed upstream in favor of
-`/versions/latest`) is intentionally not mapped; `latest` already resolves through the
-version detail endpoint.
+`/versions/latest`) is intentionally not mapped. Like `/v0`, `/v0.1` forwards the
+`{version}` path parameter unchanged to the underlying MCP service (literal `latest`
+translation is not currently implemented in the adaptor).
 
 The response model follows the MCP Registry-style server list and server
 response objects. Nacos maps MCP metadata, version information, packages,

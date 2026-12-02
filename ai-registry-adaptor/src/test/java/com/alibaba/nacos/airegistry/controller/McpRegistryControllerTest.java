@@ -676,7 +676,7 @@ class McpRegistryControllerTest {
     }
     
     /**
-     * Test GET /v0.1/servers/{serverName}/versions/latest - stable prefix resolves `latest`.
+     * Test GET /v0.1/servers/{serverName}/versions/latest - stable prefix forwards version parameter to service.
      */
     @Test
     void testGetVersionedServerV01StablePrefixLatest() throws Exception {
