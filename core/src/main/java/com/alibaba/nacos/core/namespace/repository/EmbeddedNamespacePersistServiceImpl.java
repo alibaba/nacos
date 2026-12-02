@@ -34,6 +34,7 @@ import com.alibaba.nacos.sys.env.EnvUtil;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Service;
 
+import java.sql.Timestamp;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -81,8 +82,10 @@ public class EmbeddedNamespacePersistServiceImpl implements NamespacePersistServ
         final String sql = tenantInfoMapper.insert(Arrays
             .asList("kp", "tenant_id", "tenant_name", "tenant_desc", "create_source", "gmt_create",
                 "gmt_modified"));
+        Timestamp timestamp = new Timestamp(time);
         final Object[] args =
-            new Object[] {kp, tenantId, tenantName, tenantDesc, createResource, time, time};
+            new Object[] {kp, tenantId, tenantName, tenantDesc, createResource, timestamp,
+                timestamp};
         
         EmbeddedStorageContextHolder.addSqlContext(sql, args);
         

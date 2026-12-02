@@ -34,6 +34,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.sql.Timestamp;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -75,11 +76,12 @@ public class ExternalNamespacePersistServiceImpl implements NamespacePersistServ
         try {
             TenantInfoMapper tenantInfoMapper = mapperManager
                 .findMapper(dataSourceService.getDataSourceType(), TableConstant.TENANT_INFO);
+            Timestamp timestamp = new Timestamp(time);
             jt.update(tenantInfoMapper.insert(Arrays
                 .asList("kp", "tenant_id", "tenant_name", "tenant_desc", "create_source",
                     "gmt_create",
                     "gmt_modified")),
-                kp, tenantId, tenantName, tenantDesc, createResource, time, time);
+                kp, tenantId, tenantName, tenantDesc, createResource, timestamp, timestamp);
         } catch (DataAccessException e) {
             Loggers.CLUSTER.error("[db-error] " + e, e);
             throw e;
