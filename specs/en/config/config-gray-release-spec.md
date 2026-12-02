@@ -68,12 +68,22 @@ gray selector is provided.
 Gray publish must:
 
 - validate rule type, version, expression, and priority;
+- validate `grayName` charset and length before writing, rejecting an over-length
+  value with a `400` parameter-validation error. The length limit is the
+  `config_info_gray.gray_name` column width (`128`), not the v1 tag limit (`16`):
+  a tag grayName is `tag_{tag}`, so a maximum-length v1 tag produces a `20`
+  character grayName that must remain publishable and loadable;
 - enforce the maximum gray-version count, default `10` through
   `nacos.config.gray.version.max.count`;
 - persist gray content and rule metadata;
 - publish a Config change event with the affected `grayName`, following the
   [Event Dispatch And NotifyCenter Spec](../design/foundation-event-dispatch-spec.md);
 - record persistence trace with a gray-specific event type.
+
+The dump disk-path validation uses the same `grayName` limit, so every persisted
+gray record stays loadable on restart. A rejected `grayName` is reported as
+`grayName`, not as another identity field, following the
+[Config Consistency, Dump, And Visibility Spec](config-consistency-dump-visibility-spec.md).
 
 Deleting a gray variant removes only that variant and not the formal config.
 

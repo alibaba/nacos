@@ -265,6 +265,43 @@ class ConfigRawDiskServiceTest {
     }
     
     @Test
+    void testSaveGrayAcceptsTagPrefixedGrayName() throws IOException {
+        String grayName = "tag_" + "t".repeat(16);
+        try (MockedStatic<EnvUtil> envUtilMock = Mockito.mockStatic(EnvUtil.class)) {
+            envUtilMock.when(EnvUtil::getNacosHome).thenReturn(tempDir.getAbsolutePath());
+            ConfigRawDiskService service = new ConfigRawDiskService();
+            service.saveGrayToDisk("dataId", "group", "tenant", grayName, "gray content");
+            assertEquals("gray content",
+                service.getGrayContent("dataId", "group", "tenant", grayName));
+        }
+    }
+    
+    @Test
+    void testSaveGrayAcceptsColumnWidthGrayName() throws IOException {
+        String grayName = "k".repeat(128);
+        try (MockedStatic<EnvUtil> envUtilMock = Mockito.mockStatic(EnvUtil.class)) {
+            envUtilMock.when(EnvUtil::getNacosHome).thenReturn(tempDir.getAbsolutePath());
+            ConfigRawDiskService service = new ConfigRawDiskService();
+            service.saveGrayToDisk("dataId", "group", "tenant", grayName, "gray content");
+            assertEquals("gray content",
+                service.getGrayContent("dataId", "group", "tenant", grayName));
+        }
+    }
+    
+    @Test
+    void testSaveGrayRejectsOverLengthGrayNameNamingGrayName() {
+        String grayName = "k".repeat(129);
+        try (MockedStatic<EnvUtil> envUtilMock = Mockito.mockStatic(EnvUtil.class)) {
+            envUtilMock.when(EnvUtil::getNacosHome).thenReturn(tempDir.getAbsolutePath());
+            ConfigRawDiskService service = new ConfigRawDiskService();
+            NacosRuntimeException exception = assertThrows(NacosRuntimeException.class,
+                () -> service.saveGrayToDisk("dataId", "group", "tenant", grayName,
+                    "gray content"));
+            assertTrue(exception.getMessage().contains("grayName="), exception.getMessage());
+        }
+    }
+    
+    @Test
     void testRemoveConfigInfo() throws IOException {
         try (MockedStatic<EnvUtil> envUtilMock = Mockito.mockStatic(EnvUtil.class)) {
             envUtilMock.when(EnvUtil::getNacosHome).thenReturn(tempDir.getAbsolutePath());

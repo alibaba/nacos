@@ -84,12 +84,13 @@ public class ConfigRawDiskService implements ConfigDiskService {
     private static File targetGrayFile(String dataId, String group, String tenant,
         String grayName) {
         try {
-            ParamUtils.checkParam(grayName);
+            ParamUtils.checkGrayName(grayName);
+        } catch (Exception e) {
+            throw invalidParameterException("grayName", grayName, e);
+        }
+        try {
             ParamUtils.checkParam(dataId, group, tenant);
         } catch (Exception e) {
-            if (StringUtils.isBlank(grayName) || !ParamUtils.isValid(grayName)) {
-                throw invalidParameterException("grayName", grayName, e);
-            }
             throw invalidIdentityException(dataId, group, tenant, e);
         }
         if (StringUtils.isBlank(tenant)) {

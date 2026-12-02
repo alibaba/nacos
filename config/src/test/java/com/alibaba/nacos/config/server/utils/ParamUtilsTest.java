@@ -296,6 +296,24 @@ class ParamUtilsTest {
     }
     
     @Test
+    void testCheckGrayName() {
+        assertDoesNotThrow(() -> ParamUtils.checkGrayName("tag_" + "t".repeat(16)));
+        assertDoesNotThrow(() -> ParamUtils.checkGrayName("k".repeat(128)));
+        assertDoesNotThrow(() -> ParamUtils.checkGrayName(""));
+        assertThrows(IllegalArgumentException.class, () -> ParamUtils.checkGrayName("test!"));
+        assertThrows(IllegalArgumentException.class,
+            () -> ParamUtils.checkGrayName("k".repeat(129)));
+    }
+    
+    @Test
+    void testCheckGrayNameV2() {
+        assertDoesNotThrow(() -> ParamUtils.checkGrayNameV2("tag_" + "t".repeat(16)));
+        assertDoesNotThrow(() -> ParamUtils.checkGrayNameV2("k".repeat(128)));
+        assertThrows(NacosApiException.class, () -> ParamUtils.checkGrayNameV2("test!"));
+        assertThrows(NacosApiException.class, () -> ParamUtils.checkGrayNameV2("k".repeat(129)));
+    }
+    
+    @Test
     void testCheckParamWithNamespaceGroupDataId() {
         assertThrows(NacosApiException.class, () -> ParamUtils.checkParam("../", "group", ""));
         assertThrows(NacosApiException.class, () -> ParamUtils.checkParam("dataId", "../", ""));

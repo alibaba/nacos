@@ -41,6 +41,8 @@ public class ParamUtils {
     
     private static final int TENANT_MAX_LEN = 128;
     
+    private static final int GRAY_NAME_MAX_LEN = 128;
+    
     private static final String CONFIG_TAGS = "config_tags";
     
     private static final String DESC = "desc";
@@ -257,6 +259,39 @@ public class ParamUtils {
                 throw new NacosApiException(HttpStatus.BAD_REQUEST.value(),
                     ErrorCode.PARAMETER_VALIDATE_ERROR,
                     "too long namespaceId, over 128");
+            }
+        }
+    }
+    
+    /**
+     * Check the grayName for the dump disk path. The limit is the gray_name column width (128),
+     * not the v1 tag limit (16), because a tag grayName is {@code "tag_" + tag} and may reach 20.
+     */
+    public static void checkGrayName(String grayName) {
+        if (StringUtils.isNotBlank(grayName)) {
+            if (!isValid(grayName.trim())) {
+                throw new IllegalArgumentException("invalid grayName : " + grayName);
+            }
+            if (grayName.length() > GRAY_NAME_MAX_LEN) {
+                throw new IllegalArgumentException("too long grayName, over 128");
+            }
+        }
+    }
+    
+    /**
+     * Check the grayName for [v3] publish.
+     */
+    public static void checkGrayNameV2(String grayName) throws NacosApiException {
+        if (StringUtils.isNotBlank(grayName)) {
+            if (!isValid(grayName.trim())) {
+                throw new NacosApiException(HttpStatus.BAD_REQUEST.value(),
+                    ErrorCode.PARAMETER_VALIDATE_ERROR,
+                    "invalid grayName : " + grayName);
+            }
+            if (grayName.length() > GRAY_NAME_MAX_LEN) {
+                throw new NacosApiException(HttpStatus.BAD_REQUEST.value(),
+                    ErrorCode.PARAMETER_VALIDATE_ERROR,
+                    "too long grayName, over 128");
             }
         }
     }

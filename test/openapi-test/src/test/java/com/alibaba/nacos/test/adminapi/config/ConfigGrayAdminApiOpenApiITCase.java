@@ -68,6 +68,22 @@ public class ConfigGrayAdminApiOpenApiITCase extends ConfigAdminApiBaseITCase {
     }
     
     @Test
+    public void testPublishGrayConfigAcceptsColumnWidthGrayName() throws Exception {
+        String dataId = randomDataId("gray-maxlen");
+        String groupName = randomGroupName("gray-maxlen");
+        String content = "gray-content";
+        String grayName = "k".repeat(128);
+        String grayRuleExp = "region=hz";
+        publishGrayConfig(dataId, groupName, "", content, grayName, grayRuleExp);
+        addCleanup(() -> deleteGrayQuietly(dataId, groupName, "", grayName));
+        
+        JsonNode gray = getJsonOk(ADMIN_CONFIG_GRAY_PATH,
+                configQuery(dataId, groupName, null).addParam("grayName", grayName)).get("data");
+        assertEquals(grayName, gray.get("grayName").asText(), gray.toString());
+        assertEquals(content, gray.get("content").asText(), gray.toString());
+    }
+    
+    @Test
     public void testGrayValidationAndAbsentConfigReturnControlledErrors() throws Exception {
         String dataId = randomDataId("gray-required");
         String groupName = randomGroupName("gray-required");
@@ -87,6 +103,11 @@ public class ConfigGrayAdminApiOpenApiITCase extends ConfigAdminApiBaseITCase {
         assertError(postRaw(ADMIN_CONFIG_GRAY_PATH, Query.newInstance().addParam("dataId", dataId)
                 .addParam("groupName", groupName).addParam("content", "content")
                 .addParam("grayName", "..").addParam("grayRuleExp", "region=hz")
+                .addParam("grayVersion", "1.0.0")), 400,
+                ErrorCode.PARAMETER_VALIDATE_ERROR, "grayName");
+        assertError(postRaw(ADMIN_CONFIG_GRAY_PATH, Query.newInstance().addParam("dataId", dataId)
+                .addParam("groupName", groupName).addParam("content", "content")
+                .addParam("grayName", "k".repeat(129)).addParam("grayRuleExp", "region=hz")
                 .addParam("grayVersion", "1.0.0")), 400,
                 ErrorCode.PARAMETER_VALIDATE_ERROR, "grayName");
         assertError(getRaw(ADMIN_CONFIG_GRAY_PATH, configQuery(dataId, groupName, "")

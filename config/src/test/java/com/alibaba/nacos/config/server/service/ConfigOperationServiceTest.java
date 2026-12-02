@@ -656,4 +656,36 @@ class ConfigOperationServiceTest {
         Mockito.verifyNoInteractions(configInfoPersistService, configInfoGrayPersistService);
     }
     
+    @Test
+    void testPublishConfigGrayRejectsOverLengthGrayName() throws NacosException {
+        ConfigForm configForm = new ConfigForm();
+        configForm.setDataId("test");
+        configForm.setGroup("test");
+        configForm.setNamespaceId("");
+        configForm.setContent("test content");
+        configForm.setGrayName("k".repeat(129));
+        configForm.setGrayVersion("1.0.0");
+        configForm.setGrayRuleExp("tag=v1");
+        ConfigRequestInfo configRequestInfo = new ConfigRequestInfo();
+        
+        GrayRule mockGrayRule = Mockito.mock(GrayRule.class);
+        Mockito.lenient().when(mockGrayRule.isValid()).thenReturn(true);
+        try (MockedStatic<GrayRuleManager> mockedStatic =
+            Mockito.mockStatic(GrayRuleManager.class, Mockito.withSettings().lenient())) {
+            mockedStatic.when(() -> GrayRuleManager.constructGrayRule(any()))
+                .thenReturn(mockGrayRule);
+            mockedStatic.when(() -> GrayRuleManager.serializeConfigGrayPersistInfo(any()))
+                .thenReturn("{}");
+            Mockito.lenient().when(configInfoGrayPersistService.findConfigInfoGrays(
+                anyString(), anyString(), any())).thenReturn(Arrays.asList());
+            Mockito.lenient().when(configInfoGrayPersistService.insertOrUpdateGray(
+                any(ConfigInfo.class), anyString(), anyString(), any(), any()))
+                .thenReturn(new ConfigOperateResult());
+            assertThrows(NacosApiException.class,
+                () -> configOperationService.publishConfigGray(Constants.TAG_V2, configForm,
+                    configRequestInfo));
+        }
+        Mockito.verifyNoInteractions(configInfoGrayPersistService);
+    }
+    
 }

@@ -64,11 +64,18 @@ namespaceId -> groupName -> dataId -> grayName
 灰度发布必须：
 
 - 校验规则类型、版本、表达式和优先级；
+- 在写入前校验 `grayName` 的字符集与长度，对超长值返回 `400` 参数校验错误。长度上限为
+  `config_info_gray.gray_name` 列宽（`128`），而非 v1 tag 的上限（`16`）：tag 灰度名为
+  `tag_{tag}`，因此最大长度的 v1 tag 会生成 `20` 字符的 grayName，必须仍可发布和加载；
 - 执行最大灰度版本数限制，默认通过 `nacos.config.gray.version.max.count` 配置为 `10`；
 - 持久化灰度内容和规则元数据；
 - 发布携带对应 `grayName` 的 Config 变更事件，并遵循
   [事件分发与 NotifyCenter 规范](../design/foundation-event-dispatch-spec.md)；
 - 记录灰度专用事件类型的持久化 trace。
+
+dump 磁盘路径校验使用相同的 `grayName` 上限，因此每条已持久化的灰度记录在重启后仍可加载。
+被拒绝的 `grayName` 以 `grayName` 字段报告，而非其他身份字段，遵循
+[Config 一致性、Dump 与可见性规范](config-consistency-dump-visibility-spec.md)。
 
 删除灰度版本只移除该版本，不删除正式配置。
 
