@@ -333,7 +333,9 @@ Console configuration API rules:
   `studioProject`, and `selectedConnection`; other fields are ignored. A field
   absent from the request keeps its stored value, and only the submitted fields
   are patched into the stored document; absent fields are not backfilled from
-  deployment values or defaults.
+  deployment values or defaults. The console form submits only the legacy fields the
+  user edited, so an untouched form never persists loaded defaults or masked
+  placeholders as new declarations.
 - The api key is three-state: absent or masked keeps the stored key, a non-blank
   value replaces it, and a blank value clears a stored key and marks the
   `legacy` connection so it no longer falls back to `COPILOT_API_KEY`. A blank

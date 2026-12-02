@@ -10,10 +10,12 @@ import client from '@/api/client';
 import { useServerStore } from '@/stores/server-store';
 import {
   buildCopilotConfigPayload,
+  changedLegacyFields,
   isConnectionUsable,
   isSelectionOverriddenByDeployment,
   type CopilotConfigView,
   type CopilotConnectionInfo,
+  type CopilotLegacyFieldState,
 } from '@/lib/copilot-config';
 
 import { Button } from '@/components/ui/button';
@@ -47,8 +49,10 @@ function matchConnection(
   connections: CopilotConnectionInfo[],
   selection: string
 ): CopilotConnectionInfo | undefined {
-  const normalized = selection.trim().toLowerCase();
-  return connections.find((connection) => connection.name.toLowerCase() === normalized);
+  const normalized = selection.trim().toLowerCase().replace(/-/g, '');
+  return connections.find(
+    (connection) => connection.name.trim().toLowerCase().replace(/-/g, '') === normalized
+  );
 }
 
 function connectionLabel(connection: CopilotConnectionInfo): string {
@@ -138,6 +142,10 @@ export default function SettingCenterPage() {
   const [selectedConnection, setSelectedConnection] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState('qwen-turbo');
+  const [loadedLegacy, setLoadedLegacy] = useState<CopilotLegacyFieldState>({
+    apiKey: '',
+    model: 'qwen-turbo',
+  });
 
   const loadConfig = useCallback(async () => {
     setLoading(true);
@@ -155,6 +163,7 @@ export default function SettingCenterPage() {
       );
       setApiKey(next.apiKey || '');
       setModel(next.model || 'qwen-turbo');
+      setLoadedLegacy({ apiKey: next.apiKey || '', model: next.model || 'qwen-turbo' });
     } catch {
       // Error handled by interceptor
     } finally {
@@ -174,8 +183,7 @@ export default function SettingCenterPage() {
       const payload = buildCopilotConfigPayload({
         selectedConnection,
         connections: config.connections,
-        apiKey,
-        model,
+        ...changedLegacyFields(loadedLegacy, { apiKey, model }),
       });
 
       await client.post('v3/console/copilot/config', JSON.stringify(payload), {

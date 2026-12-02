@@ -50,6 +50,29 @@ export function isSelectionOverriddenByDeployment(config: CopilotConfigView): bo
   return (config.selectedConnectionSource ?? 'NONE').toUpperCase() === 'DEPLOYMENT';
 }
 
+export interface CopilotLegacyFieldState {
+  apiKey?: string;
+  model?: string;
+}
+
+/**
+ * Only fields the user actually edited are submitted, so an untouched form never persists
+ * loaded defaults or masked placeholders as new declarations.
+ */
+export function changedLegacyFields(
+  loaded: CopilotLegacyFieldState,
+  current: CopilotLegacyFieldState
+): CopilotLegacyFieldState {
+  const changed: CopilotLegacyFieldState = {};
+  if (current.apiKey !== undefined && current.apiKey !== loaded.apiKey) {
+    changed.apiKey = current.apiKey;
+  }
+  if (current.model !== undefined && current.model !== loaded.model) {
+    changed.model = current.model;
+  }
+  return changed;
+}
+
 export function buildCopilotConfigPayload({
   selectedConnection,
   apiKey,

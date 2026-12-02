@@ -242,7 +242,8 @@ nacos.copilot.selectedConnection=prod-qwen
   表示清除，选择变为 `Automatic`，已存选择不再生效；由于没有选中连接，生效来源仍为 `NONE`。
 - `POST /v3/console/copilot/config` 只接受 `apiKey`、`model`、`studioUrl`、
   `studioProject` 和 `selectedConnection`，其他字段被忽略；请求中缺失的字段保留已存值。
-  只有提交的字段会写入已存文档，未提交的字段不会用部署值或默认值回填。
+  只有提交的字段会写入已存文档，未提交的字段不会用部署值或默认值回填。控制台表单只提交
+  用户实际编辑过的旧版字段，未改动的表单不会把加载到的默认值或掩码占位值当作新声明保存。
 - apiKey 为三态：缺失或掩码值保留已存密钥；非空值替换密钥；空值清除已存密钥，并标记
   `legacy` 连接不再回退到 `COPILOT_API_KEY`。没有已存密钥时提交空值是无操作，避免未改动的
   旧版控制台表单开始阻断环境变量。部署配置显式设置的 `nacos.copilot.apiKey` 仍按既有优先级
