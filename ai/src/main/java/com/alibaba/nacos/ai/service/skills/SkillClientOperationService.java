@@ -63,12 +63,12 @@ public interface SkillClientOperationService {
      * String, String, String)}: explicit version first, then label, then {@code latest}.</p>
      *
      * @param namespaceId namespace
-     * @param name        skill name
+     * @param skillName   Skill name, matched exactly
      * @param version     explicit version, may be {@code null}
      * @param label       label, may be {@code null}
      * @return runtime metadata containing the resolved version token and no package content
      * @throws NacosException if the skill or the resolved version is not found
      */
-    SkillInfo getSkillInfo(String namespaceId, String name, String version, String label)
+    SkillInfo getSkillInfo(String namespaceId, String skillName, String version, String label)
         throws NacosException;
 }

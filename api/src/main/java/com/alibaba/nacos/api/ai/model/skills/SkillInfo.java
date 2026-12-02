@@ -33,7 +33,7 @@ import java.util.Objects;
  * describing different resolved versions never compare equal.</p>
  *
  * @author nacos
- * @since 3.3.1
+ * @since 3.3.2
  */
 public class SkillInfo extends SkillBasicInfo {
     

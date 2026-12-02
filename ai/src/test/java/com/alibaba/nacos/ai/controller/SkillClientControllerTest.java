@@ -110,7 +110,8 @@ class SkillClientControllerTest {
         when(skillClientOperationService.getSkillInfo(eq("public"), eq("test-skill"), isNull(),
             isNull())).thenReturn(info);
         MockHttpServletRequestBuilder builder =
-            MockMvcRequestBuilders.get(SKILL_CLIENT_PATH + "/info").param("name", "test-skill");
+            MockMvcRequestBuilders.get(SKILL_CLIENT_PATH + "/info")
+                .param("skillName", "test-skill");
         MockHttpServletResponse response = mockMvc.perform(builder).andReturn().getResponse();
         assertEquals(200, response.getStatus());
         assertEquals("application/json", response.getContentType());
@@ -122,9 +123,46 @@ class SkillClientControllerTest {
     }
     
     @Test
-    void testGetSkillInfoWithoutName() throws Throwable {
+    void testGetSkillInfoWithConflictingLegacyParameters() throws Exception {
+        SkillInfo info = new SkillInfo();
+        info.setNamespaceId("public");
+        info.setName("target-skill");
+        info.setVersion("v2");
+        when(skillClientOperationService.getSkillInfo(eq("public"), eq("target-skill"), isNull(),
+            isNull())).thenReturn(info);
+        String skillCard = "{\"name\":\"card-skill\",\"skillMd\":\"body\"}";
+        MockHttpServletRequestBuilder builder =
+            MockMvcRequestBuilders.get(SKILL_CLIENT_PATH + "/info")
+                .param("skillName", "target-skill").param("name", "legacy-skill")
+                .param("skillCard", skillCard);
+        MockHttpServletResponse response = mockMvc.perform(builder).andReturn().getResponse();
+        assertEquals(200, response.getStatus());
+        com.fasterxml.jackson.databind.JsonNode root =
+            JacksonUtils.toObj(response.getContentAsString(),
+                com.fasterxml.jackson.databind.JsonNode.class);
+        assertEquals("target-skill", root.get("data").get("name").asText());
+    }
+    
+    @Test
+    void testGetSkillInfoWithoutSkillName() throws Throwable {
         MockHttpServletRequestBuilder builder =
             MockMvcRequestBuilders.get(SKILL_CLIENT_PATH + "/info");
+        assertServletException(NacosApiException.class, () -> mockMvc.perform(builder).andReturn(),
+            "Skill name is required");
+    }
+    
+    @Test
+    void testGetSkillInfoWithBlankSkillName() throws Throwable {
+        MockHttpServletRequestBuilder builder =
+            MockMvcRequestBuilders.get(SKILL_CLIENT_PATH + "/info").param("skillName", "  ");
+        assertServletException(NacosApiException.class, () -> mockMvc.perform(builder).andReturn(),
+            "Skill name is required");
+    }
+    
+    @Test
+    void testGetSkillInfoIgnoresLegacyNameParameterOnly() throws Throwable {
+        MockHttpServletRequestBuilder builder =
+            MockMvcRequestBuilders.get(SKILL_CLIENT_PATH + "/info").param("name", "legacy-skill");
         assertServletException(NacosApiException.class, () -> mockMvc.perform(builder).andReturn(),
             "Skill name is required");
     }

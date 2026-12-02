@@ -111,13 +111,13 @@ public class SkillClientOperationServiceImpl implements SkillClientOperationServ
     }
     
     @Override
-    public SkillInfo getSkillInfo(String namespaceId, String name, String version, String label)
-        throws NacosException {
-        if (StringUtils.isBlank(name)) {
+    public SkillInfo getSkillInfo(String namespaceId, String skillName, String version,
+        String label) throws NacosException {
+        if (StringUtils.isBlank(skillName)) {
             throw new NacosApiException(NacosException.INVALID_PARAM, ErrorCode.PARAMETER_MISSING,
-                "Required parameter `name` not present");
+                "Required parameter `skillName` not present");
         }
-        return skillOperationService.getSkillInfo(namespaceId, name, version, label);
+        return skillOperationService.getSkillInfo(namespaceId, skillName, version, label);
     }
     
     /**

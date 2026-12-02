@@ -124,10 +124,14 @@ class AiHttpClientProxyTest {
         assertEquals("2.0.0", actual.getVersion());
         assertEquals("Skill description", actual.getDescription());
         ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
-        verify(nacosRestTemplate).get(urlCaptor.capture(), any(Header.class), any(Query.class),
-            eq(String.class));
+        ArgumentCaptor<Query> queryCaptor = ArgumentCaptor.forClass(Query.class);
+        verify(nacosRestTemplate).get(urlCaptor.capture(), any(Header.class),
+            queryCaptor.capture(), eq(String.class));
         assertTrue(urlCaptor.getValue().contains("/v3/client/ai/skills/info"),
             urlCaptor.getValue());
+        assertEquals("test-skill", queryCaptor.getValue().getValue("skillName"));
+        assertNull(queryCaptor.getValue().getValue("name"));
+        assertEquals("2.0.0", queryCaptor.getValue().getValue("version"));
     }
     
     @Test

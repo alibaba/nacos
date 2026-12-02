@@ -234,8 +234,10 @@ Skill 遵循共享的 [AI 资源生命周期规范](ai-resource-lifecycle-spec.m
 
 运行时客户端不应获得 upload、publish、delete 或无限制列表等宽管理能力。
 
-运行时客户端可以通过 `name`、可选 `version` 和可选 `label` 调用
-`GET /v3/client/ai/skills/info` 查询单个 Skill 的元数据，不传输任何包内容。版本路由与
+运行时客户端可以通过必填参数 `skillName`、可选 `version` 和可选 `label` 调用
+`GET /v3/client/ai/skills/info` 查询单个 Skill 的元数据，不传输任何包内容。`skillName`
+按精确名称匹配：缺失或空白将被拒绝，接口不会回退到列表查询或模糊匹配；额外的 `name` 或
+`skillCard` 参数不能改变目标 Skill。ZIP 下载接口保留原有 `name` 参数。版本路由与
 下载一致：优先明确 `version`，其次 `label`，最后服务端维护的 `latest`。响应包含解析后的
 在线版本令牌、`name`、`description`、`enable`、label 到版本的映射、`updateTime` 以及
 §4.1 定义的受限展示 `frontMatter` 投影。解析出的版本必须存在于客户端 index manifest，

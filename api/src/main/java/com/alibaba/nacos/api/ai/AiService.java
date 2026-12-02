@@ -437,7 +437,7 @@ public interface AiService
      * @throws NacosException if skill not found or query error
      */
     @Override
-    @Since("3.3.1")
+    @Since("3.3.2")
     default SkillInfo getSkillInfo(String skillName) throws NacosException {
         return skill().getSkillInfo(skillName);
     }
@@ -451,7 +451,7 @@ public interface AiService
      * @throws NacosException if skill not found or query error
      */
     @Override
-    @Since("3.3.1")
+    @Since("3.3.2")
     default SkillInfo getSkillInfoByVersion(String skillName, String version)
         throws NacosException {
         return skill().getSkillInfoByVersion(skillName, version);
@@ -466,7 +466,7 @@ public interface AiService
      * @throws NacosException if skill not found or query error
      */
     @Override
-    @Since("3.3.1")
+    @Since("3.3.2")
     default SkillInfo getSkillInfoByLabel(String skillName, String label) throws NacosException {
         return skill().getSkillInfoByLabel(skillName, label);
     }

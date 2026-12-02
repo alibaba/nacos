@@ -281,7 +281,10 @@ including the ZIP bytes, published md5, and resolved version.
 additive SDK entry points: `getSkillInfo` resolves latest, `getSkillInfoByVersion`
 returns the anchored token, and `getSkillInfoByLabel` resolves the label. Metadata
 assertions cover name, description, enable state, label mapping, and the
-display-version frontmatter projection (null for a non-display version). The
+display-version frontmatter projection (null for a non-display version). The SDK
+sends the canonical `skillName` query parameter for the metadata endpoint, and
+the test runs as the Client identity with read permission granted for that exact
+Skill resource. The
 same test also asserts object equality: the two resolved versions stay distinct
 in a `HashSet` even though description and update time are resource-level, while
 two queries that resolve to the same version compare equal. The

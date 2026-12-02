@@ -343,12 +343,12 @@ public interface SkillOperationService {
      * version that can be downloaded by that token.</p>
      *
      * @param namespaceId namespace ID
-     * @param name skill name
+     * @param skillName Skill name, matched exactly
      * @param version explicit version (optional)
      * @param label route label, e.g. latest/stable (optional)
      * @return runtime metadata with the resolved version token, never skill package bytes
      * @throws NacosException if the skill or the resolved version is not found
      */
-    SkillInfo getSkillInfo(String namespaceId, String name, String version, String label)
+    SkillInfo getSkillInfo(String namespaceId, String skillName, String version, String label)
         throws NacosException;
 }

@@ -19,4 +19,5 @@ com.alibaba.nacos.ai.param.AgentHttpParamExtractor
 com.alibaba.nacos.ai.param.AgentAdminHttpParamExtractor
 com.alibaba.nacos.ai.param.AgentClientHttpParamExtractor
 com.alibaba.nacos.ai.param.SkillHttpParamExtractor
+com.alibaba.nacos.ai.param.SkillInfoHttpParamExtractor
 com.alibaba.nacos.ai.param.SkillListHttpParamExtractor

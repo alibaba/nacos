@@ -1643,34 +1643,34 @@ public class SkillOperationServiceImpl implements SkillOperationService {
      * Get runtime metadata of one online skill version without loading any skill package file.
      */
     @Override
-    public SkillInfo getSkillInfo(String namespaceId, String name, String version, String label)
-        throws NacosException {
+    public SkillInfo getSkillInfo(String namespaceId, String skillName, String version,
+        String label) throws NacosException {
         // Step 1: Verify meta exists and is readable
-        AiResource meta = resourceManager.findMeta(namespaceId, name, RESOURCE_TYPE_SKILL);
+        AiResource meta = resourceManager.findMeta(namespaceId, skillName, RESOURCE_TYPE_SKILL);
         if (meta == null) {
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
-                "Skill not found: " + name);
+                "Skill not found: " + skillName);
         }
-        resourceManager.ensureReadableOrNotFound(meta, "Skill not found: " + name);
+        resourceManager.ensureReadableOrNotFound(meta, "Skill not found: " + skillName);
         
         // Step 2: Resolve the target version from the client index manifest only. The
         // manifest lists downloadable online versions, so metadata never advertises a
         // version that cannot be downloaded. No version row or storage content is read.
-        SkillIndexManifest manifest = manifestService.query(namespaceId, name);
+        SkillIndexManifest manifest = manifestService.query(namespaceId, skillName);
         if (manifest == null || manifest.getVersions() == null
             || manifest.getVersions().isEmpty()) {
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
-                "Skill not found: " + name);
+                "Skill not found: " + skillName);
         }
         String resolved = SkillIndexManifestService.resolveVersion(manifest, version, label);
         if (StringUtils.isBlank(resolved)) {
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
-                "Skill version not found: " + name);
+                "Skill version not found: " + skillName);
         }
         List<String> files = manifest.getVersions().get(resolved);
         if (files == null || files.isEmpty()) {
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
-                "Skill version not found: " + name + "@" + resolved);
+                "Skill version not found: " + skillName + "@" + resolved);
         }
         
         // Step 3: Assemble runtime metadata from the resource row and the resolved version token.
@@ -1678,7 +1678,7 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         // version above.
         SkillInfo info = new SkillInfo();
         info.setNamespaceId(namespaceId);
-        info.setName(name);
+        info.setName(skillName);
         info.setDescription(meta.getDesc());
         info.setVersion(resolved);
         info.setEnable(AiResourceConstants.META_STATUS_ENABLE.equalsIgnoreCase(meta.getStatus()));

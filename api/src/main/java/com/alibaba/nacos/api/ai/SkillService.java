@@ -40,7 +40,7 @@ public interface SkillService {
      * @return runtime skill metadata
      * @throws NacosException if skill not found or query error
      */
-    @Since("3.3.1")
+    @Since("3.3.2")
     SkillInfo getSkillInfo(String skillName) throws NacosException;
     
     /**
@@ -51,7 +51,7 @@ public interface SkillService {
      * @return runtime skill metadata
      * @throws NacosException if skill not found or query error
      */
-    @Since("3.3.1")
+    @Since("3.3.2")
     SkillInfo getSkillInfoByVersion(String skillName, String version) throws NacosException;
     
     /**
@@ -62,7 +62,7 @@ public interface SkillService {
      * @return runtime skill metadata
      * @throws NacosException if skill not found or query error
      */
-    @Since("3.3.1")
+    @Since("3.3.2")
     SkillInfo getSkillInfoByLabel(String skillName, String label) throws NacosException;
     
     /**

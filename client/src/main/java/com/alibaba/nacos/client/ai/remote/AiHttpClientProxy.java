@@ -585,7 +585,7 @@ public class AiHttpClientProxy implements AiClientProxy, AgentHttpWatchClient {
     /**
      * Query runtime metadata of one skill version without downloading its ZIP package.
      *
-     * @param skillName skill name
+     * @param skillName skill name, sent as the canonical {@code skillName} query parameter
      * @param version   explicit version (optional)
      * @param label     route label, e.g. latest/stable (optional)
      * @return runtime skill metadata carrying the resolved version token
@@ -595,7 +595,7 @@ public class AiHttpClientProxy implements AiClientProxy, AgentHttpWatchClient {
         throws NacosException {
         Map<String, String> params = new HashMap<>(8);
         params.put("namespaceId", namespaceId);
-        params.put("name", skillName);
+        params.put("skillName", skillName);
         if (StringUtils.isNotBlank(version)) {
             params.put("version", version);
         }
