@@ -75,6 +75,12 @@ Gray publish must:
   [Event Dispatch And NotifyCenter Spec](../design/foundation-event-dispatch-spec.md);
 - record persistence trace with a gray-specific event type.
 
+For an existing gray variant, CAS publish with a stale MD5 returns a conflict
+without writing a history entry. A successful CAS update records the previous
+gray version in history. Embedded persistence executes the conditional update
+and history insert in the same batch, with the update first so a zero-row
+result aborts the batch before the history insert.
+
 Deleting a gray variant removes only that variant and not the formal config.
 
 ## 5. Query Semantics
