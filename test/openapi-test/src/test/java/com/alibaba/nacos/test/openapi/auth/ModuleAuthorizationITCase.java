@@ -49,7 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 public class ModuleAuthorizationITCase extends AuthITCase {
 
-    private static final int EXPECTED_SECURED_OPERATION_COUNT = 394;
+    private static final int EXPECTED_SECURED_OPERATION_COUNT = 395;
 
     private static final String OPERATION_COVERAGE_MANIFEST =
             "test/openapi-test/AUTHORIZATION_OPERATION_COVERAGE.md";
@@ -116,7 +116,7 @@ public class ModuleAuthorizationITCase extends AuthITCase {
             Map.entry("ServerLoaderControllerV3", 5),
             Map.entry("ServiceControllerV3", 7),
             Map.entry("SkillAdminController", 20),
-            Map.entry("SkillClientController", 2),
+            Map.entry("SkillClientController", 3),
             Map.entry("UserControllerV3", 5),
             Map.entry("VisibilityGrantControllerV3", 2));
 

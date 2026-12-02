@@ -18,15 +18,18 @@ package com.alibaba.nacos.ai.controller;
 
 import com.alibaba.nacos.api.annotation.Since;
 import com.alibaba.nacos.ai.constant.Constants;
+import com.alibaba.nacos.ai.form.skills.client.SkillInfoQueryForm;
 import com.alibaba.nacos.ai.form.skills.client.SkillQueryForm;
 import com.alibaba.nacos.ai.form.search.client.AiResourcePageSearchForm;
 import com.alibaba.nacos.ai.param.SkillHttpParamExtractor;
+import com.alibaba.nacos.ai.param.SkillInfoHttpParamExtractor;
 import com.alibaba.nacos.ai.service.search.AiResourceSearchApplicationService;
 import com.alibaba.nacos.ai.service.skills.SkillClientOperationService;
 import com.alibaba.nacos.ai.service.skills.SkillQueryResult;
 import com.alibaba.nacos.ai.utils.SkillRequestUtil;
 import com.alibaba.nacos.api.annotation.NacosApi;
 import com.alibaba.nacos.api.ai.model.skills.SkillBasicInfo;
+import com.alibaba.nacos.api.ai.model.skills.SkillInfo;
 import com.alibaba.nacos.api.common.ApiType;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.model.Page;
@@ -76,6 +79,27 @@ public class SkillClientController {
         pageForm.validate();
         return Result.success(searchService.searchSkills(form, pageForm.getPageNo(),
             pageForm.getPageSize()));
+    }
+    
+    /**
+     * Get one online skill's runtime metadata by required exact skillName/version/label without
+     * transferring the ZIP.
+     *
+     * <p>The resolved {@code version} in the response is the token that can be used with
+     * {@code GET /v3/client/ai/skills?version=...} to download the exact package later. This makes
+     * "poll metadata, download only on change" possible without subscribing to the full package.
+     * The query requires the canonical {@code skillName} parameter and matches the Skill by exact
+     * name; the ZIP download endpoint keeps its existing {@code name} parameter.</p>
+     */
+    @Since("3.3.2")
+    @GetMapping("/info")
+    @Secured(action = ActionTypes.READ, signType = SignType.AI, apiType = ApiType.OPEN_API,
+        tags = {ALLOW_ANONYMOUS})
+    @ExtractorManager.Extractor(httpExtractor = SkillInfoHttpParamExtractor.class)
+    public Result<SkillInfo> getInfo(SkillInfoQueryForm form) throws NacosException {
+        form.validate();
+        return Result.success(skillClientOperationService.getSkillInfo(form.getNamespaceId(),
+            form.getSkillName(), form.getVersion(), form.getLabel()));
     }
     
     /**

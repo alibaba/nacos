@@ -17,6 +17,7 @@
 package com.alibaba.nacos.client.ai.remote;
 
 import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpec;
+import com.alibaba.nacos.api.ai.model.skills.SkillInfo;
 import com.alibaba.nacos.api.ability.constant.AbilityStatus;
 import com.alibaba.nacos.common.http.HttpClientConfig;
 import com.alibaba.nacos.plugin.auth.api.RequestResource;
@@ -28,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.never;
 import com.alibaba.nacos.api.ai.model.prompt.Prompt;
 import com.alibaba.nacos.api.exception.NacosException;
+import com.alibaba.nacos.api.exception.api.NacosApiException;
 import com.alibaba.nacos.api.model.v2.Result;
 import com.alibaba.nacos.client.naming.core.NamingServerListManager;
 import com.alibaba.nacos.client.security.SecurityProxy;
@@ -94,6 +96,124 @@ class AiHttpClientProxyTest {
         if (httpClientProxy != null) {
             httpClientProxy.shutdown();
         }
+    }
+    
+    @Test
+    void getSkillInfoSuccess() throws Exception {
+        SkillInfo expected = new SkillInfo();
+        expected.setNamespaceId("public");
+        expected.setName("test-skill");
+        expected.setVersion("2.0.0");
+        expected.setDescription("Skill description");
+        String responseBody = JacksonUtils.toJson(Result.success(expected));
+        
+        HttpRestResult<String> httpResult = new HttpRestResult<>();
+        httpResult.setCode(200);
+        httpResult.setData(responseBody);
+        
+        when(serverListManager.getServerList()).thenReturn(Arrays.asList("127.0.0.1:8848"));
+        when(serverListManager.getContextPath()).thenReturn("/nacos");
+        when(securityProxy.getIdentityContext(any())).thenReturn(new HashMap<>());
+        doReturn(httpResult).when(nacosRestTemplate)
+            .get(anyString(), any(Header.class), any(Query.class), eq(String.class));
+        
+        SkillInfo actual = httpClientProxy.getSkillInfo("test-skill", "2.0.0", null);
+        
+        assertNotNull(actual);
+        assertEquals("test-skill", actual.getName());
+        assertEquals("2.0.0", actual.getVersion());
+        assertEquals("Skill description", actual.getDescription());
+        ArgumentCaptor<String> urlCaptor = ArgumentCaptor.forClass(String.class);
+        ArgumentCaptor<Query> queryCaptor = ArgumentCaptor.forClass(Query.class);
+        verify(nacosRestTemplate).get(urlCaptor.capture(), any(Header.class),
+            queryCaptor.capture(), eq(String.class));
+        assertTrue(urlCaptor.getValue().contains("/v3/client/ai/skills/info"),
+            urlCaptor.getValue());
+        assertEquals("test-skill", queryCaptor.getValue().getValue("skillName"));
+        assertNull(queryCaptor.getValue().getValue("name"));
+        assertEquals("2.0.0", queryCaptor.getValue().getValue("version"));
+    }
+    
+    @Test
+    void getSkillInfoByLabelSendsLabelWithoutVersion() throws Exception {
+        SkillInfo expected = new SkillInfo();
+        expected.setName("test-skill");
+        expected.setVersion("1.0.0");
+        HttpRestResult<String> httpResult = new HttpRestResult<>();
+        httpResult.setCode(200);
+        httpResult.setData(JacksonUtils.toJson(Result.success(expected)));
+        
+        when(serverListManager.getServerList()).thenReturn(Arrays.asList("127.0.0.1:8848"));
+        when(serverListManager.getContextPath()).thenReturn("/nacos");
+        when(securityProxy.getIdentityContext(any())).thenReturn(new HashMap<>());
+        doReturn(httpResult).when(nacosRestTemplate)
+            .get(anyString(), any(Header.class), any(Query.class), eq(String.class));
+        
+        SkillInfo actual = httpClientProxy.getSkillInfo("test-skill", null, "stable");
+        
+        assertNotNull(actual);
+        assertEquals("1.0.0", actual.getVersion());
+        ArgumentCaptor<Query> queryCaptor = ArgumentCaptor.forClass(Query.class);
+        verify(nacosRestTemplate).get(anyString(), any(Header.class), queryCaptor.capture(),
+            eq(String.class));
+        assertEquals("test-skill", queryCaptor.getValue().getValue("skillName"));
+        assertEquals("stable", queryCaptor.getValue().getValue("label"));
+        assertNull(queryCaptor.getValue().getValue("version"));
+    }
+    
+    @Test
+    void getSkillInfoNotFoundBusinessErrorShouldThrowNacosApiException() throws Exception {
+        Result<SkillInfo> result = new Result<>(
+            com.alibaba.nacos.api.model.v2.ErrorCode.RESOURCE_NOT_FOUND.getCode(),
+            "Skill not found: test-skill");
+        HttpRestResult<String> httpResult = new HttpRestResult<>();
+        httpResult.setCode(200);
+        httpResult.setData(JacksonUtils.toJson(result));
+        
+        when(serverListManager.getServerList()).thenReturn(Arrays.asList("127.0.0.1:8848"));
+        when(serverListManager.getContextPath()).thenReturn("/nacos");
+        when(securityProxy.getIdentityContext(any())).thenReturn(new HashMap<>());
+        doReturn(httpResult).when(nacosRestTemplate)
+            .get(anyString(), any(Header.class), any(Query.class), eq(String.class));
+        
+        NacosApiException exception = assertThrows(NacosApiException.class,
+            () -> httpClientProxy.getSkillInfo("test-skill", null, null));
+        assertEquals(NacosException.NOT_FOUND, exception.getErrCode());
+        assertEquals(
+            com.alibaba.nacos.api.model.v2.ErrorCode.RESOURCE_NOT_FOUND.getCode().intValue(),
+            exception.getDetailErrCode());
+        verify(nacosRestTemplate, times(1)).get(anyString(), any(Header.class), any(Query.class),
+            eq(String.class));
+    }
+    
+    @Test
+    void getSkillInfoHttpNotFoundShouldThrowNacosException() throws Exception {
+        // The endpoint answers an absent Skill with HTTP 404 and business code 20004. The real
+        // HTTP adapter puts the raw response body into HttpRestResult.message and leaves data
+        // null, so this fixture mirrors that shape to exercise the non-2xx transport path.
+        Result<SkillInfo> result = new Result<>(
+            com.alibaba.nacos.api.model.v2.ErrorCode.RESOURCE_NOT_FOUND.getCode(),
+            "Skill not found: test-skill");
+        HttpRestResult<String> httpResult = new HttpRestResult<>();
+        httpResult.setCode(HttpURLConnection.HTTP_NOT_FOUND);
+        httpResult.setMessage(JacksonUtils.toJson(result));
+        
+        when(serverListManager.getServerList()).thenReturn(Arrays.asList("127.0.0.1:8848"));
+        when(serverListManager.getContextPath()).thenReturn("/nacos");
+        when(securityProxy.getIdentityContext(any())).thenReturn(new HashMap<>());
+        doReturn(httpResult).when(nacosRestTemplate)
+            .get(anyString(), any(Header.class), any(Query.class), eq(String.class));
+        
+        NacosException exception = assertThrows(NacosException.class,
+            () -> httpClientProxy.getSkillInfo("test-skill", null, null));
+        assertEquals(NacosException.NOT_FOUND, exception.getErrCode());
+        assertFalse(exception instanceof NacosApiException,
+            "a real HTTP 404 must be surfaced by the transport path, not requireSuccess()");
+        assertTrue(exception.getErrMsg().contains("20004"),
+            "the transport error should carry the server error body: " + exception.getErrMsg());
+        // reqApi retries max(server count, MAX_RETRY) = 3 times before surfacing the failure.
+        verify(nacosRestTemplate, times(3)).get(anyString(), any(Header.class), any(Query.class),
+            eq(String.class));
     }
     
     @Test

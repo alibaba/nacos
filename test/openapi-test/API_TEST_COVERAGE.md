@@ -133,7 +133,7 @@ liveness probe available, and verifies that requests to the independent ARD
 port cannot inherit a Nacos authorization header. The guard complements rather
 than replaces the functional scenario rows. The live
 [authorization operation registry](AUTHORIZATION_OPERATION_COVERAGE.md) maps all
-394 production `@Secured` methods in 57 Controllers to direct tests or reviewed
+395 production `@Secured` methods in 57 Controllers to direct tests or reviewed
 parser/resource-equivalence groups and is checked against source by
 `ModuleAuthorizationITCase`.
 
@@ -501,6 +501,24 @@ resource files through list/detail, version reads, and ZIP downloads. The focuse
 parser tests cover folded scalars, chomping, indentation, and colons in the text.
 Historical backfill and frontmatter search are out of scope. Existing `pageSize`
 behavior is unchanged.
+
+## Skill runtime metadata query (#15970)
+
+`SkillClientOpenApiITCase` covers `GET /v3/client/ai/skills/info`: resolved
+latest/version/label tokens, version-over-label priority, display-only
+frontmatter projection (null for non-display versions), label mapping, and the
+missing/invalid name and absent skill/version error paths. The endpoint requires
+the canonical `skillName` parameter; the IT covers missing and blank
+`skillName`, invalid name format, conflicting legacy `name`/`skillCard`
+parameters that must not change the queried Skill, and a caller whose read
+permission is scoped to the requested Skill. The existing ZIP download endpoint
+keeps its `name` parameter and download coverage unchanged. Service unit tests
+verify the metadata path performs no version-row or package-storage reads and
+reuses the display frontmatter snapshot; controller, form, extractor, and HTTP
+proxy tests cover the new endpoint, the dedicated info-query form/extractor, and
+SDK model wiring. The path is additive and does not change ZIP download or
+listener semantics; API paths and strict/effective coverage totals remain
+unchanged.
 
 ## Config detail schema (#15853)
 
