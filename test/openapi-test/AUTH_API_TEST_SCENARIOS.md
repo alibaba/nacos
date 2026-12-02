@@ -62,11 +62,11 @@ coverage calculation.
   HTTP fixture path; per-operation lifecycle and full Console account matrices remain gaps.
 
 - [AUTHORIZATION_OPERATION_COVERAGE.md](AUTHORIZATION_OPERATION_COVERAGE.md) is the live
-  method-level inventory for all 394 production `@Secured` operations across 57 Controllers.
+  method-level inventory for all 395 production `@Secured` operations across 57 Controllers.
   `ModuleAuthorizationITCase` compares every operation and normalized annotation tuple with
   source on each run; 50 representative Controller scenarios exercise the common four-state
   matrix.
-- `ConditionalAnonymousAuthorizationITCase` directly covers all eleven current
+- `ConditionalAnonymousAuthorizationITCase` directly covers all twelve current
   `ALLOW_ANONYMOUS` operations, including the ARD host manifest. Missing credentials enter the documented public path, while an
   explicitly blank or invalid credential is rejected and never downgraded to anonymous.
 - `IdentityOnlyAuthorizationITCase` directly covers the three Console `ONLY_IDENTITY`

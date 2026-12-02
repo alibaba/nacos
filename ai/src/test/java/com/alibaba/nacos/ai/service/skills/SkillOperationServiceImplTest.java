@@ -70,6 +70,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.sql.Timestamp;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -344,6 +346,77 @@ class SkillOperationServiceImplTest {
             () -> skillOperationService.getSkillInfo(namespaceId, skillName, null, null));
         assertEquals(NacosException.NOT_FOUND, ex.getErrCode());
         verify(manifestService, never()).query(namespaceId, skillName);
+    }
+    
+    @Test
+    void testGetSkillInfoManifestWithoutOnlineVersionsReturnsNotFound() {
+        String namespaceId = "test-namespace";
+        String skillName = "test-skill";
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(buildSkillInfoMeta(skillName, "v2"));
+        SkillIndexManifest nullVersions = new SkillIndexManifest();
+        when(manifestService.query(namespaceId, skillName)).thenReturn(nullVersions);
+        assertEquals(NacosException.NOT_FOUND, assertThrows(NacosApiException.class,
+            () -> skillOperationService.getSkillInfo(namespaceId, skillName, null, null))
+            .getErrCode());
+        
+        SkillIndexManifest emptyVersions = new SkillIndexManifest();
+        emptyVersions.setVersions(Collections.emptyMap());
+        when(manifestService.query(namespaceId, skillName)).thenReturn(emptyVersions);
+        assertEquals(NacosException.NOT_FOUND, assertThrows(NacosApiException.class,
+            () -> skillOperationService.getSkillInfo(namespaceId, skillName, null, null))
+            .getErrCode());
+    }
+    
+    @Test
+    void testGetSkillInfoResolvedVersionWithoutPackageFilesReturnsNotFound() {
+        String namespaceId = "test-namespace";
+        String skillName = "test-skill";
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(buildSkillInfoMeta(skillName, "v2"));
+        SkillIndexManifest manifest = buildSkillManifest("v2", "v1");
+        manifest.getVersions().put("v2", Collections.emptyList());
+        when(manifestService.query(namespaceId, skillName)).thenReturn(manifest);
+        
+        NacosApiException exception = assertThrows(NacosApiException.class,
+            () -> skillOperationService.getSkillInfo(namespaceId, skillName, "v2", null));
+        
+        assertEquals(NacosException.NOT_FOUND, exception.getErrCode());
+    }
+    
+    @Test
+    void testGetSkillInfoWithoutResolvableLatestVersionReturnsNotFound() {
+        String namespaceId = "test-namespace";
+        String skillName = "test-skill";
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(buildSkillInfoMeta(skillName, "v2"));
+        SkillIndexManifest manifest = new SkillIndexManifest();
+        Map<String, List<String>> versions = new HashMap<>();
+        versions.put("v2", List.of("SKILL.md"));
+        manifest.setVersions(versions);
+        manifest.setLabels(new HashMap<>());
+        when(manifestService.query(namespaceId, skillName)).thenReturn(manifest);
+        
+        NacosApiException exception = assertThrows(NacosApiException.class,
+            () -> skillOperationService.getSkillInfo(namespaceId, skillName, null, null));
+        
+        assertEquals(NacosException.NOT_FOUND, exception.getErrCode());
+    }
+    
+    @Test
+    void testGetSkillInfoCarriesModifiedTime() throws NacosException {
+        String namespaceId = "test-namespace";
+        String skillName = "test-skill";
+        AiResource meta = buildSkillInfoMeta(skillName, "v2");
+        meta.setGmtModified(new Timestamp(1710000000000L));
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(meta);
+        when(manifestService.query(namespaceId, skillName))
+            .thenReturn(buildSkillManifest("v2", "v1"));
+        
+        SkillInfo info = skillOperationService.getSkillInfo(namespaceId, skillName, null, null);
+        
+        assertEquals(1710000000000L, info.getUpdateTime());
     }
     
     private AiResource buildSkillInfoMeta(String skillName, String displayVersion) {

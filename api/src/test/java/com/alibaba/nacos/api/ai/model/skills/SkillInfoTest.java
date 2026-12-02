@@ -164,6 +164,19 @@ class SkillInfoTest extends BasicRequestTest {
     }
     
     @Test
+    @DisplayName("test equality handles identity, null, and non-SkillInfo values")
+    void testEqualityHandlesIdentityNullAndNonSkillInfoValues() {
+        SkillInfo info = newFullyPopulatedSkillInfo("2.0.0");
+        
+        assertTrue(info.equals(info));
+        assertFalse(info.equals(null));
+        assertFalse(info.equals("test-skill"));
+        assertFalse(info.equals(new SkillBasicInfo()));
+        assertEquals(info.hashCode(), info.hashCode());
+        assertEquals(info, newFullyPopulatedSkillInfo("2.0.0"));
+    }
+    
+    @Test
     @DisplayName("test serialize and deserialize")
     void testSerializeAndDeserialize() throws JsonProcessingException {
         SkillInfo info = new SkillInfo();

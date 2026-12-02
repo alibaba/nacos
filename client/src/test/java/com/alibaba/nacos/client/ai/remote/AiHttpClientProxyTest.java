@@ -135,6 +135,33 @@ class AiHttpClientProxyTest {
     }
     
     @Test
+    void getSkillInfoByLabelSendsLabelWithoutVersion() throws Exception {
+        SkillInfo expected = new SkillInfo();
+        expected.setName("test-skill");
+        expected.setVersion("1.0.0");
+        HttpRestResult<String> httpResult = new HttpRestResult<>();
+        httpResult.setCode(200);
+        httpResult.setData(JacksonUtils.toJson(Result.success(expected)));
+        
+        when(serverListManager.getServerList()).thenReturn(Arrays.asList("127.0.0.1:8848"));
+        when(serverListManager.getContextPath()).thenReturn("/nacos");
+        when(securityProxy.getIdentityContext(any())).thenReturn(new HashMap<>());
+        doReturn(httpResult).when(nacosRestTemplate)
+            .get(anyString(), any(Header.class), any(Query.class), eq(String.class));
+        
+        SkillInfo actual = httpClientProxy.getSkillInfo("test-skill", null, "stable");
+        
+        assertNotNull(actual);
+        assertEquals("1.0.0", actual.getVersion());
+        ArgumentCaptor<Query> queryCaptor = ArgumentCaptor.forClass(Query.class);
+        verify(nacosRestTemplate).get(anyString(), any(Header.class), queryCaptor.capture(),
+            eq(String.class));
+        assertEquals("test-skill", queryCaptor.getValue().getValue("skillName"));
+        assertEquals("stable", queryCaptor.getValue().getValue("label"));
+        assertNull(queryCaptor.getValue().getValue("version"));
+    }
+    
+    @Test
     void getSkillInfoNotFoundBusinessErrorShouldThrowNacosApiException() throws Exception {
         Result<SkillInfo> result = new Result<>(
             com.alibaba.nacos.api.model.v2.ErrorCode.RESOURCE_NOT_FOUND.getCode(),

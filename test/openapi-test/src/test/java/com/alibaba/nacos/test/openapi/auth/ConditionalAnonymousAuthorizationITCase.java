@@ -78,6 +78,8 @@ public class ConditionalAnonymousAuthorizationITCase extends AuthITCase {
                         "/nacos/v3/admin/ai/skills/list?namespaceId=public&pageNo=1&pageSize=1"),
                 server("SkillClientController#get", RequestMethod.GET,
                         "/nacos/v3/client/ai/skills?namespaceId=public&name=" + missing),
+                server("SkillClientController#getInfo", RequestMethod.GET,
+                        "/nacos/v3/client/ai/skills/info?namespaceId=public&skillName=" + missing),
                 ard("ArdWellKnownController#catalog", RequestMethod.GET,
                         "/.well-known/ai-catalog.json"),
                 ard("ArdWellKnownController#manifest", RequestMethod.GET,
