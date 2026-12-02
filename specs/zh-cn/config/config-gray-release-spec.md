@@ -70,6 +70,10 @@ namespaceId -> groupName -> dataId -> grayName
   [事件分发与 NotifyCenter 规范](../design/foundation-event-dispatch-spec.md)；
 - 记录灰度专用事件类型的持久化 trace。
 
+对已有灰度版本执行 CAS 发布时，陈旧 MD5 会导致冲突，且不写入历史。
+CAS 更新成功时，历史记录保存更新前的灰度版本。嵌入式持久化在同一批次中先执行条件更新，
+再插入历史。条件更新影响零行时，批次在执行历史插入前终止。
+
 删除灰度版本只移除该版本，不删除正式配置。
 
 ## 5. 查询语义
