@@ -18,13 +18,20 @@ package com.alibaba.nacos.config.server.utils;
 
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
+import com.alibaba.nacos.api.model.v2.ErrorCode;
+import com.alibaba.nacos.common.pathencoder.PathEncoderManager;
+import com.alibaba.nacos.common.pathencoder.impl.WindowsEncoder;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -311,6 +318,81 @@ class ParamUtilsTest {
         assertDoesNotThrow(() -> ParamUtils.checkGrayNameV2("k".repeat(128)));
         assertThrows(NacosApiException.class, () -> ParamUtils.checkGrayNameV2("test!"));
         assertThrows(NacosApiException.class, () -> ParamUtils.checkGrayNameV2("k".repeat(129)));
+    }
+    
+    @Test
+    void testCheckGrayNameRejectsWindowsEncodingExpansion() {
+        PathEncoderManager manager = PathEncoderManager.getInstance();
+        Object originalEncoder = ReflectionTestUtils.getField(manager, "targetEncoder");
+        try {
+            ReflectionTestUtils.setField(manager, "targetEncoder", new WindowsEncoder());
+            String allowedName = ":".repeat(63) + "abc";
+            assertDoesNotThrow(() -> ParamUtils.checkGrayName(allowedName));
+            assertDoesNotThrow(() -> ParamUtils.checkGrayNameV2(allowedName));
+            assertThrows(IllegalArgumentException.class,
+                () -> ParamUtils.checkGrayName(":".repeat(64)));
+            NacosApiException exception = assertThrows(NacosApiException.class,
+                () -> ParamUtils.checkGrayNameV2(":".repeat(64)));
+            assertEquals(400, exception.getErrCode());
+            assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(),
+                exception.getDetailErrCode());
+            assertTrue(exception.getErrMsg().contains("grayName"));
+        } finally {
+            ReflectionTestUtils.setField(manager, "targetEncoder", originalEncoder);
+        }
+    }
+    
+    @Test
+    void testCheckGrayNameUsesUtf8FilenameBytesOnLinux() {
+        PathEncoderManager.getInstance();
+        String originalOsName = System.getProperty("os.name");
+        try {
+            System.setProperty("os.name", "Linux");
+            String allowedName = "汉".repeat(85);
+            String rejectedName = allowedName + "a";
+            assertDoesNotThrow(() -> ParamUtils.checkGrayName(allowedName));
+            assertDoesNotThrow(() -> ParamUtils.checkGrayNameV2(allowedName));
+            assertThrows(IllegalArgumentException.class,
+                () -> ParamUtils.checkGrayName(rejectedName));
+            NacosApiException exception = assertThrows(NacosApiException.class,
+                () -> ParamUtils.checkGrayNameV2(rejectedName));
+            assertEquals(400, exception.getErrCode());
+            assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(),
+                exception.getDetailErrCode());
+        } finally {
+            System.setProperty("os.name", originalOsName);
+        }
+    }
+    
+    @Test
+    void testCheckGrayNameV2PreservesRocksDbNames() {
+        String originalDiskType = System.getProperty("config_disk_type");
+        PathEncoderManager manager = PathEncoderManager.getInstance();
+        Object originalEncoder = ReflectionTestUtils.getField(manager, "targetEncoder");
+        try {
+            System.setProperty("config_disk_type", "RoCkSdB");
+            ReflectionTestUtils.setField(manager, "targetEncoder", new WindowsEncoder());
+            assertDoesNotThrow(() -> ParamUtils.checkGrayNameV2(":".repeat(128)));
+            assertDoesNotThrow(() -> ParamUtils.checkGrayNameV2("汉".repeat(128)));
+            assertThrows(NacosApiException.class,
+                () -> ParamUtils.checkGrayNameV2("k".repeat(129)));
+            assertThrows(IllegalArgumentException.class,
+                () -> ParamUtils.checkGrayName(":".repeat(64)));
+        } finally {
+            ReflectionTestUtils.setField(manager, "targetEncoder", originalEncoder);
+            if (originalDiskType == null) {
+                System.clearProperty("config_disk_type");
+            } else {
+                System.setProperty("config_disk_type", originalDiskType);
+            }
+        }
+    }
+    
+    @Test
+    @EnabledOnOs({OS.WINDOWS, OS.MAC})
+    void testCheckGrayNamePreservesMultibyteNamesWithCharacterLimit() {
+        assertDoesNotThrow(() -> ParamUtils.checkGrayName("汉".repeat(128)));
+        assertDoesNotThrow(() -> ParamUtils.checkGrayNameV2("汉".repeat(128)));
     }
     
     @Test

@@ -216,7 +216,16 @@ namespace inputs are expected to use `public`, and beta/tag gray behavior is
 verified through the current gray model. Config publish scenarios preserve dots
 inside names while rejecting exact `.` and `..` identity segments, and gray
 validation rejects directory control names and over-length `grayName` (beyond the
-`128` column width) while accepting column-width names. Batch delete and export-by-id scenarios
+`128` column width) while accepting ASCII column-width names and 85-character
+Chinese names. Rawdisk platform-specific gray cases use the explicit external
+server OS property `nacos.test.config.server.os` (`linux`, `windows`, or `mac`):
+Linux covers 256 UTF-8 byte rejection; Windows covers 255/256 encoded filename
+units; Windows/macOS cover 128 Chinese characters. Linux/Windows rejection cases
+also require `nacos.test.config.server.backend=rawdisk` matching the external
+server backend; RocksDB is not subject to the filename budget. Platform cases
+are skipped when their required server properties are absent. API checks cover persistence/query and controlled
+errors, while config unit tests cover actual disk round trips; they do not prove
+cross-OS migration or all-filesystem writability. Batch delete and export-by-id scenarios
 verify that storage IDs remain scoped by the requested namespace, and clone
 scenarios verify that storage IDs are resolved only within the requested source
 namespace before writing to the target namespace. Config, history, and capacity

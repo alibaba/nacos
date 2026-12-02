@@ -80,8 +80,21 @@ Gray publish must:
   [Event Dispatch And NotifyCenter Spec](../design/foundation-event-dispatch-spec.md);
 - record persistence trace with a gray-specific event type.
 
-The dump disk-path validation uses the same `grayName` limit, so every persisted
-gray record stays loadable on restart. A rejected `grayName` is reported as
+With the raw disk backend, publish must also validate the actual local
+`PathEncoderManager` output before persistence. The encoded filename budget is
+`255` UTF-16 code units on Windows and macOS, and `255` UTF-8 bytes on other
+platforms, including Linux. For example, Windows encoding expands `:` to
+`%A3%`: 63 colons followed by `abc` fit, while 64 colons must be rejected with
+`400`. Linux accepts 85 `汉` characters (255 bytes) but rejects an additional
+ASCII character. Windows and macOS retain 128-character Chinese names.
+RocksDB does not use gray names as filenames and retains charset and column-width
+validation without the raw disk filename budget.
+
+Raw disk dump uses the same encoded filename budget, without renaming existing
+files. This validation is local to the node; it does not guarantee portability
+to a different OS or writability on every filesystem, nor does it validate total
+path length. Previously persisted over-budget names remain rejected rather than
+silently migrated. A rejected `grayName` is reported as
 `grayName`, not as another identity field, following the
 [Config Consistency, Dump, And Visibility Spec](config-consistency-dump-visibility-spec.md).
 

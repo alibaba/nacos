@@ -19,9 +19,11 @@ package com.alibaba.nacos.config.server.utils;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
 import com.alibaba.nacos.api.model.v2.ErrorCode;
+import com.alibaba.nacos.common.pathencoder.PathEncoderManager;
 import com.alibaba.nacos.common.utils.StringUtils;
 import org.springframework.http.HttpStatus;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 /**
@@ -42,6 +44,8 @@ public class ParamUtils {
     private static final int TENANT_MAX_LEN = 128;
     
     private static final int GRAY_NAME_MAX_LEN = 128;
+    
+    private static final int GRAY_FILENAME_MAX_LEN = 255;
     
     private static final String CONFIG_TAGS = "config_tags";
     
@@ -275,6 +279,10 @@ public class ParamUtils {
             if (grayName.length() > GRAY_NAME_MAX_LEN) {
                 throw new IllegalArgumentException("too long grayName, over 128");
             }
+            if (isGrayFilenameTooLong(grayName)) {
+                throw new IllegalArgumentException(
+                    "too long grayName after path encoding, over 255");
+            }
         }
     }
     
@@ -293,7 +301,21 @@ public class ParamUtils {
                     ErrorCode.PARAMETER_VALIDATE_ERROR,
                     "too long grayName, over 128");
             }
+            if (!"rocksdb".equalsIgnoreCase(System.getProperty("config_disk_type"))
+                && isGrayFilenameTooLong(grayName)) {
+                throw new NacosApiException(HttpStatus.BAD_REQUEST.value(),
+                    ErrorCode.PARAMETER_VALIDATE_ERROR,
+                    "too long grayName after path encoding, over 255");
+            }
         }
+    }
+    
+    private static boolean isGrayFilenameTooLong(String grayName) {
+        String filename = PathEncoderManager.getInstance().encode(grayName);
+        String osName = System.getProperty("os.name");
+        int length = osName.startsWith("Windows") || osName.startsWith("Mac")
+            ? filename.length() : filename.getBytes(StandardCharsets.UTF_8).length;
+        return length > GRAY_FILENAME_MAX_LEN;
     }
     
 }

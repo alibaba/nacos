@@ -19,6 +19,9 @@ package com.alibaba.nacos.config.server.service;
 import com.alibaba.nacos.api.common.Constants;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
+import com.alibaba.nacos.api.model.v2.ErrorCode;
+import com.alibaba.nacos.common.pathencoder.PathEncoderManager;
+import com.alibaba.nacos.common.pathencoder.impl.WindowsEncoder;
 import com.alibaba.nacos.config.server.model.ConfigInfo;
 import com.alibaba.nacos.config.server.model.ConfigOperateResult;
 import com.alibaba.nacos.config.server.model.ConfigRequestInfo;
@@ -40,6 +43,7 @@ import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Arrays;
 import java.util.List;
@@ -654,6 +658,36 @@ class ConfigOperationServiceTest {
         assertThrows(NacosApiException.class,
             () -> configOperationService.publishConfig(form, new ConfigRequestInfo(), ""));
         Mockito.verifyNoInteractions(configInfoPersistService, configInfoGrayPersistService);
+    }
+    
+    @Test
+    void testPublishConfigGrayRejectsEncodedOverflowBeforePersistence() {
+        PathEncoderManager manager = PathEncoderManager.getInstance();
+        Object originalEncoder = ReflectionTestUtils.getField(manager, "targetEncoder");
+        try {
+            ReflectionTestUtils.setField(manager, "targetEncoder", new WindowsEncoder());
+            ConfigForm form = new ConfigForm();
+            form.setDataId("test");
+            form.setGroup("test");
+            form.setNamespaceId("");
+            form.setContent("gray content");
+            form.setGrayName(":".repeat(64));
+            form.setGrayVersion("1.0.0");
+            form.setGrayRuleExp("region=hz");
+            Mockito.lenient().when(configInfoGrayPersistService.insertOrUpdateGray(
+                any(ConfigInfo.class), anyString(), anyString(), any(), any()))
+                .thenReturn(new ConfigOperateResult());
+            NacosApiException exception = assertThrows(NacosApiException.class,
+                () -> configOperationService.publishConfigGray(Constants.TAG_V2, form,
+                    new ConfigRequestInfo()));
+            assertEquals(400, exception.getErrCode());
+            assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(),
+                exception.getDetailErrCode());
+            assertTrue(exception.getErrMsg().contains("grayName"));
+            Mockito.verifyNoInteractions(configInfoPersistService, configInfoGrayPersistService);
+        } finally {
+            ReflectionTestUtils.setField(manager, "targetEncoder", originalEncoder);
+        }
     }
     
     @Test

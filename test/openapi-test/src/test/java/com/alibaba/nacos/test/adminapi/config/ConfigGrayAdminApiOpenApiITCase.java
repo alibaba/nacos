@@ -20,6 +20,7 @@ import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.common.http.param.Query;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -81,6 +82,76 @@ public class ConfigGrayAdminApiOpenApiITCase extends ConfigAdminApiBaseITCase {
                 configQuery(dataId, groupName, null).addParam("grayName", grayName)).get("data");
         assertEquals(grayName, gray.get("grayName").asText(), gray.toString());
         assertEquals(content, gray.get("content").asText(), gray.toString());
+    }
+    
+    @Test
+    public void testPublishGrayConfigAcceptsMultibyteFilenameBoundary() throws Exception {
+        String dataId = randomDataId("gray-utf8");
+        String groupName = randomGroupName("gray-utf8");
+        String grayName = "汉".repeat(85);
+        publishGrayConfig(dataId, groupName, "", "gray-content", grayName, "region=hz");
+        addCleanup(() -> deleteGrayQuietly(dataId, groupName, "", grayName));
+        JsonNode gray = getJsonOk(ADMIN_CONFIG_GRAY_PATH,
+                configQuery(dataId, groupName, null).addParam("grayName", grayName)).get("data");
+        assertEquals(grayName, gray.get("grayName").asText(), gray.toString());
+        assertEquals("gray-content", gray.get("content").asText(), gray.toString());
+    }
+    
+    @Test
+    @EnabledIfSystemProperty(named = "nacos.test.config.server.os", matches = "(?i)linux")
+    @EnabledIfSystemProperty(named = "nacos.test.config.server.backend", matches = "(?i)rawdisk")
+    public void testPublishGrayConfigRejectsLinuxFilenameByteOverflow() throws Exception {
+        String dataId = randomDataId("gray-utf8-overflow");
+        String groupName = randomGroupName("gray-utf8-overflow");
+        String grayName = "汉".repeat(85) + "a";
+        addCleanup(() -> deleteGrayQuietly(dataId, groupName, "", grayName));
+        assertError(postRaw(ADMIN_CONFIG_GRAY_PATH, Query.newInstance().addParam("dataId", dataId)
+                .addParam("groupName", groupName).addParam("content", "gray-content")
+                .addParam("grayName", grayName).addParam("grayRuleExp", "region=hz")
+                .addParam("grayVersion", "1.0.0")), 400,
+                ErrorCode.PARAMETER_VALIDATE_ERROR, "grayName");
+        assertError(getRaw(ADMIN_CONFIG_GRAY_PATH, configQuery(dataId, groupName, "")
+                .addParam("grayName", grayName)), 404,
+                ErrorCode.RESOURCE_NOT_FOUND, "Config gray version not found");
+    }
+    
+    @Test
+    @EnabledIfSystemProperty(named = "nacos.test.config.server.os", matches = "(?i)windows")
+    @EnabledIfSystemProperty(named = "nacos.test.config.server.backend", matches = "(?i)rawdisk")
+    public void testPublishGrayConfigChecksWindowsEncodedFilenameBoundary() throws Exception {
+        String dataId = randomDataId("gray-encoded");
+        String groupName = randomGroupName("gray-encoded");
+        String grayName = ":".repeat(63) + "abc";
+        publishGrayConfig(dataId, groupName, "", "gray-content", grayName, "region=hz");
+        addCleanup(() -> deleteGrayQuietly(dataId, groupName, "", grayName));
+        JsonNode gray = getJsonOk(ADMIN_CONFIG_GRAY_PATH,
+                configQuery(dataId, groupName, null).addParam("grayName", grayName)).get("data");
+        assertEquals(grayName, gray.get("grayName").asText(), gray.toString());
+        assertEquals("gray-content", gray.get("content").asText(), gray.toString());
+        String rejectedName = ":".repeat(64);
+        addCleanup(() -> deleteGrayQuietly(dataId, groupName, "", rejectedName));
+        assertError(postRaw(ADMIN_CONFIG_GRAY_PATH, Query.newInstance().addParam("dataId", dataId)
+                .addParam("groupName", groupName).addParam("content", "gray-content")
+                .addParam("grayName", rejectedName).addParam("grayRuleExp", "region=hz")
+                .addParam("grayVersion", "1.0.0")), 400,
+                ErrorCode.PARAMETER_VALIDATE_ERROR, "grayName");
+        assertError(getRaw(ADMIN_CONFIG_GRAY_PATH, configQuery(dataId, groupName, "")
+                .addParam("grayName", rejectedName)), 404,
+                ErrorCode.RESOURCE_NOT_FOUND, "Config gray version not found");
+    }
+    
+    @Test
+    @EnabledIfSystemProperty(named = "nacos.test.config.server.os", matches = "(?i)windows|mac")
+    public void testPublishGrayConfigPreservesColumnWidthMultibyteName() throws Exception {
+        String dataId = randomDataId("gray-characters");
+        String groupName = randomGroupName("gray-characters");
+        String grayName = "汉".repeat(128);
+        publishGrayConfig(dataId, groupName, "", "gray-content", grayName, "region=hz");
+        addCleanup(() -> deleteGrayQuietly(dataId, groupName, "", grayName));
+        JsonNode gray = getJsonOk(ADMIN_CONFIG_GRAY_PATH,
+                configQuery(dataId, groupName, null).addParam("grayName", grayName)).get("data");
+        assertEquals(grayName, gray.get("grayName").asText(), gray.toString());
+        assertEquals("gray-content", gray.get("content").asText(), gray.toString());
     }
     
     @Test
