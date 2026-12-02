@@ -112,7 +112,16 @@ public final class ConnectionTable {
         return connections.size();
     }
     
-    static String normalizeName(String name) {
-        return name.trim().toLowerCase(Locale.ROOT);
+    /**
+     * The identity of a connection name: Spring's relaxed key equivalence, so every spelling
+     * that binds to the same configuration block names the same connection.
+     *
+     * @param name declared or submitted name
+     * @return identity key
+     */
+    public static String normalizeName(String name) {
+        // Spring binds relaxed spellings of one key to the same block, so identity must ignore
+        // dashes too; keeping them would register one bound block as several connections.
+        return name.trim().toLowerCase(Locale.ROOT).replace("-", "");
     }
 }

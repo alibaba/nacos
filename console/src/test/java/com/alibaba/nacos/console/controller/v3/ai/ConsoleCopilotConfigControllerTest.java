@@ -319,6 +319,18 @@ class ConsoleCopilotConfigControllerTest {
     }
     
     @Test
+    void testSaveConfigAcceptsRelaxedSpellingOfSelectedConnection() throws Exception {
+        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE)).thenReturn(null);
+        when(configProxy.publishConfig(any(), any())).thenReturn(true);
+        when(agentManager.getConnectionStatus()).thenReturn(
+            statusOfConnections(deploymentConnection("prod-qwen", true, true, null)));
+        
+        saveConfig("{\"selectedConnection\":\"prodqwen\"}");
+        
+        assertEquals("prod-qwen", savedConfig().get("selectedConnection"));
+    }
+    
+    @Test
     void testSaveConfigRejectsUnknownSelectedConnection() throws Exception {
         when(agentManager.getConnectionStatus()).thenReturn(
             statusOfConnections(deploymentConnection("prod-qwen", true, true, null)));

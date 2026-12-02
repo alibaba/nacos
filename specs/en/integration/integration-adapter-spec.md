@@ -230,12 +230,13 @@ Model connection rules:
   connection name, and `legacy` is the name of the connection built from the
   deprecated configuration, which a deployment connection with the same name
   replaces.
-- Connection names follow Spring's relaxed key rules: `Prod-Qwen`, `PROD-QWEN`, and
-  `prod-qwen` identify the same connection, and `selectedConnection` is trimmed and
-  lower-cased with `Locale.ROOT` before merging, lookup, and selection. A name is one
-  configuration-key element; declarations containing dots or non-ASCII characters cannot
-  be resolved by Spring and are ignored. An underscore is not a name separator:
-  `prod_qwen` resolves to a separate connection named `prodqwen`, not `prod-qwen`.
+- Connection names follow Spring's relaxed key rules: `Prod-Qwen`, `PROD-QWEN`,
+  `prod-qwen`, `prodqwen`, and `prod_qwen` identify the same connection, because Spring
+  adapts all of them to one configuration key. Connection identity, lookup, and selection
+  use that same equivalence: trim, lower-case with `Locale.ROOT`, and ignore dashes. The
+  displayed and stored name keeps the first spelling discovered in source priority order.
+  A name is one configuration-key element; declarations containing dots or non-ASCII
+  characters cannot be resolved by Spring and are ignored.
 - When one connection is declared under several spellings, the spellings belong to the
   same configuration block and their fields merge into one connection; no spelling is
   selected over another and no spelling's fields are dropped.

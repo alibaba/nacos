@@ -32,6 +32,7 @@ import org.springframework.stereotype.Component;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -43,9 +44,9 @@ import java.util.Map;
  * malformed block only drops that connection instead of hiding the others.
  *
  * <p>Connection names follow Spring's key conventions: declarations and environment-variable
- * spellings are resolved relaxed, so {@code Prod-Qwen} and {@code prod-qwen} name the same
- * connection. The environment-variable form replaces dots and hyphens with underscores, for
- * example {@code NACOS_COPILOT_CONNECTIONS_PROD_QWEN_MODEL} or
+ * spellings are resolved relaxed, so {@code Prod-Qwen}, {@code prod-qwen} and {@code prodqwen}
+ * name the same connection. The environment-variable form replaces dots and hyphens with
+ * underscores, for example {@code NACOS_COPILOT_CONNECTIONS_PROD_QWEN_MODEL} or
  * {@code NACOS_COPILOT_CONNECTIONS_PROD_QWEN_API_KEY}. Connection values are used verbatim.
  *
  * @author nacos
@@ -86,7 +87,9 @@ public class DeploymentConfigProviderReader implements ProviderReader {
                     binder.bind(entry.getValue(),
                         Bindable.of(DeploymentConnectionDefinition.class));
                 if (bound.isBound()) {
-                    result.add(bound.get().toConnection(entry.getKey()));
+                    String declared = entry.getValue()
+                        .getElement(PREFIX_ELEMENTS, ConfigurationPropertyName.Form.DASHED);
+                    result.add(bound.get().toConnection(declared.trim().toLowerCase(Locale.ROOT)));
                 }
             } catch (RuntimeException e) {
                 LOGGER.warn("Failed to read Copilot connection [{}], skipping it: {}",

@@ -174,10 +174,11 @@ registry、skills.sh 或其他 AI Registry 协议兼容面。
   `apiKey`、`baseUrl`、`endpointPath`、`displayName`、`enabled`、`stream`、
   `enableThinking` 与 `options`；`<name>` 是连接名，`legacy` 是旧配置映射出的连接名，同名部署侧
   连接会替换它。
-- 连接名按 Spring 的 relaxed key 规则解析：`Prod-Qwen`、`PROD-QWEN` 与 `prod-qwen` 指同一个
-  连接，`selectedConnection` 在合并、查找与选择前去掉首尾空白并按 `Locale.ROOT` 转小写。
-  `<name>` 是配置 key 的一个元素；含点号或非 ASCII 字符的声明 Spring 无法解析，会被忽略。
-  下划线不是连接名分隔符：`prod_qwen` 解析为另一个连接 `prodqwen`，不是 `prod-qwen`。
+- 连接名按 Spring 的 relaxed key 规则解析：`Prod-Qwen`、`PROD-QWEN`、`prod-qwen`、
+  `prodqwen` 与 `prod_qwen` 指同一个连接，因为 Spring 把它们适配为同一个配置 key。
+  连接身份、查找与选择使用同一等价规则：去掉首尾空白、按 `Locale.ROOT` 转小写并忽略
+  连字符；展示与保存的名字保留按配置源优先级最先发现的拼写。`<name>` 是配置 key 的一个
+  元素；含点号或非 ASCII 字符的声明 Spring 无法解析，会被忽略。
 - 同一连接以多种拼写声明时，各拼写属于同一块配置，字段合并到同一个连接；不再按拼写择一，
   也不忽略其余拼写的字段。
 - 连接块中的字段按 Spring 的优先级解析：JVM 系统属性高于环境变量，环境变量高于配置文件；

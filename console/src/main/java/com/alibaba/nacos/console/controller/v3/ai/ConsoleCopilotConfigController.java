@@ -41,6 +41,7 @@ import com.alibaba.nacos.console.proxy.config.ConfigProxy;
 import com.alibaba.nacos.copilot.config.CopilotAgentManager;
 import com.alibaba.nacos.copilot.config.CopilotProperties;
 import com.alibaba.nacos.copilot.config.StoredCopilotConfig;
+import com.alibaba.nacos.copilot.connection.ConnectionTable;
 import com.alibaba.nacos.copilot.connection.CopilotConnectionInfo;
 import com.alibaba.nacos.copilot.connection.CopilotConnectionStatus;
 import com.alibaba.nacos.copilot.constant.CopilotConstants;
@@ -61,7 +62,6 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
 
 import static com.alibaba.nacos.plugin.auth.constant.Constants.Resource.CONSOLE_RESOURCE_NAME_PREFIX;
@@ -302,11 +302,11 @@ public class ConsoleCopilotConfigController {
     }
     
     private CopilotConnectionInfo findConnection(String name) {
-        String normalized = name.toLowerCase(Locale.ROOT);
+        String normalized = ConnectionTable.normalizeName(name);
         for (CopilotConnectionInfo connection : agentManager.getConnectionStatus()
             .getConnections()) {
             if (connection.getName() != null
-                && connection.getName().toLowerCase(Locale.ROOT).equals(normalized)) {
+                && ConnectionTable.normalizeName(connection.getName()).equals(normalized)) {
                 return connection;
             }
         }

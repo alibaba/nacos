@@ -131,7 +131,7 @@ class DeploymentConfigProviderReaderTest {
     }
     
     @Test
-    void testUnderscoredNameBecomesItsOwnConnection() {
+    void testUnderscoredNameSharesTheRelaxedConnectionBlock() {
         MockEnvironment environment = new MockEnvironment()
             .withProperty("nacos.copilot.connections.prod-qwen.providerId", "dashscope")
             .withProperty("nacos.copilot.connections.prod-qwen.model", "qwen-max")
@@ -139,11 +139,62 @@ class DeploymentConfigProviderReaderTest {
             .withProperty("nacos.copilot.connections.prod_qwen.model", "qwen-plus");
         DeploymentConfigProviderReader reader = new DeploymentConfigProviderReader();
         
-        Map<String, CopilotModelConnection> connections = byName(reader.read(context(environment)));
+        List<CopilotModelConnection> connections = reader.read(context(environment));
         
-        assertEquals(2, connections.size());
-        assertEquals("qwen-max", connections.get("prod-qwen").getModel());
-        assertEquals("qwen-plus", connections.get("prodqwen").getModel());
+        assertEquals(1, connections.size());
+        assertEquals("prod-qwen", connections.get(0).getName());
+        assertEquals("qwen-max", connections.get(0).getModel());
+    }
+    
+    @Test
+    void testDashlessSpellingDoesNotRegisterASecondConnection() {
+        MockEnvironment environment = new MockEnvironment()
+            .withProperty("nacos.copilot.connections.prod-qwen.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.prod-qwen.model", "qwen-max")
+            .withProperty("nacos.copilot.connections.prod-qwen.apiKey", "file-key")
+            .withProperty("nacos.copilot.connections.prodqwen.providerId", "openai")
+            .withProperty("nacos.copilot.connections.prodqwen.model", "gpt-4")
+            .withProperty("nacos.copilot.connections.prodqwen.apiKey", "other-key");
+        DeploymentConfigProviderReader reader = new DeploymentConfigProviderReader();
+        
+        List<CopilotModelConnection> connections = reader.read(context(environment));
+        
+        assertEquals(1, connections.size());
+        assertEquals("prod-qwen", connections.get(0).getName());
+        assertEquals("dashscope:qwen-max", connections.get(0).getModelId());
+        assertEquals("file-key", connections.get(0).getApiKey());
+    }
+    
+    @Test
+    void testHigherSourceOverrideOfAnotherSpellingStaysInOneConnection() {
+        MockEnvironment environment = new MockEnvironment()
+            .withProperty("nacos.copilot.connections.prod-qwen.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.prod-qwen.model", "qwen-max")
+            .withProperty("nacos.copilot.connections.prod-qwen.apiKey", "file-key");
+        environment.getPropertySources().addFirst(new MapPropertySource("higher",
+            Map.of("nacos.copilot.connections.prodqwen.model", "higher-model")));
+        DeploymentConfigProviderReader reader = new DeploymentConfigProviderReader();
+        
+        List<CopilotModelConnection> connections = reader.read(context(environment));
+        
+        assertEquals(1, connections.size());
+        // The higher-priority source is discovered first, so its spelling names the connection.
+        assertEquals("prodqwen", connections.get(0).getName());
+        assertEquals("higher-model", connections.get(0).getModel());
+        assertEquals("file-key", connections.get(0).getApiKey());
+    }
+    
+    @Test
+    void testConnectionLookupAcceptsRelaxedSpellings() {
+        MockEnvironment environment = new MockEnvironment()
+            .withProperty("nacos.copilot.connections.prod-qwen.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.prod-qwen.model", "qwen-max");
+        ConnectionTable table =
+            new ConnectionTable(new DeploymentConfigProviderReader().read(context(environment)));
+        
+        assertEquals("prod-qwen", table.get("prodqwen").getName());
+        assertEquals("prod-qwen", table.get("PROD-QWEN").getName());
+        assertEquals("prod-qwen", table.get(" prod-qwen ").getName());
     }
     
     @Test
