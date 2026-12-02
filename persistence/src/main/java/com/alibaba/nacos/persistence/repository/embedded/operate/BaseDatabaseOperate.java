@@ -248,10 +248,7 @@ public interface BaseDatabaseOperate extends DatabaseOperate {
                 } catch (BadSqlGrammarException | DataIntegrityViolationException e) {
                     LOGGER.error("[db-error] sql : {}, args : {}, error : {}", errSql[0], args[0],
                         e.toString());
-                    if (consumer != null) {
-                        consumer.accept(Boolean.FALSE, e);
-                    }
-                    return Boolean.FALSE;
+                    throw e;
                 } catch (CannotGetJdbcConnectionException e) {
                     LOGGER.error("[db-error] sql : {}, args : {}, error : {}", errSql[0], args[0],
                         e.toString());
@@ -263,7 +260,8 @@ public interface BaseDatabaseOperate extends DatabaseOperate {
                     throw e;
                 }
             });
-        } catch (IllegalTransactionStateException e) {
+        } catch (BadSqlGrammarException | DataIntegrityViolationException
+            | IllegalTransactionStateException e) {
             LoggerUtils.printIfDebugEnabled(LOGGER, "Roll back transaction for {} ",
                 e.getMessage());
             if (consumer != null) {

@@ -196,6 +196,15 @@ Rules:
 For Config, repository interfaces are defined by the
 [Config Persistence, Dump, And History Spec](../config/config-persistence-history-spec.md).
 
+### 4.1 Embedded write batches
+
+In the shared embedded write executor, a statement that raises
+`BadSqlGrammarException` or `DataIntegrityViolationException` must roll back
+the transaction, including statements already executed in the batch. The
+executor returns failure after the rollback and invokes the failure callback
+once, if supplied, with the original exception. A zero-row update marked
+with `rollBackOnUpdateFail` also rolls back the batch.
+
 ## 5. Distributed Embedded Storage
 
 Distributed embedded storage uses the CP foundation for durable write ordering.
