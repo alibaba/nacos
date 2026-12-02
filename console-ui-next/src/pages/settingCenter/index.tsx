@@ -49,10 +49,7 @@ function matchConnection(
   connections: CopilotConnectionInfo[],
   selection: string
 ): CopilotConnectionInfo | undefined {
-  const normalized = selection.trim().toLowerCase().replace(/-/g, '');
-  return connections.find(
-    (connection) => connection.name.trim().toLowerCase().replace(/-/g, '') === normalized
-  );
+  return connections.find((connection) => connection.name === selection);
 }
 
 function connectionLabel(connection: CopilotConnectionInfo): string {
@@ -153,7 +150,7 @@ export default function SettingCenterPage() {
       const response = await client.get('v3/console/copilot/config');
       const body = response as unknown as { data: CopilotConfigView };
       const next = body.data || {};
-      const storedSelection = (next.selectedConnection ?? '').trim();
+      const storedSelection = next.selectedConnection ?? '';
       const matched = matchConnection(next.connections ?? [], storedSelection);
       // A stored selection that can no longer serve requests falls back to automatic, so the
       // form never submits a connection the server would reject.
@@ -199,7 +196,7 @@ export default function SettingCenterPage() {
   };
 
   const connections = config.connections ?? [];
-  const storedSelection = (config.selectedConnection ?? '').trim();
+  const storedSelection = config.selectedConnection ?? '';
   const selectionKnown =
     !storedSelection || Boolean(matchConnection(connections, storedSelection));
   const activeConnection = config.activeConnection
@@ -281,7 +278,7 @@ export default function SettingCenterPage() {
                         key={connection.name}
                         connection={connection}
                         active={
-                          activeConnection?.name.toLowerCase() === connection.name.toLowerCase()
+                          activeConnection?.name === connection.name
                         }
                         labels={sourceLabels}
                       />

@@ -41,7 +41,7 @@ import com.alibaba.nacos.console.proxy.config.ConfigProxy;
 import com.alibaba.nacos.copilot.config.CopilotAgentManager;
 import com.alibaba.nacos.copilot.config.CopilotProperties;
 import com.alibaba.nacos.copilot.config.StoredCopilotConfig;
-import com.alibaba.nacos.copilot.connection.ConnectionTable;
+import com.alibaba.nacos.copilot.util.CopilotConnectionIdUtil;
 import com.alibaba.nacos.copilot.connection.CopilotConnectionInfo;
 import com.alibaba.nacos.copilot.connection.CopilotConnectionStatus;
 import com.alibaba.nacos.copilot.constant.CopilotConstants;
@@ -133,7 +133,8 @@ public class ConsoleCopilotConfigController {
         view.setModel(config.getModel());
         view.setStudioUrl(config.getStudioUrl());
         view.setStudioProject(config.getStudioProject());
-        view.setSelectedConnection(config.getSelectedConnection());
+        view.setSelectedConnection(
+            CopilotConnectionIdUtil.normalize(config.getSelectedConnection()));
         
         CopilotConnectionStatus status = agentManager.getConnectionStatus();
         view.setConnections(status.getConnections());
@@ -173,7 +174,7 @@ public class ConsoleCopilotConfigController {
             throw new NacosException(NacosException.INVALID_PARAM, "Configuration cannot be null");
         }
         // A null selection keeps the stored value, an empty one clears it, and a non-empty
-        // one is the declared spelling of the connection that passed validation.
+        // one is the canonical ID of the connection that passed validation.
         String submittedSelection = resolveSubmittedSelection(config.getSelectedConnection());
         
         for (int attempt = 0; attempt < MAX_SAVE_ATTEMPTS; attempt++) {
@@ -211,7 +212,7 @@ public class ConsoleCopilotConfigController {
      *
      * @param submittedConnection raw value from the request, {@code null} keeps the stored one
      * @return {@code null} to keep the stored value, an empty string to clear it, or the
-     *     declared connection name to store
+     *     canonical connection ID to store
      */
     private String resolveSubmittedSelection(String submittedConnection) throws NacosException {
         if (submittedConnection == null) {
@@ -220,6 +221,10 @@ public class ConsoleCopilotConfigController {
         String trimmed = submittedConnection.trim();
         if (trimmed.isEmpty()) {
             return "";
+        }
+        if (!CopilotConnectionIdUtil.isValid(trimmed)) {
+            throw new NacosApiException(HttpStatus.BAD_REQUEST.value(),
+                ErrorCode.PARAMETER_VALIDATE_ERROR, "Invalid Copilot connection ID");
         }
         CopilotConnectionInfo connection = findConnection(trimmed);
         if (connection == null) {
@@ -238,8 +243,7 @@ public class ConsoleCopilotConfigController {
                 "Copilot connection [" + trimmed + "] is unavailable: "
                     + connection.getUnavailableReason());
         }
-        // Store the declared spelling so the selection matches the connection table exactly.
-        return connection.getName();
+        return CopilotConnectionIdUtil.normalize(connection.getName());
     }
     
     private void applyPatch(Map<String, Object> document, ConsoleCopilotConfigForm patch,
@@ -302,11 +306,10 @@ public class ConsoleCopilotConfigController {
     }
     
     private CopilotConnectionInfo findConnection(String name) {
-        String normalized = ConnectionTable.normalizeName(name);
+        String normalized = CopilotConnectionIdUtil.normalize(name);
         for (CopilotConnectionInfo connection : agentManager.getConnectionStatus()
             .getConnections()) {
-            if (connection.getName() != null
-                && ConnectionTable.normalizeName(connection.getName()).equals(normalized)) {
+            if (normalized.equals(CopilotConnectionIdUtil.normalize(connection.getName()))) {
                 return connection;
             }
         }

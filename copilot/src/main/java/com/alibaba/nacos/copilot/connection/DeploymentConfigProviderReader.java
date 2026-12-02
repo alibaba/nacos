@@ -16,6 +16,7 @@
 
 package com.alibaba.nacos.copilot.connection;
 
+import com.alibaba.nacos.copilot.util.CopilotConnectionIdUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.bind.BindResult;
@@ -27,6 +28,10 @@ import org.springframework.boot.context.properties.source.ConfigurationPropertyS
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.boot.context.properties.source.IterableConfigurationPropertySource;
 import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.core.env.EnumerablePropertySource;
+import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.PropertySource;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;
@@ -38,16 +43,18 @@ import java.util.Map;
 /**
  * Reads model connections from {@code nacos.copilot.connections.<name>.*}.
  *
- * <p>Property sources are scoped to that prefix through Spring's configuration-property view
- * instead of filtering raw property names, so relaxed environment-variable and property-file
+ * <p>Raw connection IDs are validated before property sources are adapted and scoped through
+ * Spring's configuration-property view. Relaxed environment-variable and property-file
  * spellings and their precedence keep working. Each connection is bound separately, so a
  * malformed block only drops that connection instead of hiding the others.
  *
- * <p>Connection names follow Spring's key conventions: declarations and environment-variable
- * spellings are resolved relaxed, so {@code Prod-Qwen}, {@code prod-qwen} and {@code prodqwen}
- * name the same connection. The environment-variable form replaces dots and hyphens with
- * underscores, for example {@code NACOS_COPILOT_CONNECTIONS_PROD_QWEN_MODEL} or
- * {@code NACOS_COPILOT_CONNECTIONS_PROD_QWEN_API_KEY}. Connection values are used verbatim.
+ * <p>Connection IDs accept ASCII letters, digits, dashes and underscores, with at least one
+ * letter or digit. Their canonical identity ignores case, dashes and underscores. Binding
+ * still uses Spring's original connection prefix, not a normalized property path. Pure
+ * environment declarations use the canonical segment, for example
+ * {@code NACOS_COPILOT_CONNECTIONS_PRODQWEN_MODEL}. The {@code PROD_QWEN} spelling can override
+ * a known file prefix but is not a general encoding of one path element. Connection values
+ * are used verbatim.
  *
  * @author nacos
  */
@@ -105,10 +112,49 @@ public class DeploymentConfigProviderReader implements ProviderReader {
      */
     private List<ConfigurationPropertySource> scopedSources(ConfigurableEnvironment environment) {
         List<ConfigurationPropertySource> scoped = new ArrayList<>();
-        for (ConfigurationPropertySource source : ConfigurationPropertySources.get(environment)) {
-            scoped.add(source.filter(PREFIX_NAME::isAncestorOf));
+        for (PropertySource<?> source : environment.getPropertySources()) {
+            if (ConfigurationPropertySources.isAttachedConfigurationPropertySource(source)) {
+                continue;
+            }
+            PropertySource<?> safe = source;
+            if (source instanceof EnumerablePropertySource) {
+                Map<String, Object> values = new LinkedHashMap<>();
+                boolean systemEnvironment = source instanceof SystemEnvironmentPropertySource;
+                for (String name : ((EnumerablePropertySource<?>) source).getPropertyNames()) {
+                    // Spring sanitizes even Form.ORIGINAL, so validate raw IDs before adapting.
+                    if (hasValidRawId(name, '.')
+                        && (!systemEnvironment || hasValidRawId(name, '_'))) {
+                        values.put(name, source.getProperty(name));
+                    }
+                }
+                safe = systemEnvironment
+                    ? new SystemEnvironmentPropertySource(source.getName(), values)
+                    : new MapPropertySource(source.getName(), values);
+            }
+            for (ConfigurationPropertySource adapted : ConfigurationPropertySources.from(safe)) {
+                scoped.add(adapted.filter(PREFIX_NAME::isAncestorOf));
+            }
         }
         return scoped;
+    }
+    
+    private boolean hasValidRawId(String name, char separator) {
+        int start = 0;
+        for (int i = 0; i < PREFIX_ELEMENTS; i++) {
+            int boundary = name.indexOf(separator, start);
+            if (boundary < 0) {
+                return true;
+            }
+            start = boundary + 1;
+        }
+        ConfigurationPropertyName prefix =
+            ConfigurationPropertyName.adapt(name.substring(0, start - 1), separator);
+        if (!PREFIX_NAME.equals(prefix)) {
+            return true;
+        }
+        int end = name.indexOf(separator, start);
+        String rawId = end < 0 ? name.substring(start) : name.substring(start, end);
+        return CopilotConnectionIdUtil.isValid(rawId);
     }
     
     /**
@@ -137,9 +183,14 @@ public class DeploymentConfigProviderReader implements ProviderReader {
                     || name.getNumberOfElements() <= PREFIX_ELEMENTS) {
                     continue;
                 }
+                String original = name.getElement(PREFIX_ELEMENTS,
+                    ConfigurationPropertyName.Form.ORIGINAL);
+                if (!CopilotConnectionIdUtil.isValid(original)) {
+                    continue;
+                }
                 String element = name.getElement(PREFIX_ELEMENTS,
                     ConfigurationPropertyName.Form.DASHED);
-                names.putIfAbsent(ConnectionTable.normalizeName(element),
+                names.putIfAbsent(CopilotConnectionIdUtil.normalize(original),
                     PREFIX_NAME.append(element));
             }
         }

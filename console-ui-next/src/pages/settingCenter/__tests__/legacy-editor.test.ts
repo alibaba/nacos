@@ -48,6 +48,32 @@ function renderLoadedSettings(config: CopilotConfigView): string {
   return renderToStaticMarkup(createElement(SettingCenterPage));
 }
 
+describe('canonical connection IDs', () => {
+  it('uses the backend ID independently of the display name and model', () => {
+    const html = renderLoadedSettings({
+      selectedConnection: 'prodqwen',
+      activeConnection: 'prodqwen',
+      connections: [
+        { name: 'alpha', displayName: 'Alpha', enabled: true, available: true },
+        {
+          name: 'prodqwen',
+          displayName: 'Prod-Qwen / Production',
+          model: 'qwen-turbo',
+          enabled: true,
+          available: true,
+        },
+      ],
+    });
+
+    expect(html).toContain('id="copilot-connection-prodqwen"');
+    expect(html).toContain('value="prodqwen"');
+    expect(html).toContain('Prod-Qwen / Production');
+    expect(html).toContain('qwen-turbo');
+    expect(html).not.toContain('settings.connectionMissing');
+    expect(html).toContain('lucide-circle-check');
+  });
+});
+
 describe('deprecated legacy editor', () => {
   it.each([
     { name: 'missing runtime table', connections: undefined },

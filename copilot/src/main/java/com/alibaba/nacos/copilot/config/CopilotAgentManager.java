@@ -29,6 +29,7 @@ import com.alibaba.nacos.copilot.connection.LegacyConfigProviderReader;
 import com.alibaba.nacos.copilot.connection.ProviderReadContext;
 import com.alibaba.nacos.copilot.connection.ProviderReaderAggregator;
 import com.alibaba.nacos.copilot.connection.SelectionSource;
+import com.alibaba.nacos.copilot.util.CopilotConnectionIdUtil;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.studio.StudioManager;
@@ -200,6 +201,11 @@ public class CopilotAgentManager {
             return;
         }
         String selected = config.getSelectedConnection();
+        if (!CopilotConnectionIdUtil.isValid(selected)) {
+            LOGGER.warn("Selected Copilot connection [{}] has invalid ID syntax, routing falls "
+                + "back to the default selection order", selected);
+            return;
+        }
         CopilotModelConnection connection = connectionTable.get(selected);
         if (connection == null) {
             LOGGER.warn("Selected Copilot connection [{}] does not exist, routing falls back "

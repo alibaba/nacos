@@ -419,6 +419,21 @@ Fixtures use the generic Config API and restore the prior document through the
 existing cleanup/session helpers;
 no LLM generation is invoked.
 
+The 2026-12-02 canonical-ID update adds GET normalization of a raw stored
+`Prod_Qwen` selection without rewriting it on read or unrelated save,
+retained malformed stored selections with their provenance for diagnostics,
+and HTTP 400/no-write coverage for malformed connection IDs. On 2026-12-02,
+all 12 Copilot cases passed against a freshly rebuilt isolated standalone server,
+including these three new cases and the nine existing regression cases. The
+malformed stored-selection fixture activates the raw document through the existing
+save API before asserting runtime provenance. This run used disabled auth and no
+real provider credentials; no LLM generation or auth-on execution is claimed.
+Pure environment declaration, file/environment deduplication and cross-spelling
+routing with a second valid connection are covered by directed unit fixtures,
+not the default standalone profile. Canonical IDs are exposed by the API and
+persisted for submitted selections; the UI uses those IDs without its own
+normalization.
+
 On 2026-11-24, the rebuilt isolated standalone server passed all 9 Copilot cases
 and all 11 Config Admin cases, including the 4 new conditional-publish cases.
 Test compilation and RAT/Checkstyle/SpotBugs/Spotless checks passed. This local

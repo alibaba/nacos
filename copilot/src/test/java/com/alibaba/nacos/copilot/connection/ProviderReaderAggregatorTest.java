@@ -73,6 +73,21 @@ class ProviderReaderAggregatorTest {
     }
     
     @Test
+    void testUnderscoreAndDashSpellingsShareCanonicalIdentityAcrossReaders() {
+        ProviderReaderAggregator aggregator = aggregator(
+            reader(100, Collections.singletonList(
+                buildConnection("Prod_Qwen", "legacy-model", true, 100))),
+            reader(10, Collections.singletonList(
+                buildConnection("PROD-QWEN", "deployment-model", true, 10))));
+        
+        ConnectionTable table = aggregator.readAll(CONTEXT);
+        
+        assertEquals(1, table.size());
+        assertEquals("prodqwen", table.get("prod_qwen").getName());
+        assertEquals("deployment-model", table.get("prod_qwen").getModel());
+    }
+    
+    @Test
     void testFirstConnectionWinsInsideOneReader() {
         ProviderReaderAggregator aggregator = aggregator(
             reader(10, Arrays.asList(buildConnection(" Legacy ", "qwen-plus", true, 10),
@@ -152,8 +167,8 @@ class ProviderReaderAggregatorTest {
         
         ConnectionTable table = aggregator.readAll(CONTEXT);
         
-        assertEquals("prod-qwen", table.getAll().iterator().next().getName());
-        assertEquals("prod-qwen", table.getDefault().getName());
+        assertEquals("prodqwen", table.getAll().iterator().next().getName());
+        assertEquals("prodqwen", table.getDefault().getName());
     }
     
     @Test

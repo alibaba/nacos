@@ -40,6 +40,8 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -291,7 +293,7 @@ class ConsoleCopilotConfigControllerTest {
         assertEquals("new-model", saved.get("model"));
         assertEquals("keep-url", saved.get("studioUrl"));
         assertEquals("keep-proj", saved.get("studioProject"));
-        assertEquals("keep-connection", saved.get("selectedConnection"));
+        assertEquals("keepconnection", saved.get("selectedConnection"));
     }
     
     @Test
@@ -303,7 +305,7 @@ class ConsoleCopilotConfigControllerTest {
         
         saveConfig("{\"selectedConnection\":\"  prod-qwen  \"}");
         
-        assertEquals("prod-qwen", savedConfig().get("selectedConnection"));
+        assertEquals("prodqwen", savedConfig().get("selectedConnection"));
     }
     
     @Test
@@ -315,7 +317,7 @@ class ConsoleCopilotConfigControllerTest {
         
         saveConfig("{\"selectedConnection\":\"PROD-QWEN\"}");
         
-        assertEquals("prod-qwen", savedConfig().get("selectedConnection"));
+        assertEquals("prodqwen", savedConfig().get("selectedConnection"));
     }
     
     @Test
@@ -327,7 +329,105 @@ class ConsoleCopilotConfigControllerTest {
         
         saveConfig("{\"selectedConnection\":\"prodqwen\"}");
         
-        assertEquals("prod-qwen", savedConfig().get("selectedConnection"));
+        assertEquals("prodqwen", savedConfig().get("selectedConnection"));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"Prod-Qwen", "PROD-QWEN", "prodqwen", "prod_qwen", "  Prod_Qwen  "})
+    void testSaveAcceptedSelectionSpellingsStoresCanonicalId(String selection) throws Exception {
+        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE)).thenReturn(null);
+        when(configProxy.publishConfig(any(), any())).thenReturn(true);
+        when(agentManager.getConnectionStatus()).thenReturn(
+            statusOfConnections(deploymentConnection("Prod-Qwen", true, true, null)));
+        
+        saveConfig("{\"selectedConnection\":\"" + selection + "\"}");
+        
+        assertEquals("prodqwen", savedConfig().get("selectedConnection"));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"prod.qwen", "prod$qwen", "prod qwen", "生产", "-_"})
+    void testSaveInvalidSelectionRejectsWithoutPersistence(String selection) throws Exception {
+        org.mockito.Mockito.lenient().when(agentManager.getConnectionStatus()).thenReturn(
+            statusOfConnections(deploymentConnection("prodqwen", true, true, null)));
+        mockMvc.perform(post("/v3/console/copilot/config")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"selectedConnection\":\"" + selection + "\"}"))
+            .andExpect(status().isBadRequest());
+        
+        verify(configProxy, never()).publishConfig(any(), any());
+        verify(agentManager, never()).refreshConfig();
+    }
+    
+    @Test
+    void testGetCanonicalStoredSelectionKeepsDifferentDeploymentSelectionAndSource()
+        throws Exception {
+        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE))
+            .thenReturn(configDetailJson("{\"selectedConnection\":\"  Prod_Qwen  \"}"));
+        when(agentManager.getConnectionStatus()).thenReturn(new CopilotConnectionStatus(
+            Arrays.asList(CopilotConnectionInfo.from(deploymentConnection("Prod-Qwen", true,
+                true, null)), CopilotConnectionInfo.from(
+                    deploymentConnection("Other-Qwen",
+                        true, true, null))),
+            "otherqwen", "otherqwen", SelectionSource.DEPLOYMENT));
+        
+        ConsoleCopilotConfig result = getConfig();
+        
+        assertEquals("prodqwen", result.getSelectedConnection());
+        assertEquals("otherqwen", result.getEffectiveSelectedConnection());
+        assertEquals("otherqwen", result.getActiveConnection());
+        assertEquals(SelectionSource.DEPLOYMENT, result.getSelectedConnectionSource());
+        assertEquals("prodqwen", result.getConnections().get(0).getName());
+    }
+    
+    @Test
+    void testGetCanonicalStoredSelectionReportsStoredSource() throws Exception {
+        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE))
+            .thenReturn(configDetailJson("{\"selectedConnection\":\"PROD_QWEN\"}"));
+        when(agentManager.getConnectionStatus()).thenReturn(new CopilotConnectionStatus(
+            Collections.singletonList(CopilotConnectionInfo.from(deploymentConnection(
+                "prodqwen", true, true, null))),
+            "prodqwen", "prodqwen", SelectionSource.STORED));
+        
+        ConsoleCopilotConfig result = getConfig();
+        
+        assertEquals("prodqwen", result.getSelectedConnection());
+        assertEquals("prodqwen", result.getEffectiveSelectedConnection());
+        assertEquals(SelectionSource.STORED, result.getSelectedConnectionSource());
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"prod.qwen", "___"})
+    void testGetInvalidStoredSelectionPreservesRawDiagnosticWithoutRewriting(String selection)
+        throws Exception {
+        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE)).thenReturn(
+            configDetailJson("{\"selectedConnection\":\"  " + selection + "  \"}"));
+        when(agentManager.getConnectionStatus()).thenReturn(new CopilotConnectionStatus(
+            Arrays.asList(CopilotConnectionInfo.from(deploymentConnection("alpha", true,
+                true, null)), CopilotConnectionInfo.from(
+                    deploymentConnection("prodqwen",
+                        true, true, null))),
+            "alpha", selection, SelectionSource.STORED));
+        
+        ConsoleCopilotConfig result = getConfig();
+        
+        assertEquals(selection, result.getSelectedConnection());
+        assertEquals(selection, result.getEffectiveSelectedConnection());
+        assertEquals(SelectionSource.STORED, result.getSelectedConnectionSource());
+        assertEquals("alpha", result.getActiveConnection());
+        verify(configProxy, never()).publishConfig(any(), any());
+        verify(agentManager, never()).refreshConfig();
+    }
+    
+    @Test
+    void testUnrelatedSaveDoesNotRewriteRawStoredSelectionSpelling() throws Exception {
+        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE))
+            .thenReturn(configDetailJson("{\"selectedConnection\":\"  Prod_Qwen  \"}"));
+        when(configProxy.publishConfig(any(), any())).thenReturn(true);
+        
+        saveConfig("{\"studioProject\":\"new-project\"}");
+        
+        assertEquals("  Prod_Qwen  ", savedConfig().get("selectedConnection"));
     }
     
     @Test
@@ -463,7 +563,7 @@ class ConsoleCopilotConfigControllerTest {
         assertEquals("keep-model", saved.get("model"));
         assertEquals("keep-url", saved.get("studioUrl"));
         assertEquals("keep-proj", saved.get("studioProject"));
-        assertEquals("keep-connection", saved.get("selectedConnection"));
+        assertEquals("keepconnection", saved.get("selectedConnection"));
     }
     
     @Test

@@ -18,6 +18,9 @@ package com.alibaba.nacos.copilot.connection;
 
 import com.alibaba.nacos.copilot.config.CopilotProperties;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.PropertySource;
@@ -28,6 +31,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -65,7 +69,7 @@ class DeploymentConfigProviderReaderTest {
         Map<String, CopilotModelConnection> connections = byName(reader.read(context(environment)));
         
         assertEquals(2, connections.size());
-        CopilotModelConnection prod = connections.get("prod-qwen");
+        CopilotModelConnection prod = connections.get("prodqwen");
         assertEquals("dashscope:qwen-max", prod.getModelId());
         assertEquals("secret", prod.getApiKey());
         assertEquals("Prod Qwen", prod.getDisplayName());
@@ -78,8 +82,8 @@ class DeploymentConfigProviderReaderTest {
         assertEquals(DeploymentConfigProviderReader.ORDER, prod.getPriority());
         assertEquals(CredentialSource.DEPLOYMENT, prod.getCredentialSource());
         assertTrue(prod.isEnabled());
-        assertEquals("local-ollama", connections.get("local-ollama").getName());
-        assertNull(connections.get("local-ollama").getCredentialSource());
+        assertEquals("localollama", connections.get("localollama").getName());
+        assertNull(connections.get("localollama").getCredentialSource());
     }
     
     @Test
@@ -93,7 +97,7 @@ class DeploymentConfigProviderReaderTest {
         List<CopilotModelConnection> connections = reader.read(context(environment));
         
         assertEquals(1, connections.size());
-        assertEquals("prod-qwen", connections.get(0).getName());
+        assertEquals("prodqwen", connections.get(0).getName());
         assertEquals("dashscope:qwen-max", connections.get(0).getModelId());
         assertEquals("secret", connections.get(0).getApiKey());
     }
@@ -110,7 +114,7 @@ class DeploymentConfigProviderReaderTest {
         List<CopilotModelConnection> connections = reader.read(context(environment));
         
         assertEquals(1, connections.size());
-        assertEquals("prod-qwen", connections.get(0).getName());
+        assertEquals("prodqwen", connections.get(0).getName());
     }
     
     @Test
@@ -124,7 +128,7 @@ class DeploymentConfigProviderReaderTest {
         List<CopilotModelConnection> connections = reader.read(context(environment));
         
         assertEquals(1, connections.size());
-        assertEquals("prod-qwen", connections.get(0).getName());
+        assertEquals("prodqwen", connections.get(0).getName());
         assertEquals("dashscope", connections.get(0).getProviderId());
         assertEquals("qwen-max", connections.get(0).getModel());
         assertEquals("secret", connections.get(0).getApiKey());
@@ -142,7 +146,7 @@ class DeploymentConfigProviderReaderTest {
         List<CopilotModelConnection> connections = reader.read(context(environment));
         
         assertEquals(1, connections.size());
-        assertEquals("prod-qwen", connections.get(0).getName());
+        assertEquals("prodqwen", connections.get(0).getName());
         assertEquals("qwen-max", connections.get(0).getModel());
     }
     
@@ -160,7 +164,7 @@ class DeploymentConfigProviderReaderTest {
         List<CopilotModelConnection> connections = reader.read(context(environment));
         
         assertEquals(1, connections.size());
-        assertEquals("prod-qwen", connections.get(0).getName());
+        assertEquals("prodqwen", connections.get(0).getName());
         assertEquals("dashscope:qwen-max", connections.get(0).getModelId());
         assertEquals("file-key", connections.get(0).getApiKey());
     }
@@ -178,7 +182,7 @@ class DeploymentConfigProviderReaderTest {
         List<CopilotModelConnection> connections = reader.read(context(environment));
         
         assertEquals(1, connections.size());
-        // The higher-priority source is discovered first, so its spelling names the connection.
+        // Source precedence changes fields, not the canonical ID.
         assertEquals("prodqwen", connections.get(0).getName());
         assertEquals("higher-model", connections.get(0).getModel());
         assertEquals("file-key", connections.get(0).getApiKey());
@@ -192,9 +196,13 @@ class DeploymentConfigProviderReaderTest {
         ConnectionTable table =
             new ConnectionTable(new DeploymentConfigProviderReader().read(context(environment)));
         
-        assertEquals("prod-qwen", table.get("prodqwen").getName());
-        assertEquals("prod-qwen", table.get("PROD-QWEN").getName());
-        assertEquals("prod-qwen", table.get(" prod-qwen ").getName());
+        assertEquals("prodqwen", table.get("prodqwen").getName());
+        assertEquals("prodqwen", table.get("PROD-QWEN").getName());
+        assertEquals("prodqwen", table.get(" prod-qwen ").getName());
+        assertEquals("prodqwen", table.get("prod_qwen").getName());
+        assertNull(table.get("prod$qwen"));
+        assertNull(table.get(null));
+        assertNull(table.get("   "));
     }
     
     @Test
@@ -234,7 +242,23 @@ class DeploymentConfigProviderReaderTest {
         List<CopilotModelConnection> connections = reader.read(context(environment));
         
         assertEquals(1, connections.size());
-        assertEquals("prod-qwen", connections.get(0).getName());
+        assertEquals("prodqwen", connections.get(0).getName());
+    }
+    
+    @ParameterizedTest
+    @CsvSource({"123,123", "-qwen,qwen", "_qwen,qwen", "-_A_1-,a1"})
+    void testAcceptedIdGrammarPreservesSpringBindPrefix(String declaration, String expected) {
+        MockEnvironment environment = new MockEnvironment()
+            .withProperty("nacos.copilot.connections." + declaration + ".providerId", "dashscope")
+            .withProperty("nacos.copilot.connections." + declaration + ".model", "qwen-max");
+        
+        List<CopilotModelConnection> connections = assertDoesNotThrow(
+            () -> new DeploymentConfigProviderReader().read(context(environment)));
+        
+        assertEquals(1, connections.size());
+        assertEquals(expected, connections.get(0).getName());
+        assertEquals("dashscope", connections.get(0).getProviderId());
+        assertEquals("qwen-max", connections.get(0).getModel());
     }
     
     @Test
@@ -483,9 +507,154 @@ class DeploymentConfigProviderReaderTest {
         List<CopilotModelConnection> connections = reader.read(context(environment));
         
         assertEquals(1, connections.size());
-        assertEquals("prod-qwen", connections.get(0).getName());
+        assertEquals("prodqwen", connections.get(0).getName());
         assertEquals("env-model", connections.get(0).getModel());
         assertEquals("env-key", connections.get(0).getApiKey());
+    }
+    
+    @Test
+    void testCanonicalIdStaysStableWhenStandardEnvironmentOverridesAlternateFileSpelling() {
+        MockEnvironment environment = new MockEnvironment()
+            .withProperty("nacos.copilot.connections.Prod-Qwen.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.Prod-Qwen.model", "file-model")
+            .withProperty("nacos.copilot.connections.Prod-Qwen.apiKey", "file-key");
+        DeploymentConfigProviderReader reader = new DeploymentConfigProviderReader();
+        assertEquals("prodqwen", reader.read(context(environment)).get(0).getName());
+        environment.getPropertySources().addFirst(new SystemEnvironmentPropertySource(
+            "systemEnvironment", Map.of(
+                "NACOS_COPILOT_CONNECTIONS_PRODQWEN_MODEL", "env-model",
+                "NACOS_COPILOT_CONNECTIONS_PRODQWEN_APIKEY", "env-key")));
+        
+        List<CopilotModelConnection> connections = reader.read(context(environment));
+        
+        assertEquals(1, connections.size());
+        assertEquals("prodqwen", connections.get(0).getName());
+        assertEquals("dashscope", connections.get(0).getProviderId());
+        assertEquals("env-model", connections.get(0).getModel());
+        assertEquals("env-key", connections.get(0).getApiKey());
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"prod$qwen", "prod/qwen", "prod qwen", "生产qwen", "Pröd-Qwen"})
+    void testMalformedOrdinaryRawIdsAreNotDiscovered(String rawId) {
+        MockEnvironment environment = new MockEnvironment()
+            .withProperty("nacos.copilot.connections." + rawId + ".providerId", "dashscope")
+            .withProperty("nacos.copilot.connections." + rawId + ".model", "malformed-model")
+            .withProperty("nacos.copilot.connections.alpha.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.alpha.model", "qwen-plus");
+        
+        List<CopilotModelConnection> connections =
+            new DeploymentConfigProviderReader().read(context(environment));
+        
+        assertEquals(1, connections.size());
+        assertEquals("alpha", connections.get(0).getName());
+        assertEquals("qwen-plus", connections.get(0).getModel());
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"prod$qwen", "prod/qwen", "prod qwen", "生产prodqwen"})
+    void testMalformedHigherPriorityRawIdCannotOverrideValidConnection(String rawId) {
+        MockEnvironment environment = new MockEnvironment()
+            .withProperty("nacos.copilot.connections.prod-qwen.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.prod-qwen.model", "file-model")
+            .withProperty("nacos.copilot.connections.prod-qwen.apiKey", "file-key");
+        environment.getPropertySources().addFirst(new MapPropertySource("higher", Map.of(
+            "nacos.copilot.connections." + rawId + ".providerId", "openai",
+            "nacos.copilot.connections." + rawId + ".model", "malformed-model",
+            "nacos.copilot.connections." + rawId + ".apiKey", "malformed-key")));
+        
+        List<CopilotModelConnection> connections =
+            new DeploymentConfigProviderReader().read(context(environment));
+        
+        assertEquals(1, connections.size());
+        assertEquals("prodqwen", connections.get(0).getName());
+        assertEquals("dashscope", connections.get(0).getProviderId());
+        assertEquals("file-model", connections.get(0).getModel());
+        assertEquals("file-key", connections.get(0).getApiKey());
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"prod$qwen", "prod/qwen", "prod qwen", "生产prodqwen"})
+    void testMalformedDottedEnvironmentIdCannotOverrideValidConnection(String rawId) {
+        MockEnvironment environment = new MockEnvironment()
+            .withProperty("nacos.copilot.connections.prod-qwen.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.prod-qwen.model", "file-model")
+            .withProperty("nacos.copilot.connections.prod-qwen.apiKey", "file-key");
+        environment.getPropertySources().addFirst(new SystemEnvironmentPropertySource(
+            "systemEnvironment", Map.of(
+                "nacos.copilot.connections." + rawId + ".providerId", "openai",
+                "nacos.copilot.connections." + rawId + ".model", "malformed-model",
+                "nacos.copilot.connections." + rawId + ".apiKey", "malformed-key")));
+        
+        List<CopilotModelConnection> connections =
+            new DeploymentConfigProviderReader().read(context(environment));
+        
+        assertEquals(1, connections.size());
+        assertEquals("prodqwen", connections.get(0).getName());
+        assertEquals("dashscope", connections.get(0).getProviderId());
+        assertEquals("file-model", connections.get(0).getModel());
+        assertEquals("file-key", connections.get(0).getApiKey());
+    }
+    
+    @Test
+    void testValidDottedEnvironmentOverrideKeepsSpringPrecedence() {
+        MockEnvironment environment = new MockEnvironment()
+            .withProperty("nacos.copilot.connections.prod-qwen.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.prod-qwen.model", "file-model")
+            .withProperty("nacos.copilot.connections.prod-qwen.apiKey", "file-key");
+        environment.getPropertySources().addFirst(new SystemEnvironmentPropertySource(
+            "systemEnvironment", Map.of(
+                "nacos.copilot.connections.prod_qwen.model", "env-model",
+                "nacos.copilot.connections.prod_qwen.apiKey", "env-key")));
+        
+        List<CopilotModelConnection> connections =
+            new DeploymentConfigProviderReader().read(context(environment));
+        
+        assertEquals(1, connections.size());
+        assertEquals("prodqwen", connections.get(0).getName());
+        assertEquals("dashscope", connections.get(0).getProviderId());
+        assertEquals("env-model", connections.get(0).getModel());
+        assertEquals("env-key", connections.get(0).getApiKey());
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"PROD$QWEN", "PROD/QWEN", "PROD QWEN", "生产PRODQWEN"})
+    void testMalformedEnvironmentIdCannotOverrideValidConnectionOrDropPlaceholderInputs(
+        String rawId) {
+        MockEnvironment environment = new MockEnvironment()
+            .withProperty("nacos.copilot.connections.prod-qwen.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.prod-qwen.model", "file-model")
+            .withProperty("nacos.copilot.connections.prod-qwen.apiKey", "${SHARED_KEY}");
+        environment.getPropertySources().addFirst(new SystemEnvironmentPropertySource(
+            "systemEnvironment", Map.of(
+                "NACOS_COPILOT_CONNECTIONS_" + rawId + "_MODEL", "malformed-model",
+                "NACOS_COPILOT_CONNECTIONS_" + rawId + "_APIKEY", "malformed-key",
+                "SHARED_KEY", "file-key")));
+        
+        List<CopilotModelConnection> connections =
+            new DeploymentConfigProviderReader().read(context(environment));
+        
+        assertEquals(1, connections.size());
+        assertEquals("prodqwen", connections.get(0).getName());
+        assertEquals("file-model", connections.get(0).getModel());
+        assertEquals("file-key", connections.get(0).getApiKey());
+    }
+    
+    @Test
+    void testUnsupportedOriginalIdCharactersDoNotHideValidConnections() {
+        // Indexed elements retain their original characters in Spring's adapted view.
+        MockEnvironment environment = new MockEnvironment()
+            .withProperty("nacos.copilot.connections.[prod$qwen].providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.[prod.qwen].model", "qwen-max")
+            .withProperty("nacos.copilot.connections.[生产qwen].model", "qwen-max")
+            .withProperty("nacos.copilot.connections.alpha.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.alpha.model", "qwen-plus");
+        
+        List<CopilotModelConnection> connections = assertDoesNotThrow(
+            () -> new DeploymentConfigProviderReader().read(context(environment)));
+        
+        assertEquals(1, connections.size());
+        assertEquals("alpha", connections.get(0).getName());
     }
     
     @Test

@@ -45,6 +45,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.mockito.Mock;
@@ -52,6 +53,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.stubbing.Answer;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.mock.env.MockEnvironment;
 import reactor.core.publisher.Mono;
 
@@ -64,6 +66,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -447,7 +450,7 @@ class CopilotAgentManagerTest {
         CopilotConnectionStatus status = manager.getConnectionStatus();
         
         assertNull(status.getActiveConnection());
-        assertEquals("prod-qwen", status.getEffectiveSelectedConnection());
+        assertEquals("prodqwen", status.getEffectiveSelectedConnection());
         assertEquals(1, status.getConnections().size());
     }
     
@@ -467,8 +470,8 @@ class CopilotAgentManagerTest {
         manager.refreshConfig();
         CopilotConnectionStatus status = manager.getConnectionStatus();
         
-        assertEquals("prod-qwen", status.getActiveConnection());
-        assertEquals("prod-qwen", status.getEffectiveSelectedConnection());
+        assertEquals("prodqwen", status.getActiveConnection());
+        assertEquals("prodqwen", status.getEffectiveSelectedConnection());
     }
     
     @Test
@@ -541,7 +544,7 @@ class CopilotAgentManagerTest {
         
         manager.refreshConfig();
         
-        assertEquals("prod-qwen", manager.getConfig().getSelectedConnection());
+        assertEquals("prodqwen", manager.getConfig().getSelectedConnection());
     }
     
     @Test
@@ -626,7 +629,7 @@ class CopilotAgentManagerTest {
         assertFalse(config.isEnabled());
         assertEquals("qwen-turbo", config.getModel());
         assertEquals("old-key", config.getApiKey());
-        assertEquals("stored-choice", config.getSelectedConnection());
+        assertEquals("storedchoice", config.getSelectedConnection());
     }
     
     @Test
@@ -650,8 +653,141 @@ class CopilotAgentManagerTest {
         
         manager.refreshConfig();
         
-        assertEquals("PROD-QWEN", manager.getConfig().getSelectedConnection());
+        assertEquals("prodqwen", manager.getConfig().getSelectedConnection());
         assertTrue(manager.isEnabled());
+    }
+    
+    @ParameterizedTest
+    @MethodSource("connectionSpellings")
+    void testCanonicalSelectionRoutesDeclaredConnectionInsteadOfAlphabeticalFallback(
+        String declaration, String selection) {
+        MockEnvironment environment = new MockEnvironment()
+            .withProperty("nacos.copilot.connections." + declaration + ".providerId", "dashscope")
+            .withProperty("nacos.copilot.connections." + declaration + ".model", "qwen-max")
+            .withProperty("nacos.copilot.connections." + declaration + ".apiKey", "prod-key")
+            .withProperty("nacos.copilot.connections.alpha.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.alpha.model", "qwen-plus")
+            .withProperty("nacos.copilot.connections.alpha.apiKey", "alpha-key")
+            .withProperty("nacos.copilot.selectedConnection", selection);
+        when(configStorage.isAvailable()).thenReturn(false);
+        when(modelResolver.resolve(any())).thenReturn(mockModel());
+        CopilotAgentManager manager = managerWithRealReaders(environment);
+        
+        manager.refreshConfig();
+        CopilotConnectionStatus status = manager.getConnectionStatus();
+        
+        assertAll(
+            () -> assertEquals("prodqwen", status.getActiveConnection()),
+            () -> assertEquals("prodqwen", status.getEffectiveSelectedConnection()),
+            () -> assertEquals("prodqwen", manager.getConfig().getSelectedConnection()),
+            () -> assertEquals(SelectionSource.DEPLOYMENT, status.getSelectionSource()),
+            () -> assertEquals(Arrays.asList("alpha", "prodqwen"), status.getConnections()
+                .stream().map(CopilotConnectionInfo::getName).collect(Collectors.toList())));
+        assertNotNull(manager.createAgent("test prompt"));
+        ArgumentCaptor<CopilotModelConnection> captor =
+            ArgumentCaptor.forClass(CopilotModelConnection.class);
+        verify(modelResolver, times(3)).resolve(captor.capture());
+        CopilotModelConnection used = captor.getAllValues().get(2);
+        assertEquals("prodqwen", used.getName());
+        assertEquals("qwen-max", used.getModel());
+        assertEquals("prod-key", used.getApiKey());
+    }
+    
+    private static Stream<Arguments> connectionSpellings() {
+        List<String> spellings = Arrays.asList("Prod-Qwen", "PROD-QWEN", "prodqwen", "prod_qwen");
+        return spellings.stream().flatMap(declaration -> spellings.stream()
+            .map(selection -> Arguments.of(declaration, selection)));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"prod.qwen", "___", "prod$qwen", "生产qwen"})
+    void testInvalidDeploymentSelectionRetainsProvenanceAndWarnsInsteadOfClearing(
+        String selection) {
+        MockEnvironment environment = selectionEnvironment()
+            .withProperty("nacos.copilot.selectedConnection", "  " + selection + "  ");
+        when(configStorage.isAvailable()).thenReturn(true);
+        when(configStorage.getSnapshot()).thenReturn(
+            snapshotOf("{\"selectedConnection\":\"prodqwen\"}"));
+        when(modelResolver.resolve(any())).thenReturn(mockModel());
+        CopilotAgentManager manager = managerWithRealReaders(environment);
+        
+        List<ILoggingEvent> warnings = refreshAndCaptureWarnings(manager);
+        CopilotConnectionStatus status = manager.getConnectionStatus();
+        
+        assertAll(
+            () -> assertEquals(selection, status.getEffectiveSelectedConnection()),
+            () -> assertEquals(selection, manager.getConfig().getSelectedConnection()),
+            () -> assertEquals(SelectionSource.DEPLOYMENT, status.getSelectionSource()),
+            () -> assertEquals("alpha", status.getActiveConnection()),
+            () -> assertEquals(1, warnings.size()));
+        assertTrue(warnings.get(0).getFormattedMessage().contains(selection));
+        assertTrue(warnings.get(0).getFormattedMessage().contains("invalid"));
+        assertNotNull(manager.createAgent("test prompt"));
+        ArgumentCaptor<CopilotModelConnection> used =
+            ArgumentCaptor.forClass(CopilotModelConnection.class);
+        verify(modelResolver, times(3)).resolve(used.capture());
+        assertEquals("alpha", used.getAllValues().get(2).getName());
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"prod.qwen", "___"})
+    void testInvalidStoredSelectionRetainsDiagnosticValueAndWarns(String selection) {
+        when(configStorage.isAvailable()).thenReturn(true);
+        when(configStorage.getSnapshot()).thenReturn(
+            snapshotOf("{\"selectedConnection\":\"  " + selection + "  \"}"));
+        when(modelResolver.resolve(any())).thenReturn(mockModel());
+        CopilotAgentManager manager = managerWithRealReaders(selectionEnvironment());
+        
+        List<ILoggingEvent> warnings = refreshAndCaptureWarnings(manager);
+        CopilotConnectionStatus status = manager.getConnectionStatus();
+        
+        assertAll(
+            () -> assertEquals(selection, status.getEffectiveSelectedConnection()),
+            () -> assertEquals(SelectionSource.STORED, status.getSelectionSource()),
+            () -> assertEquals("alpha", status.getActiveConnection()),
+            () -> assertEquals(1, warnings.size()));
+        assertTrue(warnings.get(0).getFormattedMessage().contains(selection));
+        assertTrue(warnings.get(0).getFormattedMessage().contains("invalid"));
+    }
+    
+    private MockEnvironment selectionEnvironment() {
+        return new MockEnvironment()
+            .withProperty("nacos.copilot.connections.prodqwen.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.prodqwen.model", "qwen-max")
+            .withProperty("nacos.copilot.connections.prodqwen.apiKey", "prod-key")
+            .withProperty("nacos.copilot.connections.alpha.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.alpha.model", "qwen-plus")
+            .withProperty("nacos.copilot.connections.alpha.apiKey", "alpha-key");
+    }
+    
+    @Test
+    void testPureStandardEnvironmentConnectionAndSelectionRouteWithoutFileDeclaration() {
+        MockEnvironment environment = new MockEnvironment();
+        environment.getPropertySources().addFirst(new SystemEnvironmentPropertySource(
+            "systemEnvironment", Map.of(
+                "NACOS_COPILOT_CONNECTIONS_PRODQWEN_PROVIDERID", "dashscope",
+                "NACOS_COPILOT_CONNECTIONS_PRODQWEN_MODEL", "qwen-max",
+                "NACOS_COPILOT_CONNECTIONS_PRODQWEN_APIKEY", "env-key",
+                "NACOS_COPILOT_SELECTEDCONNECTION", "PROD_QWEN")));
+        when(configStorage.isAvailable()).thenReturn(false);
+        when(modelResolver.resolve(any())).thenReturn(mockModel());
+        CopilotAgentManager manager = managerWithRealReaders(environment);
+        
+        manager.refreshConfig();
+        
+        CopilotConnectionStatus status = manager.getConnectionStatus();
+        assertEquals(1, status.getConnections().size());
+        assertEquals("prodqwen", status.getConnections().get(0).getName());
+        assertEquals("dashscope", status.getConnections().get(0).getProviderId());
+        assertEquals("qwen-max", status.getConnections().get(0).getModel());
+        assertEquals("prodqwen", status.getActiveConnection());
+        assertEquals("prodqwen", status.getEffectiveSelectedConnection());
+        assertEquals(SelectionSource.DEPLOYMENT, status.getSelectionSource());
+        assertNotNull(manager.createAgent("test prompt"));
+        ArgumentCaptor<CopilotModelConnection> captor =
+            ArgumentCaptor.forClass(CopilotModelConnection.class);
+        verify(modelResolver, times(2)).resolve(captor.capture());
+        assertEquals("env-key", captor.getAllValues().get(1).getApiKey());
     }
     
     @Test
@@ -666,7 +802,7 @@ class CopilotAgentManagerTest {
         List<ILoggingEvent> warnings = refreshAndCaptureWarnings();
         
         assertEquals(1, warnings.size());
-        assertTrue(warnings.get(0).getFormattedMessage().contains("prod-qwen"));
+        assertTrue(warnings.get(0).getFormattedMessage().contains("prodqwen"));
         assertTrue(warnings.get(0).getFormattedMessage().contains("missing provider"));
     }
     

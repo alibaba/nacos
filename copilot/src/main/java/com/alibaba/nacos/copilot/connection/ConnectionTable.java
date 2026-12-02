@@ -16,13 +16,12 @@
 
 package com.alibaba.nacos.copilot.connection;
 
-import com.alibaba.nacos.common.utils.StringUtils;
+import com.alibaba.nacos.copilot.util.CopilotConnectionIdUtil;
 
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -47,10 +46,10 @@ public final class ConnectionTable {
     public ConnectionTable(List<CopilotModelConnection> connections) {
         Map<String, CopilotModelConnection> byName = new LinkedHashMap<>();
         for (CopilotModelConnection connection : connections) {
-            if (connection == null || StringUtils.isBlank(connection.getName())) {
+            if (connection == null || !CopilotConnectionIdUtil.isValid(connection.getName())) {
                 continue;
             }
-            byName.put(normalizeName(connection.getName()), connection);
+            byName.put(CopilotConnectionIdUtil.normalize(connection.getName()), connection);
         }
         this.connections = Collections.unmodifiableMap(byName);
     }
@@ -65,7 +64,7 @@ public final class ConnectionTable {
     }
     
     /**
-     * Look up a connection by name, ignoring leading/trailing spaces and case.
+     * Look up a connection by ID, accepting case, dash and underscore spelling variants.
      *
      * @param name connection name
      * @return connection, or {@code null} when absent
@@ -74,7 +73,7 @@ public final class ConnectionTable {
         if (name == null) {
             return null;
         }
-        return connections.get(normalizeName(name));
+        return connections.get(CopilotConnectionIdUtil.normalize(name));
     }
     
     /**
@@ -112,16 +111,4 @@ public final class ConnectionTable {
         return connections.size();
     }
     
-    /**
-     * The identity of a connection name: Spring's relaxed key equivalence, so every spelling
-     * that binds to the same configuration block names the same connection.
-     *
-     * @param name declared or submitted name
-     * @return identity key
-     */
-    public static String normalizeName(String name) {
-        // Spring binds relaxed spellings of one key to the same block, so identity must ignore
-        // dashes too; keeping them would register one bound block as several connections.
-        return name.trim().toLowerCase(Locale.ROOT).replace("-", "");
-    }
 }

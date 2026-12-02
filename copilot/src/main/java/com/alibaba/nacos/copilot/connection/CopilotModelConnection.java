@@ -16,6 +16,7 @@
 
 package com.alibaba.nacos.copilot.connection;
 
+import com.alibaba.nacos.copilot.util.CopilotConnectionIdUtil;
 import io.agentscope.core.model.ModelCreationContext;
 
 import java.util.Collections;
@@ -71,7 +72,7 @@ public final class CopilotModelConnection {
     private final Map<String, Object> options;
     
     private CopilotModelConnection(Builder builder) {
-        this.name = builder.name;
+        this.name = CopilotConnectionIdUtil.normalize(builder.name);
         this.providerId = builder.providerId;
         this.displayName = builder.displayName;
         this.enabled = builder.enabled;

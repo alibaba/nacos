@@ -194,6 +194,48 @@ public class CopilotConsoleApiOpenApiITCase extends AiConsoleApiBaseITCase {
     }
 
     @Test
+    public void testCopilotConfigReadCanonicalizesStoredSelectionWithoutRewritingIt() throws Exception {
+        prepareStoredConfig("{\"enabled\":false,\"studioUrl\":null,"
+                + "\"selectedConnection\":\"Prod_Qwen\"}");
+
+        JsonNode data = getJsonOk(CONSOLE_COPILOT_CONFIG_PATH, Query.EMPTY).get("data");
+        assertEquals("prodqwen", data.get("selectedConnection").asText(), data.toString());
+        assertEquals("Prod_Qwen", readStoredConfig().get("selectedConnection").asText());
+
+        saveCopilotConfig("{\"studioProject\":\"canonical-read\"}");
+        assertEquals("Prod_Qwen", readStoredConfig().get("selectedConnection").asText(),
+                "An unrelated patch must not rewrite the stored selection");
+    }
+
+    @Test
+    public void testCopilotConfigReadPreservesInvalidStoredSelectionForDiagnostics() throws Exception {
+        prepareStoredConfig("{\"enabled\":false,\"studioUrl\":null,"
+                + "\"selectedConnection\":\"prod.qwen\"}");
+        saveCopilotConfig("{}");
+
+        JsonNode data = getJsonOk(CONSOLE_COPILOT_CONFIG_PATH, Query.EMPTY).get("data");
+        assertEquals("prod.qwen", data.get("selectedConnection").asText(), data.toString());
+        assertEquals("prod.qwen", data.get("effectiveSelectedConnection").asText(), data.toString());
+        assertEquals("STORED", data.get("selectedConnectionSource").asText(), data.toString());
+        assertTrue(data.get("activeConnection").isNull(), data.toString());
+        assertEquals("prod.qwen", readStoredConfig().get("selectedConnection").asText());
+    }
+
+    @Test
+    public void testCopilotConfigMalformedConnectionIdDoesNotPersist() throws Exception {
+        prepareStoredConfig("{\"enabled\":false,\"studioUrl\":null}");
+        JsonNode before = readStoredConfig();
+
+        for (String invalid : new String[] {"prod.qwen", "prod qwen", "prod/qwen", "___"}) {
+            assertError(postJsonRaw(CONSOLE_COPILOT_CONFIG_PATH, Query.EMPTY,
+                    "{\"selectedConnection\":\"" + invalid + "\","
+                            + "\"studioProject\":\"must-not-persist\"}"),
+                    400, ErrorCode.PARAMETER_VALIDATE_ERROR, "Invalid Copilot connection ID");
+            assertEquals(before, readStoredConfig(), "Invalid ID must not persist any field");
+        }
+    }
+
+    @Test
     public void testCopilotConfigInvalidStoredDocumentRejectsReadAndSave() throws Exception {
         String invalid = "{\"apiKey\":\"probe-secret-key\"} trailing-not-json";
         prepareStoredConfig(invalid);
