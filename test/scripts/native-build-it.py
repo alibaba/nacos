@@ -175,7 +175,7 @@ def main():
         assert "sample.CustomDialect" in manifest["spi.com.alibaba.nacos.plugin.datasource.dialect.DatabaseDialect"]
         assert str(plugin) in shlex.split((native / "classpath.args").read_text())[1].split(os.pathsep)
         assert "RuntimeClassLoading" not in (native / "options.args").read_text()
-        # The Native profile selects its plugins one by one: the MySQL and PostgreSQL datasources with
+        # The Native profile selects its plugins one by one: the MySQL, PostgreSQL and H2 datasources with
         # their drivers and the default auth and control plugins. The AI plugins, LDAP, OIDC, Oracle and
         # Derby are not on the classpath. Each JAR is matched by its file name, so that a dialect plugin
         # cannot stand in for its driver.
@@ -184,10 +184,24 @@ def main():
         assert all(any(fnmatch.fnmatch(jar, pattern) for jar in selected) for pattern in (
             "nacos-datasource-plugin-mysql-*.jar", "mysql-connector-j-*.jar",
             "nacos-datasource-plugin-postgresql-*.jar", "postgresql-*.jar",
+            "nacos-datasource-plugin-h2-*.jar", "h2-*.jar",
             "default-auth-plugin-*.jar", "default-control-plugin-*.jar"))
         assert not any(fnmatch.fnmatch(jar, pattern) for jar in selected for pattern in (
             "nacos-default-ai-*.jar", "nacos-ldap-auth-plugin-*.jar", "nacos-oidc-auth-plugin-*.jar",
             "nacos-datasource-plugin-oracle-*.jar", "nacos-datasource-plugin-derby-*.jar", "derby*.jar"))
+        assert "H2DatabaseDialect" in properties(native / "aot-manifest.properties")[
+            "spi.com.alibaba.nacos.plugin.datasource.dialect.DatabaseDialect"]
+        # H2 is standalone only, so a standalone H2 server runs as MERGED and needs no experimental runtime
+        # class loading.
+        run("standalone-h2", common + [configuration("h2", "h2", False), "-Dnacos.native.standalone=true"])
+        manifest = properties(native / "aot-manifest.properties")
+        assert manifest["deployment"] == "MERGED" and manifest["datasource"] == "h2"
+        assert "RuntimeClassLoading" not in (native / "options.args").read_text()
+        selected = [os.path.basename(entry) for entry in
+                    shlex.split((native / "classpath.args").read_text())[1].split(os.pathsep)]
+        assert all(any(fnmatch.fnmatch(jar, pattern) for jar in selected) for pattern in (
+            "nacos-datasource-plugin-h2-*.jar", "h2-*.jar"))
+        assert "H2DatabaseDialect" in manifest["spi.com.alibaba.nacos.plugin.datasource.dialect.DatabaseDialect"]
         run("console-postgresql", common + [configuration("postgresql", "postgresql", False),
             "-Dnacos.native.deployment=console"])
         manifest = properties(native / "aot-manifest.properties")
