@@ -64,11 +64,26 @@ namespaceId -> groupName -> dataId -> grayName
 灰度发布必须：
 
 - 校验规则类型、版本、表达式和优先级；
+- 在写入前校验 `grayName` 的字符集与长度，对超长值返回 `400` 参数校验错误。长度上限为
+  `config_info_gray.gray_name` 列宽（`128`），而非 v1 tag 的上限（`16`）：tag 灰度名为
+  `tag_{tag}`，因此最大长度的 v1 tag 会生成 `20` 字符的 grayName，必须仍可发布和加载；
 - 执行最大灰度版本数限制，默认通过 `nacos.config.gray.version.max.count` 配置为 `10`；
 - 持久化灰度内容和规则元数据；
 - 发布携带对应 `grayName` 的 Config 变更事件，并遵循
   [事件分发与 NotifyCenter 规范](../design/foundation-event-dispatch-spec.md)；
 - 记录灰度专用事件类型的持久化 trace。
+
+使用 raw disk 后端时，发布还必须在持久化前校验本机 `PathEncoderManager` 的实际编码结果。
+编码后的文件名预算在 Windows 和 macOS 上为 `255` 个 UTF-16 代码单元，在包括 Linux 在内的
+其他平台上为 `255` 个 UTF-8 字节。例如，Windows 将 `:` 编码为 `%A3%`：63 个冒号加 `abc`
+仍在预算内，而 64 个冒号必须返回 `400`。Linux 接受 85 个 `汉` 字符（255 字节），但拒绝再加
+一个 ASCII 字符。Windows 和 macOS 保留 128 字符中文名称的范围。RocksDB 不把灰度名作为
+文件名，仅保留字符集与列宽校验，不应用 raw disk 文件名预算。
+
+dump 使用相同的编码后文件名预算，不重命名现有文件。此校验仅针对本机节点，不保证迁移到
+其他操作系统后的可用性，也不保证所有文件系统均可写，且不校验完整路径长度。历史已持久化的
+超预算名称仍被拒绝，不会静默迁移。被拒绝的 `grayName` 以 `grayName` 字段报告，而非其他身份字段，遵循
+[Config 一致性、Dump 与可见性规范](config-consistency-dump-visibility-spec.md)。
 
 删除灰度版本只移除该版本，不删除正式配置。
 
