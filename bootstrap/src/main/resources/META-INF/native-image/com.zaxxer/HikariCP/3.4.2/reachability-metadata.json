@@ -1,5 +1,6 @@
 {
   "reflection": [
+    {"condition": {"typeReached": "com.zaxxer.hikari.HikariConfig"}, "type": "com.zaxxer.hikari.HikariConfig", "allPublicMethods": true},
     {"condition": {"typeReached": "org.springframework.boot.SpringApplication"}, "type": "com.zaxxer.hikari.pool.PoolEntry"},
     {"condition": {"typeReached": "org.springframework.boot.SpringApplication"}, "type": "com.zaxxer.hikari.util.ConcurrentBag$IConcurrentBagEntry[]"}
   ]
