@@ -314,6 +314,75 @@ class DeploymentConfigProviderReaderTest {
     }
     
     @Test
+    void testCaptureDetachesEnvironmentPlaceholderInputs() {
+        Map<String, String> externalValues = new HashMap<>();
+        externalValues.put("MODEL", "captured-model");
+        externalValues.put("KEY", "captured-key");
+        Map<String, Integer> reads = new HashMap<>();
+        Map<String, Object> environmentValues = new HashMap<>();
+        environmentValues.put("NACOS_COPILOT_CONNECTIONS_PRODQWEN_PROVIDERID", "dashscope");
+        environmentValues.put("NACOS_COPILOT_CONNECTIONS_PRODQWEN_MODEL", "${MODEL}");
+        environmentValues.put("NACOS_COPILOT_CONNECTIONS_PRODQWEN_APIKEY", "${KEY}");
+        MockEnvironment environment = new MockEnvironment();
+        environment.getPropertySources().addFirst(new SystemEnvironmentPropertySource(
+            "systemEnvironment", environmentValues));
+        environment.getPropertySources().addFirst(new PropertySource<>("external", externalValues) {
+            
+            @Override
+            public Object getProperty(String name) {
+                reads.merge(name, 1, Integer::sum);
+                return source.get(name);
+            }
+        });
+        ProviderReadContext captured = context(environment);
+        externalValues.put("MODEL", "changed-model");
+        externalValues.put("KEY", "changed-key");
+        environmentValues.put("NACOS_COPILOT_CONNECTIONS_PRODQWEN_APIKEY", "changed-env-key");
+        DeploymentConfigProviderReader reader = new DeploymentConfigProviderReader();
+        
+        for (int read = 0; read < 2; read++) {
+            List<CopilotModelConnection> connections = reader.read(captured);
+            assertEquals(1, connections.size());
+            assertEquals("prodqwen", connections.get(0).getName());
+            assertEquals("dashscope", connections.get(0).getProviderId());
+            assertEquals("captured-model", connections.get(0).getModel());
+            assertEquals("captured-key", connections.get(0).getApiKey());
+            assertEquals(CredentialSource.DEPLOYMENT, connections.get(0).getCredentialSource());
+        }
+        assertEquals(1, reads.get("MODEL"));
+        assertEquals(1, reads.get("KEY"));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"${MISSING}", "${LOOP}"})
+    void testInvalidExternalPlaceholderDoesNotPreventHealthyConnectionCapture(String placeholder) {
+        MockEnvironment environment = new MockEnvironment()
+            .withProperty("nacos.copilot.connections.broken.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.broken.model", "qwen-max")
+            .withProperty("nacos.copilot.connections.broken.apiKey", placeholder)
+            .withProperty("nacos.copilot.connections.healthy.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.healthy.model", "qwen-max")
+            .withProperty("nacos.copilot.connections.healthy.apiKey", "${KEY}");
+        environment.getPropertySources().addFirst(new PropertySource<>("external",
+            Map.of("LOOP", "${LOOP}", "KEY", "healthy-key")) {
+            
+            @Override
+            public Object getProperty(String name) {
+                return source.get(name);
+            }
+        });
+        
+        ProviderReadContext captured = assertDoesNotThrow(() -> context(environment));
+        List<CopilotModelConnection> connections = assertDoesNotThrow(
+            () -> new DeploymentConfigProviderReader().read(captured));
+        
+        assertEquals(1, connections.size());
+        assertEquals("healthy", connections.get(0).getName());
+        assertEquals("qwen-max", connections.get(0).getModel());
+        assertEquals("healthy-key", connections.get(0).getApiKey());
+    }
+    
+    @Test
     void testCaptureKeepsNonEnumerableOverridesOfDiscoveredConnectionProperties() {
         String apiKey = "nacos.copilot.connections.alpha.apiKey";
         String model = "nacos.copilot.connections.alpha.model";

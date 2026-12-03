@@ -26,6 +26,7 @@ import com.alibaba.nacos.common.utils.MD5Utils;
 import com.alibaba.nacos.config.server.model.ConfigRequestInfo;
 import com.alibaba.nacos.config.server.model.form.ConfigForm;
 import com.alibaba.nacos.console.model.ai.ConsoleCopilotConfig;
+import com.alibaba.nacos.console.model.ai.ConsoleCopilotConfigForm;
 import com.alibaba.nacos.console.proxy.config.ConfigProxy;
 import com.alibaba.nacos.copilot.config.CopilotAgentManager;
 import com.alibaba.nacos.copilot.config.CopilotProperties;
@@ -41,12 +42,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
@@ -58,12 +61,15 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
@@ -240,6 +246,22 @@ class ConsoleCopilotConfigControllerTest {
         Map<String, Object> saved = savedConfig();
         assertEquals("new-key-5678", saved.get("apiKey"));
         assertFalse(saved.containsKey("apiKeyCleared"));
+    }
+    
+    @Test
+    void testSaveConfigReplacesClearedApiKeyAndRemovesTombstone() throws Exception {
+        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE))
+            .thenReturn(
+                configDetailJson("{\"apiKey\":\"\",\"apiKeyCleared\":true,\"custom\":\"keep\"}"));
+        when(configProxy.publishConfig(any(), any())).thenReturn(true);
+        
+        saveConfig("{\"apiKey\":\"replacement-key-5678\"}");
+        
+        Map<String, Object> saved = savedConfig();
+        assertEquals("replacement-key-5678", saved.get("apiKey"));
+        assertFalse(saved.containsKey("apiKeyCleared"));
+        assertEquals("keep", saved.get("custom"));
+        verify(agentManager).refreshConfig();
     }
     
     @Test
@@ -638,6 +660,74 @@ class ConsoleCopilotConfigControllerTest {
     }
     
     @Test
+    void testSaveConfigExhaustsConflictRetriesAndRepatchesEachSnapshot() throws Exception {
+        List<String> storedDocuments = Arrays.asList(
+            "{\"model\":\"old-model\",\"custom\":\"first\"}",
+            "{\"model\":\"old-model\",\"custom\":\"second\"}",
+            "{\"model\":\"old-model\",\"custom\":\"third\"}");
+        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE))
+            .thenReturn(configDetailJson(storedDocuments.get(0)),
+                configDetailJson(storedDocuments.get(1)), configDetailJson(storedDocuments.get(2)));
+        when(configProxy.publishConfig(any(), any()))
+            .thenThrow(new NacosApiException(HttpStatus.CONFLICT.value(),
+                ErrorCode.RESOURCE_CONFLICT, "changed"));
+        
+        MockHttpServletResponse response = mockMvc.perform(
+            post("/v3/console/copilot/config").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"model\":\"new-model\"}"))
+            .andExpect(status().isConflict()).andReturn().getResponse();
+        
+        Result<String> result = JacksonUtils.toObj(
+            response.getContentAsString(), new TypeReference<>() {
+            });
+        assertEquals(ErrorCode.RESOURCE_CONFLICT.getCode(), result.getCode());
+        verify(configProxy, times(3)).getConfigDetail(DATA_ID, GROUP, NAMESPACE);
+        ArgumentCaptor<ConfigForm> forms = ArgumentCaptor.forClass(ConfigForm.class);
+        ArgumentCaptor<ConfigRequestInfo> requests =
+            ArgumentCaptor.forClass(ConfigRequestInfo.class);
+        verify(configProxy, times(3)).publishConfig(forms.capture(), requests.capture());
+        List<String> customValues = Arrays.asList("first", "second", "third");
+        for (int attempt = 0; attempt < storedDocuments.size(); attempt++) {
+            Map<String, Object> saved = JacksonUtils.toObj(
+                forms.getAllValues().get(attempt).getContent(), new TypeReference<>() {
+                });
+            assertEquals(Map.of("model", "new-model", "custom", customValues.get(attempt)), saved);
+            assertEquals(MD5Utils.md5Hex(storedDocuments.get(attempt),
+                StandardCharsets.UTF_8.name()), requests.getAllValues().get(attempt).getCasMd5());
+        }
+        verify(agentManager, never()).refreshConfig();
+    }
+    
+    @ParameterizedTest
+    @MethodSource("nonCasPublishFailures")
+    void testSaveConfigPropagatesNonCasPublishFailureWithoutRetry(NacosException failure)
+        throws Exception {
+        ConsoleCopilotConfigController controller =
+            new ConsoleCopilotConfigController(agentManager, configProxy);
+        ReflectionTestUtils.setField(controller, "configNamespace", NAMESPACE);
+        ConsoleCopilotConfigForm config = new ConsoleCopilotConfigForm();
+        config.setModel("new-model");
+        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE))
+            .thenReturn(configDetailJson("{\"model\":\"old-model\"}"));
+        when(configProxy.publishConfig(any(), any())).thenThrow(failure);
+        
+        NacosException thrown = assertThrows(NacosException.class,
+            () -> controller.saveConfig(new MockHttpServletRequest(), config));
+        
+        assertSame(failure, thrown);
+        verify(configProxy).getConfigDetail(DATA_ID, GROUP, NAMESPACE);
+        verify(configProxy).publishConfig(any(), any());
+        verify(agentManager, never()).refreshConfig();
+    }
+    
+    private static Stream<NacosException> nonCasPublishFailures() {
+        return Stream.of(
+            new NacosException(HttpStatus.CONFLICT.value(), "changed"),
+            new NacosApiException(HttpStatus.CONFLICT.value(), ErrorCode.SERVER_ERROR, "changed"),
+            new NacosException(NacosException.CONFIG_ALREADY_EXISTS, "already exists"));
+    }
+    
+    @Test
     void testSaveConfigReportsStoredButNotActivatedWhenRefreshFails() throws Exception {
         when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE)).thenReturn(null);
         when(configProxy.publishConfig(any(), any())).thenReturn(true);
@@ -736,6 +826,32 @@ class ConsoleCopilotConfigControllerTest {
         assertFalse(response.getContentAsString().contains("probe-secret-key"));
         verify(configProxy, never()).publishConfig(any(), any());
         verify(agentManager, never()).refreshConfig();
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"[]", "\"probe-secret-key\"", "null"})
+    void testNonObjectStoredDocumentRejectsGetAndSaveWithoutLeakingDetails(String storedJson)
+        throws Exception {
+        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE))
+            .thenReturn(configDetailJson(storedJson));
+        
+        MockHttpServletResponse getResponse = mockMvc.perform(get("/v3/console/copilot/config"))
+            .andExpect(status().isServiceUnavailable()).andReturn().getResponse();
+        MockHttpServletResponse saveResponse = mockMvc.perform(
+            post("/v3/console/copilot/config").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"model\":\"new-model\"}"))
+            .andExpect(status().isServiceUnavailable()).andReturn().getResponse();
+        
+        for (MockHttpServletResponse response : Arrays.asList(getResponse, saveResponse)) {
+            Result<Object> result = JacksonUtils.toObj(
+                response.getContentAsString(), new TypeReference<>() {
+                });
+            assertEquals(ErrorCode.SERVER_ERROR.getCode(), result.getCode());
+            assertFalse(response.getContentAsString().contains("probe-secret-key"));
+        }
+        verify(configProxy, never()).publishConfig(any(), any());
+        verify(agentManager, never()).refreshConfig();
+        verify(agentManager, never()).getConnectionStatus();
     }
     
     @Test

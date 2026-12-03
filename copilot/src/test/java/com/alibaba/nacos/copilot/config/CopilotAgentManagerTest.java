@@ -1300,6 +1300,41 @@ class CopilotAgentManagerTest {
         verifyNoInteractions(modelResolver);
     }
     
+    @Test
+    void testMalformedDeploymentEnabledPreservesStoredDisablementAndSelection() {
+        environment.setProperty("nacos.copilot.enabled", "not-a-boolean");
+        when(configStorage.isAvailable()).thenReturn(true);
+        when(configStorage.getSnapshot()).thenReturn(snapshotOf(
+            "{\"enabled\":false,\"selectedConnection\":\"Prod-Qwen\"}"));
+        CopilotModelConnection connection =
+            buildConnection("configured-key", ConnectionSource.DEPLOYMENT);
+        when(providerReaders.readAll(any())).thenReturn(tableOf(connection));
+        CopilotAgentManager manager = new CopilotAgentManager(configStorage,
+            providerReaders, modelResolver, new DefaultCopilotModelRouter(), environment);
+        
+        manager.refreshConfig();
+        
+        assertFalse(manager.getConfig().isEnabled());
+        assertEquals("prodqwen", manager.getConfig().getSelectedConnection());
+        CopilotConnectionStatus status = manager.getConnectionStatus();
+        assertEquals("prodqwen", status.getEffectiveSelectedConnection());
+        assertEquals(SelectionSource.STORED, status.getSelectionSource());
+        assertEquals(1, status.getConnections().size());
+        CopilotConnectionInfo retained = status.getConnections().get(0);
+        assertEquals("prodqwen", retained.getName());
+        assertEquals("dashscope", retained.getProviderId());
+        assertEquals("qwen-plus", retained.getModel());
+        assertEquals(ConnectionSource.DEPLOYMENT, retained.getSource());
+        assertTrue(retained.isEnabled());
+        assertTrue(retained.isAvailable());
+        assertTrue(retained.isApiKeyConfigured());
+        assertNull(retained.getUnavailableReason());
+        assertNull(status.getActiveConnection());
+        assertFalse(manager.isEnabled());
+        assertNull(manager.createAgent("test prompt"));
+        verifyNoInteractions(modelResolver);
+    }
+    
     private CopilotAgentManager managerWithRealReaders(MockEnvironment environment) {
         CopilotConnectionValidator validator = new CopilotConnectionValidator(modelResolver);
         // Model-only/cleared connections must fail existing validation before probing.
