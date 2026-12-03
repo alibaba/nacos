@@ -89,10 +89,25 @@ Java implementations into an already compiled executable. Rebuild after adding o
 plugin, JDBC driver, or Spring configuration.
 
 The `native` profile selects its plugins one by one instead of taking `nacos-default-plugin-all`. It
-selects the MySQL and PostgreSQL datasource plugins with their JDBC drivers, and the default auth and
+selects the MySQL, PostgreSQL and H2 datasource plugins with their JDBC drivers, and the default auth and
 control plugins. It does not select the AI plugins, the LDAP and OIDC auth plugins, the Oracle dialect
 or the Derby datasource. A build that needs one of them adds its plugin JARs and drivers to
 `nacos.native.plugins`, which is the route for embedded Derby described below.
+
+The Native build carries the H2 datasource plugin and its JDBC driver, so a standalone Server can run on
+embedded H2 without a plugin route. H2 is still chosen explicitly: set `spring.sql.init.platform=h2` (or
+`nacos.plugin.datasource-dialect.type=h2`) in the configuration file of the build:
+
+```sh
+mvn -B '-Pnative,release-native,!dev' -pl distribution -am clean package \
+  -Dnacos.native.config=/absolute/path/build/application.properties \
+  -Dnacos.native.standalone=true
+```
+
+H2 is standalone only, the same as on the JVM. It needs neither `nacos.native.derby.experimental` nor
+runtime class loading. Its files live under `${nacos.home}/data/h2-data`; the engine contract, backup,
+and the absence of a Derby-to-H2 migration are in the
+[persistence spec](../specs/en/design/foundation-persistence-dump-spec.md).
 
 | Property | Default | Purpose |
 | --- | --- | --- |
@@ -555,6 +570,7 @@ The opt-in Maven packaging does not establish full API, plugin or platform certi
 | Oracle GraalVM 25.0.4 Native Server / MySQL or PostgreSQL | Selected standalone All-mode paths passed |
 | Oracle GraalVM 25.0.4 Native Server / embedded Derby without runtime class loading | Image compiles, but SQL execution fails |
 | GraalVM CE 25.4.4.1.1 Native Server / Derby with experimental runtime class loading | Selected standalone paths passed; experimental, not a stable compatibility promise |
+| Native Server / embedded H2, standalone | Measured before H2 joined the default `native` profile: smoke and restart checks pass, including the configuration and its history after a restart on the same data directory. Remaining integration failures need components that the Native profile does not select |
 | Native Console / ordinary JVM Server with Derby | Selected paths passed; Derby runs in the JVM Server |
 | Native Server / Oracle Database | Outside the scope, see [Oracle is outside the scope](#oracle-is-outside-the-scope) |
 
@@ -580,3 +596,15 @@ The local investigation exercised eight deployment combinations (JVM/Native merg
 server-only, and the four independent JVM/Native Server × Console combinations) for MySQL, Derby
 and PostgreSQL on macOS ARM64. These are functional smoke results, not full API/cluster or
 cross-platform certification. PR UT/IT results must be reported separately from that investigation.
+
+### Embedded storage
+
+- The JVM Server keeps Derby as its embedded engine. H2 is an opt-in alternative for standalone servers,
+  selected with `spring.sql.init.platform=h2`. Its contract is in the
+  [persistence spec](../specs/en/design/foundation-persistence-dump-spec.md).
+- On the Native Image, embedded Derby needs the experimental runtime class loading route, which is not a
+  supported deployment.
+- On the Native Image, embedded H2 is available for standalone servers. The `native` profile carries the
+  H2 plugin and driver.
+  It is not available for cluster mode.
+- Embedded storage in a Native cluster is not verified. Use an external database for a Native cluster.

@@ -147,6 +147,19 @@
                     <artifactId>postgresql</artifactId>
                     <scope>runtime</scope>
                 </dependency>
+                <!-- H2 is the embedded storage of standalone servers. Its dialect plugin and driver are part of
+                     every Native build, so a standalone Native Server can select H2 without a plugin route. -->
+                <dependency>
+                    <groupId>com.alibaba.nacos</groupId>
+                    <artifactId>nacos-datasource-plugin-h2</artifactId>
+                    <version>${project.version}</version>
+                    <scope>runtime</scope>
+                </dependency>
+                <dependency>
+                    <groupId>com.h2database</groupId>
+                    <artifactId>h2</artifactId>
+                    <scope>runtime</scope>
+                </dependency>
                 <dependency>
                     <groupId>com.alibaba.nacos</groupId>
                     <artifactId>default-auth-plugin</artifactId>
