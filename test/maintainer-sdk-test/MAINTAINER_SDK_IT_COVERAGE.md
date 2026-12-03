@@ -101,25 +101,29 @@ restart that passed in the reliability suite; the other is the exact
   and spec decision is required before callers can explicitly stop its private
   HTTP and auth-refresh resources.
 
-## Native conditional Config publish bridge
+## Native CAS Config publish bridge
 
-`ConfigMaintainerServiceMaintainerSdkITCase` adds
-`shouldEnforceNativeCreateOnlyAndCasPublish` for create-only success, duplicate
-HTTP/detail code 410, CAS success, stale `RESOURCE_CONFLICT` without mutation,
-message history, and legacy unconditional update. It also adds
-`shouldRejectOversizedConditionalMessageBeforeWrite` for local `INVALID_PARAM`
-and absent-after-rejection. Beta uses its existing lifecycle scenario.
-
-On 2026-11-24, both new cases passed against the rebuilt isolated standalone
-server with each adapter: default 2/2 and Jackson 3 2/2, with no skips. Test
-compilation and quality gates passed. This run used the local auth-disabled
-fixture; auth-on, Beta lifecycle, and independent-console concurrency were not
-rerun. Existing aggregate coverage classifications and counts are not upgraded.
-Unit request capture covers both guards, metadata/message, old default/no-CAS
-behavior, unchanged
-Beta request shape, and propagation of typed exceptions. Controller unit tests
-cover default/invalid boolean conversion, CAS forwarding, and the duplicate
-native-code Result envelope. Independent-console integration remains separate.
+The full-metadata `publishConfig` bridge has eleven arguments, ending in
+`type`, `changeMessage`, and `casMd5`. Existing overloads retain ordinary
+create-or-update publish without CAS; Beta retains its existing surface.
+`ConfigMaintainerServiceMaintainerSdkITCase` uses
+`shouldPublishAndOverwriteBeforeCasWithMetadataAndMessage` for ordinary creation
+and overwrite, CAS success, stale `RESOURCE_CONFLICT` without content/md5/history
+mutation, and metadata/message persistence. It uses
+`shouldRejectOversizedCasMessageBeforeWrite` for local `INVALID_PARAM` and
+absent-after-rejection. Beta uses its existing lifecycle scenario. These method
+names match the current source. On 2026-12-03, the complete Config class passed
+15/15 with the default adapter and 15/15 with Jackson 3, no skips, against a
+freshly rebuilt isolated auth-disabled standalone server. This includes the
+narrowed bridge, ordinary publish, history/message, oversized-message rejection,
+and Beta lifecycle. Auth-on and independent-console concurrency were not run.
+Existing aggregate coverage classifications and counts are not upgraded.
+The 480-case focused unit run passed, including request-capture and controller
+regressions for CAS headers, full metadata/message, old overload/no-CAS behavior,
+unchanged Beta request shape, and typed CAS exception mapping. Compilation and
+RAT/Checkstyle/SpotBugs/Spotless gates passed. Independent-console integration
+remains a separate validation boundary; first publish is ordinary create-or-update
+with no concurrent-first-publish non-overwrite guarantee.
 
 ## Config detail schema (#15853)
 

@@ -584,6 +584,21 @@ class ConsoleCopilotConfigControllerTest {
     }
     
     @Test
+    void testSaveConfigUsesOrdinaryPublishWhenStoredDocumentIsAbsent() throws Exception {
+        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE)).thenReturn(null);
+        when(configProxy.publishConfig(any(), any())).thenReturn(true);
+        
+        saveConfig("{\"model\":\"new-model\"}");
+        
+        ArgumentCaptor<ConfigRequestInfo> captor =
+            ArgumentCaptor.forClass(ConfigRequestInfo.class);
+        verify(configProxy).publishConfig(any(), captor.capture());
+        assertTrue(captor.getValue().getUpdateForExist());
+        assertNull(captor.getValue().getCasMd5());
+        verify(agentManager).refreshConfig();
+    }
+    
+    @Test
     void testSaveConfigSetsCasMd5FromStoredDocument() throws Exception {
         String storedJson = "{\"model\":\"old-model\"}";
         when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE))
@@ -662,27 +677,15 @@ class ConsoleCopilotConfigControllerTest {
     }
     
     @Test
-    void testFirstSaveUsesCreateOnlyGuard() throws Exception {
-        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE)).thenReturn(null);
-        when(configProxy.publishConfig(any(), any())).thenReturn(true);
-        
-        saveConfig("{\"model\":\"new-model\"}");
-        
-        ArgumentCaptor<ConfigRequestInfo> captor =
-            ArgumentCaptor.forClass(ConfigRequestInfo.class);
-        verify(configProxy).publishConfig(any(), captor.capture());
-        assertEquals(Boolean.FALSE, captor.getValue().getUpdateForExist());
-        assertNull(captor.getValue().getCasMd5());
-    }
-    
-    @Test
-    void testConcurrentFirstSaveRereadsAndKeepsClearedCredential() throws Exception {
+    void testCasRetryKeepsConcurrentlyClearedCredential() throws Exception {
+        String initial = "{\"apiKey\":\"stored-key\"}";
         String concurrent = "{\"apiKey\":\"\",\"apiKeyCleared\":true,"
             + "\"studioProject\":\"concurrent\"}";
         when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE))
-            .thenReturn(null, configDetailJson(concurrent));
+            .thenReturn(configDetailJson(initial), configDetailJson(concurrent));
         when(configProxy.publishConfig(any(), any()))
-            .thenThrow(new NacosException(NacosException.CONFIG_ALREADY_EXISTS, "exists"))
+            .thenThrow(new NacosApiException(HttpStatus.CONFLICT.value(),
+                ErrorCode.RESOURCE_CONFLICT, "changed"))
             .thenReturn(true);
         
         saveConfig("{\"model\":\"new-model\"}");
@@ -691,7 +694,8 @@ class ConsoleCopilotConfigControllerTest {
         ArgumentCaptor<ConfigRequestInfo> requests =
             ArgumentCaptor.forClass(ConfigRequestInfo.class);
         verify(configProxy, times(2)).publishConfig(forms.capture(), requests.capture());
-        assertEquals(Boolean.FALSE, requests.getAllValues().get(0).getUpdateForExist());
+        assertEquals(MD5Utils.md5Hex(initial, StandardCharsets.UTF_8.name()),
+            requests.getAllValues().get(0).getCasMd5());
         assertEquals(MD5Utils.md5Hex(concurrent, StandardCharsets.UTF_8.name()),
             requests.getAllValues().get(1).getCasMd5());
         Map<String, Object> saved = JacksonUtils.toObj(forms.getAllValues().get(1).getContent(),

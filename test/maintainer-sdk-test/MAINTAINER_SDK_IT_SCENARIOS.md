@@ -128,25 +128,28 @@ responses may omit frontmatter and the truncation flag or return null; API model
 round-trip unit tests cover that boundary.
 
 
-## Native conditional Config publish bridge
+## Native CAS Config publish bridge
 
-The full-metadata `publishConfig` overload adds `changeMessage`, `casMd5`, and
-`updateForExist` as its final three arguments (12 total). Existing overloads
-remain unconditional and Beta retains its existing surface.
+The full-metadata `publishConfig` overload has eleven arguments, ending in
+`type`, `changeMessage`, and `casMd5`. Existing overloads retain ordinary
+create-or-update publish without CAS, and Beta retains its existing surface.
 
 | Scenario | Required behavior | Test/status |
 | --- | --- | --- |
-| Create-only insertion and duplicate | `updateForExist=false` without CAS creates once; a duplicate retains existing content/md5 and exposes `NacosApiException` with HTTP/detail code 410. | `shouldEnforceNativeCreateOnlyAndCasPublish`; passed default and Jackson 3 standalone, 2026-11-24. |
-| CAS success and stale md5 | A current md5 updates content; a stale md5 exposes `RESOURCE_CONFLICT` and leaves content/md5/history message unchanged. | Same test; passed default and Jackson 3 standalone, 2026-11-24. |
-| Metadata, message, and compatibility | Conditional publish carries full metadata/message; successful CAS history contains its message; the legacy publish overload still updates normally; Beta remains on its existing overload. | Conditional lifecycle passed default and Jackson 3 standalone; legacy overload update included. Existing Beta lifecycle was not rerun; request capture passed in `NacosConfigMaintainerServiceImplTest`. |
-| Oversized conditional message | Local `INVALID_PARAM` occurs before HTTP write and the config remains absent. | `shouldRejectOversizedConditionalMessageBeforeWrite`; passed default and Jackson 3 standalone, 2026-11-24. |
+| CAS success and stale md5 | A current md5 updates content; a stale md5 exposes `RESOURCE_CONFLICT` and leaves content/md5/history message unchanged. | `shouldPublishAndOverwriteBeforeCasWithMetadataAndMessage`; Pass with default and Jackson 3 adapters, 2026-12-03. |
+| Metadata, history message, and ordinary publish | Ordinary creation/overwrite and CAS publish carry full metadata/message; successful publishes record their messages; old overloads retain create-or-update behavior. | Same test; Pass with both adapters, 2026-12-03. |
+| Beta and transport compatibility | Beta retains its existing overload and request shape; request capture preserves CAS headers, metadata/message, old overload/no-CAS behavior, and existing typed exception mapping. | `shouldManageBetaConfig` and `NacosConfigMaintainerServiceImplTest`; Pass, 2026-12-03. |
+| Oversized CAS message | Local `INVALID_PARAM` occurs before HTTP write and the config remains absent. | `shouldRejectOversizedCasMessageBeforeWrite`; Pass with both adapters, 2026-12-03. |
 
-These additions do not upgrade the historical coverage status or surface counts.
-On 2026-11-24, both new cases passed with the current Maintainer artifact against
-a rebuilt isolated standalone server: default 2/2 and Jackson 3 2/2, no skips.
-Test compilation and quality gates passed. Auth-on and the existing Beta
-lifecycle were not rerun. Independent-console integration and concurrent
-native-storage insertion remain separate validation boundaries.
+On 2026-12-03, the complete Config SDK class passed 15/15 with the default
+adapter and 15/15 with Jackson 3, no skips, against a freshly rebuilt isolated
+auth-disabled standalone server. This includes the narrowed bridge and existing
+Beta lifecycle. The focused 480-case unit run, compilation, and
+RAT/Checkstyle/SpotBugs/Spotless gates passed. These results do not upgrade
+aggregate coverage classifications or surface counts. Auth-on, independent-console
+integration, and existing-document CAS concurrency remain separate validation
+boundaries. First publish uses ordinary create-or-update; no concurrent-first-publish
+non-overwrite guarantee is asserted.
 
 ## Config operation messages (#10978)
 

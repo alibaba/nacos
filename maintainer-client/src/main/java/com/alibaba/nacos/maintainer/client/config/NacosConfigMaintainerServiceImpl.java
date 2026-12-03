@@ -81,7 +81,7 @@ public class NacosConfigMaintainerServiceImpl extends AbstractCoreMaintainerServ
         String content, String appName,
         String srcUser, String configTags, String desc, String type) throws NacosException {
         return doPublishConfig(dataId, groupName, namespaceId, content, appName, srcUser,
-            configTags, desc, type, null, null, null, true);
+            configTags, desc, type, null, null, null);
     }
     
     @Override
@@ -89,16 +89,16 @@ public class NacosConfigMaintainerServiceImpl extends AbstractCoreMaintainerServ
         String content, String appName, String srcUser, String configTags, String desc,
         String type, String changeMessage) throws NacosException {
         return doPublishConfig(dataId, groupName, namespaceId, content, appName, srcUser,
-            configTags, desc, type, null, changeMessage, null, true);
+            configTags, desc, type, null, changeMessage, null);
     }
     
     @Override
     public boolean publishConfig(String dataId, String groupName, String namespaceId,
         String content, String appName, String srcUser, String configTags, String desc,
-        String type, String changeMessage, String casMd5, boolean updateForExist)
+        String type, String changeMessage, String casMd5)
         throws NacosException {
         return doPublishConfig(dataId, groupName, namespaceId, content, appName, srcUser,
-            configTags, desc, type, null, changeMessage, casMd5, updateForExist);
+            configTags, desc, type, null, changeMessage, casMd5);
     }
     
     @Override
@@ -135,13 +135,13 @@ public class NacosConfigMaintainerServiceImpl extends AbstractCoreMaintainerServ
         }
         return doPublishConfig(dataId, groupName, namespaceId, content, appName, srcUser,
             configTags, desc, type,
-            betaIps, null, null, true);
+            betaIps, null, null);
     }
     
     private boolean doPublishConfig(String dataId, String groupName, String namespaceId,
         String content, String appName,
         String srcUser, String configTags, String desc, String type, String betaIps,
-        String changeMessage, String casMd5, boolean updateForExist)
+        String changeMessage, String casMd5)
         throws NacosException {
         if (changeMessage != null
             && changeMessage.codePointCount(0, changeMessage.length()) > 512) {
@@ -161,9 +161,6 @@ public class NacosConfigMaintainerServiceImpl extends AbstractCoreMaintainerServ
         params.put("configTags", configTags);
         params.put("desc", desc);
         params.put("type", type);
-        if (StringUtils.isBlank(betaIps)) {
-            params.put("updateForExist", String.valueOf(updateForExist));
-        }
         RequestResource resource = buildRequestResource(namespaceId, groupName, dataId);
         HttpRequest.Builder builder =
             buildRequestWithResource(resource).setHttpMethod(HttpMethod.POST)

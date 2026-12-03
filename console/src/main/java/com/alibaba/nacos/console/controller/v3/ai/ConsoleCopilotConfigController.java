@@ -156,8 +156,8 @@ public class ConsoleCopilotConfigController {
      *
      * <p>Only the submitted fields are patched into the stored document. The save persists
      * first, then publishes the resolved snapshot, so a failed persist leaves the in-memory
-     * configuration unchanged. A compare-and-set guard makes a concurrent save re-read and
-     * re-apply the patch instead of dropping the other update.
+     * configuration unchanged. Existing documents use compare-and-set and re-apply the patch
+     * after conflicts; absent documents use ordinary create-or-update publish.
      *
      * @param request HTTP servlet request.
      * @param config configuration fields to update, other fields are ignored
@@ -284,10 +284,9 @@ public class ConsoleCopilotConfigController {
     }
     
     private boolean isCasConflict(NacosException exception) {
-        return exception.getErrCode() == NacosException.CONFIG_ALREADY_EXISTS
-            || exception instanceof NacosApiException
-                && ((NacosApiException) exception).getDetailErrCode() == ErrorCode.RESOURCE_CONFLICT
-                    .getCode();
+        return exception instanceof NacosApiException
+            && ((NacosApiException) exception).getDetailErrCode() == ErrorCode.RESOURCE_CONFLICT
+                .getCode();
     }
     
     /**
@@ -364,8 +363,6 @@ public class ConsoleCopilotConfigController {
         if (current != null) {
             configRequestInfo.setCasMd5(
                 MD5Utils.md5Hex(current.getContent(), StandardCharsets.UTF_8.name()));
-        } else {
-            configRequestInfo.setUpdateForExist(Boolean.FALSE);
         }
         return Boolean.TRUE.equals(configProxy.publishConfig(configForm, configRequestInfo));
     }

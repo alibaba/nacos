@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -163,48 +164,63 @@ class ConfigMaintainerServiceMaintainerSdkITCase extends MaintainerSdkBaseITCase
     }
 
     @Test
-    void shouldEnforceNativeCreateOnlyAndCasPublish() throws Exception {
+    void shouldPublishAndOverwriteBeforeCasWithMetadataAndMessage() throws Exception {
         ConfigMaintainerService service = createConfigMaintainerService();
-        String dataId = randomDataId("conditional-publish");
+        String dataId = randomDataId("cas-publish");
         String group = randomGroup("config");
         String namespaceId = Constants.DEFAULT_NAMESPACE_ID;
         addCleanup(() -> service.deleteConfig(dataId, group, namespaceId));
 
         assertTrue(service.publishConfig(dataId, group, namespaceId, "first=true",
-                "maintainer-sdk-it", null, null, "conditional config", "text",
-                "create config", null, false));
+                "maintainer-sdk-it", null, "cas,it", "CAS config", "text", "create config"));
         ConfigDetailInfo first = service.getConfig(dataId, group, namespaceId);
         assertConfigDetail(first, dataId, group, namespaceId, "first=true");
         assertEquals("maintainer-sdk-it", first.getAppName());
-        assertEquals("conditional config", first.getDesc());
-        NacosApiException duplicate = assertThrows(NacosApiException.class,
-                () -> service.publishConfig(dataId, group, namespaceId, "overwrite=true",
-                        null, null, null, null, "text", "must not apply", null, false));
-        assertEquals(NacosException.CONFIG_ALREADY_EXISTS, duplicate.getErrCode());
-        assertEquals(NacosException.CONFIG_ALREADY_EXISTS, duplicate.getDetailErrCode());
-        assertEquals(first.getMd5(), service.getConfig(dataId, group, namespaceId).getMd5());
+        assertEquals("CAS config", first.getDesc());
+        assertEquals("cas,it", first.getConfigTags());
+        Page<ConfigHistoryBasicInfo> initialHistory =
+                service.listConfigHistory(dataId, group, namespaceId, 1, 10);
+        assertEquals(1, initialHistory.getTotalCount());
+        assertEquals("create config", service.getConfigHistoryInfo(dataId, group,
+                namespaceId, initialHistory.getPageItems().get(0).getId()).getChangeMessage());
 
-        assertTrue(service.publishConfig(dataId, group, namespaceId, "second=true",
-                "maintainer-sdk-it", null, null, "conditional config", "text",
-                "CAS config", first.getMd5(), true));
-        ConfigDetailInfo second = service.getConfig(dataId, group, namespaceId);
-        assertConfigDetail(second, dataId, group, namespaceId, "second=true");
+        assertTrue(service.publishConfig(dataId, group, namespaceId, "overwrite=true",
+                "maintainer-sdk-it", null, "cas,it", "CAS config", "text", "overwrite config"));
+        ConfigDetailInfo overwritten = service.getConfig(dataId, group, namespaceId);
+        assertConfigDetail(overwritten, dataId, group, namespaceId, "overwrite=true");
+        assertNotNull(overwritten.getMd5());
+        assertFalse(overwritten.getMd5().isEmpty());
+        assertEquals("overwrite config", service.getPreviousConfigHistoryInfo(dataId, group,
+                namespaceId, overwritten.getId()).getChangeMessage());
+
+        assertTrue(service.publishConfig(dataId, group, namespaceId, "cas=true",
+                "maintainer-sdk-it", null, "cas,it", "CAS config", "text",
+                "CAS config", overwritten.getMd5()));
+        ConfigDetailInfo updated = service.getConfig(dataId, group, namespaceId);
+        assertConfigDetail(updated, dataId, group, namespaceId, "cas=true");
+        assertEquals("maintainer-sdk-it", updated.getAppName());
+        assertEquals("CAS config", updated.getDesc());
+        assertEquals("cas,it", updated.getConfigTags());
+        ConfigHistoryDetailInfo history = service.getPreviousConfigHistoryInfo(dataId, group,
+                namespaceId, updated.getId());
+        assertNotNull(history);
+        assertEquals("CAS config", history.getChangeMessage());
         NacosApiException stale = assertThrows(NacosApiException.class,
                 () -> service.publishConfig(dataId, group, namespaceId, "stale=true",
-                        null, null, null, null, "text", "must not apply", first.getMd5(), true));
+                        null, null, null, null, "text", "must not apply", overwritten.getMd5()));
         assertEquals(ErrorCode.RESOURCE_CONFLICT.getCode(), stale.getDetailErrCode());
-        assertEquals(second.getMd5(), service.getConfig(dataId, group, namespaceId).getMd5());
-        assertEquals("second=true", service.getConfig(dataId, group, namespaceId).getContent());
-        assertEquals("CAS config", service.getPreviousConfigHistoryInfo(dataId, group,
-                namespaceId, second.getId()).getChangeMessage());
-
-        // The nonconditional overload remains an ordinary update.
-        assertTrue(service.publishConfig(dataId, group, namespaceId, "legacy=true"));
-        assertEquals("legacy=true", service.getConfig(dataId, group, namespaceId).getContent());
+        ConfigDetailInfo unchanged = service.getConfig(dataId, group, namespaceId);
+        assertEquals(updated.getMd5(), unchanged.getMd5());
+        assertConfigDetail(unchanged, dataId, group, namespaceId, "cas=true");
+        ConfigHistoryDetailInfo unchangedHistory = service.getPreviousConfigHistoryInfo(dataId,
+                group, namespaceId, updated.getId());
+        assertNotNull(unchangedHistory);
+        assertEquals(history.getId(), unchangedHistory.getId());
+        assertEquals("CAS config", unchangedHistory.getChangeMessage());
     }
 
     @Test
-    void shouldRejectOversizedConditionalMessageBeforeWrite() throws Exception {
+    void shouldRejectOversizedCasMessageBeforeWrite() throws Exception {
         ConfigMaintainerService service = createConfigMaintainerService();
         String dataId = randomDataId("conditional-message");
         String group = randomGroup("config");
@@ -212,7 +228,7 @@ class ConfigMaintainerServiceMaintainerSdkITCase extends MaintainerSdkBaseITCase
         addCleanup(() -> service.deleteConfig(dataId, group, namespaceId));
         NacosException oversized = assertThrows(NacosException.class,
                 () -> service.publishConfig(dataId, group, namespaceId, "content=true",
-                        null, null, null, null, "text", "x".repeat(513), null, false));
+                        null, null, null, null, "text", "x".repeat(513), "previous-md5"));
         assertEquals(NacosException.INVALID_PARAM, oversized.getErrCode());
         NacosException missing = assertThrows(NacosException.class,
                 () -> service.getConfig(dataId, group, namespaceId));

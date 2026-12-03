@@ -214,13 +214,14 @@ mapping and cache branches.
 Config scenario rows cover the current 3.3 Config model. Blank or omitted
 namespace inputs are expected to use `public`, and beta/tag gray behavior is
 verified through the current gray model. The existing Config Admin publish row
-also covers `updateForExist=false` insertion and duplicate HTTP/detail 410 with
-unchanged content/metadata, omitted-flag updates, matching and stale `casMd5`
-header precedence over create-only, and invalid boolean HTTP 400 without writes.
+retains ordinary create-or-update publish and matching/stale `casMd5` header
+scenarios. Stale CAS retains existing HTTP 500 / `RESOURCE_CONFLICT` without
+changing stored content or metadata.
 See the [publish-mode matrix](ADMIN_API_TEST_SCENARIOS.md#config-admin-publish-modes-15906).
-Invalid boolean values return HTTP 400 / `PARAMETER_VALIDATE_ERROR`; stale CAS
-retains existing HTTP 500 / `RESOURCE_CONFLICT`. No API-surface classification or
-coverage total changes.
+On 2026-12-03, the narrowed Config Admin class passed 9/9 against an isolated
+auth-disabled standalone server. The eleven-argument SDK bridge passed its
+15-case Config class with each of the default and Jackson 3 adapters. No
+API-surface classification or coverage total changes.
 Config publish scenarios preserve dots inside names while rejecting exact `.`
 and `..` identity segments, and gray validation rejects directory control names.
 Batch delete and export-by-id scenarios verify that storage IDs remain scoped by
@@ -422,9 +423,10 @@ no LLM generation is invoked.
 The 2026-12-02 canonical-ID update adds GET normalization of a raw stored
 `Prod_Qwen` selection without rewriting it on read or unrelated save,
 retained malformed stored selections with their provenance for diagnostics,
-and HTTP 400/no-write coverage for malformed connection IDs. On 2026-12-02,
-all 12 Copilot cases passed against a freshly rebuilt isolated standalone server,
-including these three new cases and the nine existing regression cases. The
+and HTTP 400/no-write coverage for malformed connection IDs. On 2026-12-03,
+all 12 Copilot cases passed against a freshly rebuilt isolated standalone server
+with the narrowed persistence contract, including these three cases and the
+nine existing regression cases. The
 malformed stored-selection fixture activates the raw document through the existing
 save API before asserting runtime provenance. This run used disabled auth and no
 real provider credentials; no LLM generation or auth-on execution is claimed.
@@ -434,17 +436,19 @@ not the default standalone profile. Canonical IDs are exposed by the API and
 persisted for submitted selections; the UI uses those IDs without its own
 normalization.
 
-On 2026-11-24, the rebuilt isolated standalone server passed all 9 Copilot cases
-and all 11 Config Admin cases, including the 4 new conditional-publish cases.
-Test compilation and RAT/Checkstyle/SpotBugs/Spotless checks passed. This local
-fixture used disabled auth and no real provider credentials; auth-on execution
-is not claimed. Remote CAS/concurrent-first-create, deployment > stored >
-environment precedence and highest-source clears, deletion/restart behavior,
-per-node refresh, and injected read/persist/activation failures still need
-separately controlled environments; see the [Copilot Step4 matrix](CONSOLE_API_TEST_SCENARIOS.md#copilot-step4-configuration-matrix).
+On 2026-12-03, this narrowed revision passed 9 Config Admin and 12 Copilot HTTP
+cases plus 15 Config SDK cases with each of the default and Jackson 3 adapters,
+all without skips. The 480-case focused unit run and compilation,
+RAT/Checkstyle/SpotBugs/Spotless gates also passed. The isolated fixture used
+disabled auth and no real provider credentials; auth-on execution is not claimed.
+Remote existing-document CAS conflicts must re-read/re-apply patches. First
+publish is ordinary create-or-update, with no concurrent-first-publish
+non-overwrite guarantee. Independent-console CAS, deployment > stored > environment precedence
+and highest-source clears, deletion/restart behavior, per-node refresh, and
+injected read/persist/activation failures still need separately controlled
+environments; see the [Copilot Step4 matrix](CONSOLE_API_TEST_SCENARIOS.md#copilot-step4-configuration-matrix).
 The rare post-persist local read failure remains explicitly deferred, with no
-compensation/state protocol. Existing historical validation results do not
-validate these new cases.
+compensation/state protocol.
 
 ## Coverage Documents
 

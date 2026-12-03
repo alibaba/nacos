@@ -398,12 +398,13 @@ Console configuration API rules:
   on reads and rejects saves before writing, without credential details or
   fabricated defaults. JSON followed by trailing content is invalid.
 - A save validates the patch, reads the stored document, persists only the patched
-  fields with a conditional update or guarded first create, then resolves and
-  atomically activates the new snapshot before returning success. A read failure
-  before persistence rejects the save without writing; a failed persist leaves
-  the in-memory configuration unchanged. Local and remote saves use the stored
-  document's MD5 compare-and-set guard and re-read/re-apply the patch on conflict;
-  competing first creates cannot overwrite each other. A rare local read failure
+  fields, then resolves and atomically activates the new snapshot before returning
+  success. A read failure before persistence rejects the save without writing; a
+  failed persist leaves the in-memory configuration unchanged. For an existing
+  document, local and remote saves use its MD5 compare-and-set guard and
+  re-read/re-apply the patch on conflict. When the document is missing, the first
+  publish uses ordinary create-or-update semantics; concurrent first publishes
+  have no non-overwrite guarantee. A rare local read failure
   after successful persistence remains a deferred gap: it is only logged, with no
   compensation or extra state protocol. If runtime activation throws, the API
   returns HTTP 500 / `SERVER_ERROR` stating "stored but not activated" with a

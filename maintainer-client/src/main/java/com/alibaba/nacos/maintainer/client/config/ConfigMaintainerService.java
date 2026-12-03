@@ -213,7 +213,7 @@ public interface ConfigMaintainerService
     }
     
     /**
-     * Publish a formal configuration with metadata, an optional message, and native write guards.
+     * Publish a formal configuration with metadata, an optional message, and existing CAS semantics.
      *
      * @param dataId configuration data ID
      * @param groupName configuration group
@@ -225,19 +225,19 @@ public interface ConfigMaintainerService
      * @param desc configuration description
      * @param type configuration type
      * @param changeMessage optional operation message, at most 512 Unicode code points
-     * @param casMd5 optional previous md5 for CAS; a nonblank value takes precedence
-     * @param updateForExist whether an existing config may be updated; false without CAS is create-only
+     * @param casMd5 optional previous md5 for CAS; blank delegates to the existing publish method
      * @return whether the publish succeeded
-     * @throws NacosException if publishing fails or this implementation cannot enforce the guards
+     * @throws NacosException if publishing fails; the default implementation rejects nonblank CAS
+     *     with SERVER_NOT_IMPLEMENTED
      */
     @Since("3.3.0")
     default boolean publishConfig(String dataId, String groupName, String namespaceId,
         String content, String appName, String srcUser, String configTags, String desc,
-        String type, String changeMessage, String casMd5, boolean updateForExist)
+        String type, String changeMessage, String casMd5)
         throws NacosException {
-        if (StringUtils.isNotBlank(casMd5) || !updateForExist) {
+        if (StringUtils.isNotBlank(casMd5)) {
             throw new NacosException(NacosException.SERVER_NOT_IMPLEMENTED,
-                "This maintainer implementation does not support conditional publish");
+                "This maintainer implementation does not support CAS publish");
         }
         return publishConfig(dataId, groupName, namespaceId, content, appName, srcUser,
             configTags, desc, type, changeMessage);

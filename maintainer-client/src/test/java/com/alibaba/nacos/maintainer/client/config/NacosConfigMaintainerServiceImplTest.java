@@ -129,7 +129,8 @@ class NacosConfigMaintainerServiceImplTest {
         assertTrue(result);
         ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
         verify(clientHttpProxy).executeSyncHttpRequest(captor.capture());
-        assertEquals("true", captor.getValue().getParamValues().get("updateForExist"));
+        assertFalse(captor.getValue().getParamValues().containsKey("updateForExist"));
+        assertFalse(captor.getValue().getHeaders().containsKey("updateForExist"));
         assertFalse(captor.getValue().getHeaders().containsKey("casMd5"));
     }
     
@@ -217,80 +218,111 @@ class NacosConfigMaintainerServiceImplTest {
     }
     
     @Test
-    void testConditionalPublishForwardsGuardsAndMetadata() throws Exception {
+    void testCasPublishForwardsHeaderAndMetadata() throws Exception {
         HttpRestResult<String> response = new HttpRestResult<>();
         response.setData(JacksonUtils.toJson(new Result<>(true)));
         when(clientHttpProxy.executeSyncHttpRequest(any(HttpRequest.class))).thenReturn(response);
         assertTrue(nacosConfigMaintainerServiceImpl.publishConfig("dataId", "group", "public",
             "content", "app", "user", "tags", "description", "text", "save settings",
-            "previous-md5", false));
+            "previous-md5"));
         ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
         verify(clientHttpProxy).executeSyncHttpRequest(captor.capture());
         HttpRequest request = captor.getValue();
+        assertEquals("POST", request.getHttpMethod());
+        assertEquals("/v3/admin/cs/config", request.getPath());
+        assertEquals("dataId", request.getParamValues().get("dataId"));
+        assertEquals("group", request.getParamValues().get("groupName"));
+        assertEquals("public", request.getParamValues().get("namespaceId"));
+        assertEquals("content", request.getParamValues().get("content"));
         assertEquals("previous-md5", request.getHeaders().get("casMd5"));
-        assertEquals("false", request.getParamValues().get("updateForExist"));
+        assertFalse(request.getParamValues().containsKey("casMd5"));
+        assertFalse(request.getHeaders().containsKey("betaIps"));
+        assertFalse(request.getParamValues().containsKey("updateForExist"));
+        assertFalse(request.getHeaders().containsKey("updateForExist"));
         assertEquals("save settings", request.getParamValues().get("changeMessage"));
         assertEquals("app", request.getParamValues().get("appName"));
         assertEquals("user", request.getParamValues().get("srcUser"));
         assertEquals("tags", request.getParamValues().get("configTags"));
         assertEquals("description", request.getParamValues().get("desc"));
+        assertEquals("text", request.getParamValues().get("type"));
     }
     
     @Test
-    void testConditionalPublishWithoutCas() throws Exception {
+    void testPublishWithBlankCasUsesOrdinaryRequest() throws Exception {
         HttpRestResult<String> response = new HttpRestResult<>();
         response.setData(JacksonUtils.toJson(new Result<>(true)));
         when(clientHttpProxy.executeSyncHttpRequest(any(HttpRequest.class))).thenReturn(response);
-        for (boolean updateForExist : new boolean[] {false, true}) {
+        for (String casMd5 : new String[] {null, "", "  "}) {
             assertTrue(nacosConfigMaintainerServiceImpl.publishConfig("dataId", "group", "public",
-                "content", null, null, null, null, "text", null, "  ", updateForExist));
+                "content", null, null, null, null, "text", null, casMd5));
         }
         ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
-        verify(clientHttpProxy, times(2)).executeSyncHttpRequest(captor.capture());
-        assertEquals("false", captor.getAllValues().get(0).getParamValues().get("updateForExist"));
-        assertEquals("true", captor.getAllValues().get(1).getParamValues().get("updateForExist"));
+        verify(clientHttpProxy, times(3)).executeSyncHttpRequest(captor.capture());
         for (HttpRequest request : captor.getAllValues()) {
+            assertEquals("POST", request.getHttpMethod());
+            assertEquals("/v3/admin/cs/config", request.getPath());
+            assertEquals("content", request.getParamValues().get("content"));
             assertFalse(request.getHeaders().containsKey("casMd5"));
+            assertFalse(request.getParamValues().containsKey("casMd5"));
+            assertFalse(request.getParamValues().containsKey("updateForExist"));
+            assertFalse(request.getHeaders().containsKey("updateForExist"));
             assertFalse(request.getParamValues().containsKey("changeMessage"));
         }
     }
     
     @Test
-    void testConditionalPublishRetainsTypedConflicts() throws Exception {
-        for (int code : new int[] {ErrorCode.RESOURCE_CONFLICT.getCode(),
-            NacosException.CONFIG_ALREADY_EXISTS}) {
-            NacosApiException conflict = new NacosApiException(410, code, "conflict", "conflict");
-            when(clientHttpProxy.executeSyncHttpRequest(any(HttpRequest.class)))
-                .thenThrow(conflict);
-            NacosException actual = assertThrows(NacosException.class,
-                () -> nacosConfigMaintainerServiceImpl.publishConfig("dataId", "group", "public",
-                    "content", null, null, null, null, "text", null, null, false));
-            assertSame(conflict, actual);
-        }
+    void testCasPublishRetainsTypedConflict() throws Exception {
+        NacosApiException conflict = new NacosApiException(500,
+            ErrorCode.RESOURCE_CONFLICT.getCode(), "conflict", "conflict");
+        when(clientHttpProxy.executeSyncHttpRequest(any(HttpRequest.class))).thenThrow(conflict);
+        NacosApiException actual = assertThrows(NacosApiException.class,
+            () -> nacosConfigMaintainerServiceImpl.publishConfig("dataId", "group", "public",
+                "content", null, null, null, null, "text", "must not apply", "previous-md5"));
+        assertSame(conflict, actual);
+        assertEquals(500, actual.getErrCode());
+        assertEquals(ErrorCode.RESOURCE_CONFLICT.getCode(), actual.getDetailErrCode());
+        ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(clientHttpProxy).executeSyncHttpRequest(captor.capture());
+        assertEquals("previous-md5", captor.getValue().getHeaders().get("casMd5"));
+        assertFalse(captor.getValue().getParamValues().containsKey("updateForExist"));
+        assertFalse(captor.getValue().getHeaders().containsKey("updateForExist"));
     }
     
     @Test
-    void testConditionalPublishRejectsOversizedMessageBeforeHttp() {
+    void testCasPublishRejectsOversizedMessageBeforeHttp() {
         NacosException exception = assertThrows(NacosException.class,
             () -> nacosConfigMaintainerServiceImpl.publishConfig("dataId", "group", "public",
-                "content", null, null, null, null, "text", "x".repeat(513), null, false));
+                "content", null, null, null, null, "text", "x".repeat(513), "previous-md5"));
         assertEquals(NacosException.INVALID_PARAM, exception.getErrCode());
         org.mockito.Mockito.verifyNoInteractions(clientHttpProxy);
     }
     
     @Test
-    void testConditionalPublishDefaultRejectsUnsupportedGuards() throws Exception {
+    void testPublishDefaultRejectsUnsupportedCas() throws Exception {
         ConfigMaintainerService legacy = mock(ConfigMaintainerService.class, CALLS_REAL_METHODS);
-        for (String casMd5 : new String[] {null, "previous-md5"}) {
-            NacosException exception = assertThrows(NacosException.class,
-                () -> legacy.publishConfig("dataId", "group", "public", "content", null, null,
-                    null, null, "text", null, casMd5, casMd5 != null));
-            assertEquals(NacosException.SERVER_NOT_IMPLEMENTED, exception.getErrCode());
+        NacosException exception = assertThrows(NacosException.class,
+            () -> legacy.publishConfig("dataId", "group", "public", "content", "app", "user",
+                "tags", "description", "text", "save settings", "previous-md5"));
+        assertEquals(NacosException.SERVER_NOT_IMPLEMENTED, exception.getErrCode());
+        verify(legacy).publishConfig("dataId", "group", "public", "content", "app", "user",
+            "tags", "description", "text", "save settings", "previous-md5");
+        org.mockito.Mockito.verifyNoMoreInteractions(legacy);
+    }
+    
+    @Test
+    void testPublishDefaultDelegatesBlankCasWithMetadataAndMessage() throws Exception {
+        ConfigMaintainerService legacy = mock(ConfigMaintainerService.class, CALLS_REAL_METHODS);
+        org.mockito.Mockito.doReturn(true).when(legacy).publishConfig("dataId", "group", "public",
+            "content", "app", "user", "tags", "description", "text", "save settings");
+        for (String casMd5 : new String[] {null, "", "  "}) {
+            assertTrue(legacy.publishConfig("dataId", "group", "public", "content", "app", "user",
+                "tags", "description", "text", "save settings", casMd5));
+            verify(legacy).publishConfig("dataId", "group", "public", "content", "app", "user",
+                "tags", "description", "text", "save settings", casMd5);
         }
-        legacy.publishConfig("dataId", "group", "public", "content", null, null,
-            null, null, "text", null, null, true);
-        verify(legacy).publishConfig("dataId", "group", "public", "content", null, null,
-            null, null, "text");
+        verify(legacy, times(3)).publishConfig("dataId", "group", "public", "content", "app",
+            "user", "tags", "description", "text", "save settings");
+        org.mockito.Mockito.verifyNoMoreInteractions(legacy);
     }
     
     @Test
@@ -331,6 +363,8 @@ class NacosConfigMaintainerServiceImplTest {
         assertEquals(betaIps, captor.getValue().getHeaders().get("betaIps"));
         assertFalse(captor.getValue().getHeaders().containsKey("casMd5"));
         assertFalse(captor.getValue().getParamValues().containsKey("updateForExist"));
+        assertFalse(captor.getValue().getHeaders().containsKey("updateForExist"));
+        assertFalse(captor.getValue().getParamValues().containsKey("changeMessage"));
     }
     
     @Test
@@ -805,7 +839,8 @@ class NacosConfigMaintainerServiceImplTest {
         verify(clientHttpProxy).executeSyncHttpRequest(captor.capture());
         assertEquals(message, captor.getValue().getParamValues().get("changeMessage"));
         assertEquals("description", captor.getValue().getParamValues().get("desc"));
-        assertEquals("true", captor.getValue().getParamValues().get("updateForExist"));
+        assertFalse(captor.getValue().getParamValues().containsKey("updateForExist"));
+        assertFalse(captor.getValue().getHeaders().containsKey("updateForExist"));
         assertFalse(captor.getValue().getHeaders().containsKey("casMd5"));
     }
     
