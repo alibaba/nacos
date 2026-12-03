@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { MessageSquare, Trash2, ExternalLink, FileEdit, Clock, Globe } from 'lucide-react';
+import { MessageSquare, Trash2, ExternalLink, FileEdit, Clock, Globe, Lock } from 'lucide-react';
 import { Card, CardFooter } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -57,6 +57,12 @@ export function PromptCard({
         <div className="flex-1 min-w-0">
           <h3 className="font-semibold text-sm truncate leading-tight">{prompt.promptKey}</h3>
           <div className="flex items-center gap-1.5 mt-1">
+            {prompt.scope && (
+              <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground">
+                {prompt.scope === 'PUBLIC' ? <Globe className="h-2.5 w-2.5" /> : <Lock className="h-2.5 w-2.5" />}
+                {prompt.scope === 'PUBLIC' ? t('prompt.scopePublic') : t('prompt.scopePrivate')}
+              </span>
+            )}
             {prompt.latestVersion && (
               <span className="text-[10px] text-muted-foreground font-mono bg-muted/60 px-1 py-0.5 rounded">
                 {prompt.latestVersion}

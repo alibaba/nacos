@@ -34,6 +34,16 @@ public class PromptMetaSummary implements Serializable {
     
     private String promptKey;
     
+    /**
+     * Visibility scope of prompt metadata, such as PUBLIC or PRIVATE.
+     */
+    private String scope;
+    
+    /**
+     * Whether the current caller can write this prompt.
+     */
+    private boolean writable;
+    
     private String description;
     
     private List<String> bizTags = new ArrayList<>();
@@ -83,6 +93,22 @@ public class PromptMetaSummary implements Serializable {
     
     public void setPromptKey(String promptKey) {
         this.promptKey = promptKey;
+    }
+    
+    public String getScope() {
+        return scope;
+    }
+    
+    public void setScope(String scope) {
+        this.scope = scope;
+    }
+    
+    public boolean isWritable() {
+        return writable;
+    }
+    
+    public void setWritable(boolean writable) {
+        this.writable = writable;
     }
     
     public String getDescription() {

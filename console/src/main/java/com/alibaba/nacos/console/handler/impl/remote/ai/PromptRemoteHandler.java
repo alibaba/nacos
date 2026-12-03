@@ -187,4 +187,10 @@ public class PromptRemoteHandler implements PromptHandler {
         clientHolder.getAiMaintainerService().prompt().updateBizTags(namespaceId, promptKey,
             bizTags);
     }
+    
+    @Override
+    public void updateScope(String namespaceId, String promptKey, String scope)
+        throws NacosException {
+        clientHolder.getAiMaintainerService().prompt().updateScope(namespaceId, promptKey, scope);
+    }
 }
