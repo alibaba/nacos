@@ -69,4 +69,21 @@ describe('AiResourceStatusControls', () => {
     expect(html).toContain('disabled=""');
     expect(html).not.toContain('Permissions');
   });
+
+  it('can hide the enabled control for resources without an enable switch', () => {
+    const html = renderControls({
+      enabled: true,
+      showEnabled: false,
+      scope: 'PUBLIC',
+      enabledLabel: 'Enabled',
+      disabledLabel: 'Disabled',
+      publicLabel: 'Public',
+      privateLabel: 'Private',
+      onScopeChange: vi.fn(),
+    });
+
+    expect(html).toContain('Public');
+    expect(html).not.toContain('Enabled');
+    expect(html).not.toContain('Disabled');
+  });
 });

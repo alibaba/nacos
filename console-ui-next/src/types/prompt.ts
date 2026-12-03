@@ -19,6 +19,8 @@ export interface PromptVariable {
 export interface PromptMetaSummary {
   schemaVersion: number;
   promptKey: string;
+  scope?: string;
+  writable?: boolean;
   description: string;
   bizTags: string[]; // parsed list of biz tags
   bizTagsStr: string; // raw biz tags string for console-ui compatibility

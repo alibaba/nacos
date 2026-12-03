@@ -996,6 +996,10 @@
     "createDraftFromDesc": "基于版本 {{version}} 创建新草稿",
     "newVersion": "新版本号",
     "newVersionPlaceholder": "如 0.0.2 或 v3（留空自动递增）",
+    "scopePublic": "公开",
+    "scopePrivate": "私有",
+    "scopeUpdateSuccess": "可见范围更新成功",
+    "scopeUpdateFailed": "可见范围更新失败",
     "status": "状态"
   },
   "namespace": {
