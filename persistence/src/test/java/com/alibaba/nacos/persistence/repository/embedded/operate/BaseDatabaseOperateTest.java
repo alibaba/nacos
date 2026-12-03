@@ -19,6 +19,7 @@ package com.alibaba.nacos.persistence.repository.embedded.operate;
 import com.alibaba.nacos.persistence.exception.NJdbcException;
 import com.alibaba.nacos.persistence.repository.embedded.EmbeddedStorageContextHolder;
 import com.alibaba.nacos.persistence.repository.embedded.sql.ModifyRequest;
+import org.apache.derby.jdbc.EmbeddedDriver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -156,6 +157,7 @@ class BaseDatabaseOperateTest {
     
     @Test
     void testDerbyBatchRollsBackBeforeFailureCallback(@TempDir Path directory) {
+        new EmbeddedDriver();
         String url = "jdbc:derby:" + directory.resolve("database").toAbsolutePath();
         DriverManagerDataSource dataSource = new DriverManagerDataSource(url + ";create=true");
         JdbcTemplate derby = new JdbcTemplate(dataSource);
