@@ -342,8 +342,8 @@ code appear to describe different surfaces.
 
 - Admin AI Prompt lifecycle: code adds `/governance`, `/version`, `/draft`,
   `/submit`, `/publish`, `/force-publish`, `/online`, `/offline`, `/labels`,
-  `/description`, and `/biz-tags`; docs mostly cover legacy `/detail`, `/label`,
-  `/metadata`, plus list and versions.
+  `/description`, `/biz-tags`, and `/scope`; docs mostly cover legacy `/detail`,
+  `/label`, `/metadata`, plus list and versions.
 - Console AI Prompt lifecycle: console code mirrors the Admin lifecycle under
   `/v3/console/ai/prompt`; docs mostly cover legacy `/detail`, `/label`, and
   `/metadata`.
