@@ -31,6 +31,7 @@ import com.alibaba.nacos.ai.service.repository.AiResourcePersistService;
 import com.alibaba.nacos.ai.service.repository.AiResourceVersionPersistService;
 import com.alibaba.nacos.ai.service.repository.QueryCondition;
 import com.alibaba.nacos.ai.service.resource.AiResourceManager;
+import com.alibaba.nacos.ai.service.search.AiResourceIndexMaintenanceService;
 import com.alibaba.nacos.api.ai.model.prompt.PromptMetaInfo;
 import com.alibaba.nacos.api.ai.model.prompt.PromptMetaSummary;
 import com.alibaba.nacos.api.ai.model.prompt.PromptVersionInfo;
@@ -921,6 +922,24 @@ class PromptOperationServiceImplTest {
             any(AiResource.class));
     }
     
+    // ========== updateScope ==========
+    
+    @Test
+    void testUpdateScopeDelegatesToPersistenceAndSchedulesIndex() throws NacosException {
+        AiResource meta = createMeta(PROMPT_KEY, 1L, "{\"labels\":{}}");
+        when(aiResourcePersistService.find(NS, PROMPT_KEY, PROMPT_TYPE)).thenReturn(meta);
+        when(aiResourcePersistService.updateScope(NS, PROMPT_KEY, PROMPT_TYPE, "PUBLIC"))
+            .thenReturn(true);
+        AiResourceIndexMaintenanceService indexMaintenance =
+            mock(AiResourceIndexMaintenanceService.class);
+        service.setAiResourceIndexMaintenanceService(indexMaintenance);
+        
+        service.updateScope(NS, PROMPT_KEY, "public");
+        
+        verify(aiResourcePersistService).updateScope(NS, PROMPT_KEY, PROMPT_TYPE, "PUBLIC");
+        verify(indexMaintenance).schedule(NS, PROMPT_TYPE, PROMPT_KEY);
+    }
+    
     // ========== deletePrompt ==========
     
     @Test
@@ -1106,6 +1125,7 @@ class PromptOperationServiceImplTest {
         metaPage.setPagesAvailable(1);
         AiResource r =
             createMeta(PROMPT_KEY, 1L, "{\"labels\":{\"latest\":\"0.0.1\"},\"onlineCnt\":1}");
+        r.setScope("PUBLIC");
         metaPage.setPageItems(Collections.singletonList(r));
         when(aiResourcePersistService.list(any(QueryCondition.class), eq(1), eq(10)))
             .thenReturn(metaPage);
@@ -1116,6 +1136,7 @@ class PromptOperationServiceImplTest {
         assertEquals(1, result.getTotalCount());
         assertEquals(1, result.getPageItems().size());
         assertEquals(PROMPT_KEY, result.getPageItems().get(0).getPromptKey());
+        assertEquals("PUBLIC", result.getPageItems().get(0).getScope());
     }
     
     @Test
