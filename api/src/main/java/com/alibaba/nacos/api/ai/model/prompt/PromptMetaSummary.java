@@ -35,6 +35,11 @@ public class PromptMetaSummary implements Serializable {
     private String promptKey;
     
     /**
+     * Resource owner identity.
+     */
+    private String owner;
+    
+    /**
      * Visibility scope of prompt metadata, such as PUBLIC or PRIVATE.
      */
     private String scope;
@@ -93,6 +98,14 @@ public class PromptMetaSummary implements Serializable {
     
     public void setPromptKey(String promptKey) {
         this.promptKey = promptKey;
+    }
+    
+    public String getOwner() {
+        return owner;
+    }
+    
+    public void setOwner(String owner) {
+        this.owner = owner;
     }
     
     public String getScope() {

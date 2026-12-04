@@ -515,6 +515,7 @@ public class PromptOperationServiceImpl implements PromptOperationService {
         detail.setBizTags(parseBizTagsList(meta.getBizTags()));
         detail.setBizTagsStr(meta.getBizTags());
         detail.setDownloadCount(meta.getDownloadCount());
+        detail.setOwner(meta.getOwner());
         detail.setScope(meta.getScope());
         detail.setWritable(VisibilityHelper.canWriteResource(meta));
         
@@ -622,6 +623,7 @@ public class PromptOperationServiceImpl implements PromptOperationService {
                 summary.setBizTags(parseBizTagsList(resource.getBizTags()));
                 summary.setBizTagsStr(resource.getBizTags());
                 summary.setDownloadCount(resource.getDownloadCount());
+                summary.setOwner(resource.getOwner());
                 summary.setScope(resource.getScope());
                 summary.setWritable(VisibilityHelper.canWriteResource(resource));
                 items.add(summary);
