@@ -139,7 +139,8 @@ registry、skills.sh 或其他 AI Registry 协议兼容面。
 
 当前启用方式和接口面：
 
-- 自动配置默认启用，除非设置 `nacos.copilot.enabled=false`；
+- Copilot bean 对所有非 `server` 部署类型都会加载；`nacos.copilot.enabled` 默认 `true`，
+  在运行时求值，设为 `false` 时拒绝新的请求，但配置 API 与连接表仍可用于管理；
 - 当 `nacos.deployment.type=server` 时不会加载该模块；
 - 控制台 route 位于 `/v3/console/copilot/*`；
 - 流式操作使用 server-sent events，而不是普通 JSON response wrapper；
@@ -157,7 +158,8 @@ registry、skills.sh 或其他 AI Registry 协议兼容面。
 
 字符串字段为三态：某来源缺失该字段时继承更低来源；声明为 `null`、空串或纯空白表示清除，
 并阻断所有更低来源。`false` 与 `0` 是实值，类型与必填校验仍然保留。全局 `enabled` 的部署
-声明必须是合法 Boolean；非法或空白值会使刷新失败并保留上一快照，而不是继承更低来源。
+声明必须是合法 Boolean；非法或空白值会使运行时刷新失败并保留上一快照，而不是继承更低来源。
+冷启动遇到该值时记录日志并以空快照（禁用）启动，不阻断服务启动。
 部署连接声明绑定失败时，该连接仍以不可用的部署连接发布并保留绑定诊断，从而替换同名的更低
 来源连接，而不是丢弃声明后让旧值重新出现。已存文档按原始 JSON 读取，因此"未包含该字段"
 与"显式清除该字段"可以区分；清除也不通过丢掉声明来表达，否则旧值会重新出现。已存 JSON
@@ -268,6 +270,8 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
   `studioProject` 和 `selectedConnection`，其他字段被忽略；请求中缺失的字段保留已存值。
   只有提交的字段会写入已存文档，未提交的字段不会用部署值或默认值回填。控制台表单只提交
   用户实际编辑过的旧版字段，未改动的表单不会把加载到的默认值或掩码占位值当作新声明保存。
+  连接选择器在加载、收到诊断或连接缺失时保留已存选择并显示提示，不会自动改成 `Automatic`；
+  只有用户实际改动选择时才提交，因此保存其他字段不会清除选择。路由回退不会写回已存选择。
 - apiKey 为三态：缺失或掩码值保留已存密钥；非空值替换密钥；空值清除已存密钥，并标记
   `legacy` 连接不再回退到 `COPILOT_API_KEY`。没有已存密钥时提交空值是无操作，避免未改动的
   旧版控制台表单开始阻断环境变量。部署配置显式设置的 `nacos.copilot.apiKey` 仍按既有优先级

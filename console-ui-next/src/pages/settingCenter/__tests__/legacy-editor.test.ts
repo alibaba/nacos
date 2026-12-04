@@ -41,7 +41,11 @@ afterEach(() => vi.clearAllMocks());
 
 function renderLoadedSettings(config: CopilotConfigView): string {
   // SSR cannot run loadConfig's effect; seed only the page's loaded form state.
-  const formState = [false, false, false, config, '', config.apiKey || '', config.model || 'qwen-turbo'];
+  const storedSelection = config.selectedConnection ?? '';
+  const formState = [
+    false, false, false, config, storedSelection, storedSelection,
+    config.apiKey || '', config.model || 'qwen-turbo',
+  ];
   for (const value of formState) {
     vi.mocked(useState).mockImplementationOnce(() => [value, vi.fn()]);
   }

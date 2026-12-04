@@ -3,8 +3,10 @@ import { describe, expect, it } from 'vitest';
 import {
   buildCopilotConfigPayload,
   changedLegacyFields,
+  changedSelection,
   isConnectionUsable,
   isSelectionOverriddenByDeployment,
+  resolveInitialSelection,
   type CopilotConnectionInfo,
 } from '../copilot-config';
 
@@ -141,6 +143,33 @@ describe('copilot config payload', () => {
       })
     ).toBe(false);
     expect(isSelectionOverriddenByDeployment({})).toBe(false);
+  });
+});
+
+describe('stored selection preservation', () => {
+  it('keeps a stored selection that is missing or unusable for diagnostics', () => {
+    expect(resolveInitialSelection({ selectedConnection: 'gone' })).toBe('gone');
+    expect(resolveInitialSelection({
+      selectedConnection: 'legacy',
+      connections: [{ name: 'legacy', enabled: true, available: false }],
+    })).toBe('legacy');
+    expect(resolveInitialSelection({})).toBe('');
+  });
+
+  it('omits the selection when the form still holds the stored value', () => {
+    expect(changedSelection('legacy', 'legacy')).toBeUndefined();
+    expect(changedSelection('', '')).toBeUndefined();
+    expect(changedSelection('legacy', '')).toBe('');
+    expect(changedSelection('', 'prod-qwen')).toBe('prod-qwen');
+  });
+
+  it('does not submit an unchanged selection with an unrelated field update', () => {
+    expect(
+      buildCopilotConfigPayload({
+        selectedConnection: changedSelection('legacy', 'legacy'),
+        apiKey: 'local-test-key',
+      })
+    ).toEqual({ apiKey: 'local-test-key' });
   });
 });
 

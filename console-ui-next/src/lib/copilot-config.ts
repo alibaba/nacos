@@ -30,13 +30,13 @@ export interface CopilotConfigView {
 }
 
 export interface CopilotConfigPayload {
-  selectedConnection: string;
+  selectedConnection?: string;
   apiKey?: string;
   model?: string;
 }
 
 interface CopilotConfigPayloadInput {
-  selectedConnection: string;
+  selectedConnection?: string;
   connections?: CopilotConnectionInfo[];
   apiKey?: string;
   model?: string;
@@ -73,12 +73,27 @@ export function changedLegacyFields(
   return changed;
 }
 
+/**
+ * A stored selection that is missing or unusable is still shown so the operator can diagnose
+ * it. It is only submitted when the operator changes it, so unrelated saves keep it intact.
+ */
+export function resolveInitialSelection(config: CopilotConfigView): string {
+  return config.selectedConnection ?? '';
+}
+
+export function changedSelection(loaded: string, current: string): string | undefined {
+  return current === loaded ? undefined : current;
+}
+
 export function buildCopilotConfigPayload({
   selectedConnection,
   apiKey,
   model,
 }: CopilotConfigPayloadInput): CopilotConfigPayload {
-  const payload: CopilotConfigPayload = { selectedConnection: selectedConnection.trim() };
+  const payload: CopilotConfigPayload = {};
+  if (selectedConnection !== undefined) {
+    payload.selectedConnection = selectedConnection.trim();
+  }
   // Stored legacy fields remain editable throughout deprecation, independently of routing.
   if (apiKey !== undefined) {
     payload.apiKey = apiKey;

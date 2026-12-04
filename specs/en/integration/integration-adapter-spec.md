@@ -173,8 +173,10 @@ prompt optimization, skill generation, and skill optimization.
 
 Current enablement and surface:
 
-- auto-configuration is enabled by default unless
-  `nacos.copilot.enabled=false`;
+- Copilot beans load for every deployment type except `server`;
+  `nacos.copilot.enabled` defaults to `true` and is evaluated at runtime, so
+  setting it to `false` rejects new requests while the configuration API and
+  connection table remain available for management;
 - the module is not loaded when `nacos.deployment.type=server`;
 - console routes are under `/v3/console/copilot/*`;
 - stream operations use server-sent events rather than the ordinary JSON
@@ -205,8 +207,9 @@ the next lower source. A field declared as `null`, an empty string, or a
 whitespace-only string clears the value and blocks every lower source. `false`
 and `0` are real values, and type and required-field checks still apply. A
 deployment `enabled` declaration must be a valid Boolean; an invalid or blank
-value fails the refresh and keeps the previous snapshot instead of inheriting a
-lower source. A deployment connection whose declaration fails to bind is still
+value fails a runtime refresh and keeps the previous snapshot instead of
+inheriting a lower source. At startup the same value is logged and Copilot
+starts with its empty, disabled snapshot instead of aborting the server. A deployment connection whose declaration fails to bind is still
 published as an unavailable deployment connection with its binding diagnostic,
 so it replaces a same-named lower-source connection instead of dropping the
 declaration and letting the old value return. The stored document is read as
@@ -369,7 +372,11 @@ Console configuration API rules:
   are patched into the stored document; absent fields are not backfilled from
   deployment values or defaults. The console form submits only the legacy fields the
   user edited, so an untouched form never persists loaded defaults or masked
-  placeholders as new declarations.
+  placeholders as new declarations. The connection selector preserves the stored
+  selection, including one that is missing or unusable, and shows a diagnostic
+  instead of silently switching to `Automatic`; it is submitted only when the
+  operator changes it, so saving other fields never clears it. A routed
+  fallback is never written back to the stored selection.
 - The api key is three-state: absent or masked keeps the stored key, a non-blank
   value replaces it, and a blank value clears a stored key and marks the
   `legacy` connection so it no longer falls back to `COPILOT_API_KEY`. A blank

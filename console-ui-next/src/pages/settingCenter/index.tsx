@@ -11,8 +11,10 @@ import { useServerStore } from '@/stores/server-store';
 import {
   buildCopilotConfigPayload,
   changedLegacyFields,
+  changedSelection,
   isConnectionUsable,
   isSelectionOverriddenByDeployment,
+  resolveInitialSelection,
   type CopilotConfigView,
   type CopilotConnectionInfo,
   type CopilotLegacyFieldState,
@@ -137,6 +139,7 @@ export default function SettingCenterPage() {
 
   const [config, setConfig] = useState<CopilotConfigView>({});
   const [selectedConnection, setSelectedConnection] = useState('');
+  const [loadedSelection, setLoadedSelection] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState('qwen-turbo');
   const [loadedLegacy, setLoadedLegacy] = useState<CopilotLegacyFieldState>({
@@ -150,14 +153,10 @@ export default function SettingCenterPage() {
       const response = await client.get('v3/console/copilot/config');
       const body = response as unknown as { data: CopilotConfigView };
       const next = body.data || {};
-      const storedSelection = next.selectedConnection ?? '';
-      const matched = matchConnection(next.connections ?? [], storedSelection);
-      // A stored selection that can no longer serve requests falls back to automatic, so the
-      // form never submits a connection the server would reject.
+      const initialSelection = resolveInitialSelection(next);
       setConfig(next);
-      setSelectedConnection(
-        matched && isConnectionUsable(matched) ? matched.name : ''
-      );
+      setSelectedConnection(initialSelection);
+      setLoadedSelection(initialSelection);
       setApiKey(next.apiKey || '');
       setModel(next.model || 'qwen-turbo');
       setLoadedLegacy({ apiKey: next.apiKey || '', model: next.model || 'qwen-turbo' });
@@ -178,7 +177,7 @@ export default function SettingCenterPage() {
     setSaving(true);
     try {
       const payload = buildCopilotConfigPayload({
-        selectedConnection,
+        selectedConnection: changedSelection(loadedSelection, selectedConnection),
         connections: config.connections,
         ...changedLegacyFields(loadedLegacy, { apiKey, model }),
       });

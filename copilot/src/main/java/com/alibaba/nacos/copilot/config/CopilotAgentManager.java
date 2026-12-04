@@ -131,9 +131,19 @@ public class CopilotAgentManager {
         }
     }
     
+    /**
+     * Load the initial configuration without letting a bad deployment value abort startup.
+     */
     @PostConstruct
     public void init() {
-        refreshConfig();
+        try {
+            refreshConfig();
+        } catch (RuntimeException e) {
+            // A bad deployment value must not abort server startup. The empty snapshot keeps
+            // Copilot disabled until the configuration is corrected.
+            LOGGER.error("Failed to initialize Copilot configuration, Copilot stays disabled: {}",
+                e.getMessage(), e);
+        }
     }
     
     /**

@@ -1331,6 +1331,23 @@ class CopilotAgentManagerTest {
         verify(providerReaders, times(1)).readAll(any());
     }
     
+    @ParameterizedTest
+    @ValueSource(strings = {"not-a-boolean", ""})
+    void testInitKeepsDisabledSnapshotWhenDeploymentEnabledIsInvalid(String invalidEnabled) {
+        environment.setProperty("nacos.copilot.enabled", invalidEnabled);
+        when(configStorage.isAvailable()).thenReturn(false);
+        
+        copilotAgentManager.init();
+        
+        assertNull(copilotAgentManager.getConfig());
+        assertFalse(copilotAgentManager.isEnabled());
+        assertNull(copilotAgentManager.createAgent("test prompt"));
+        CopilotConnectionStatus status = copilotAgentManager.getConnectionStatus();
+        assertTrue(status.getConnections().isEmpty());
+        assertEquals(SelectionSource.NONE, status.getSelectionSource());
+        verifyNoInteractions(providerReaders);
+    }
+    
     @Test
     void testMalformedDeploymentConnectionReplacesStoredLegacyWithoutRestoringCredential() {
         MockEnvironment environment = new MockEnvironment()
