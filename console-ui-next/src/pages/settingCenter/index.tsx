@@ -10,11 +10,12 @@ import client from '@/api/client';
 import { useServerStore } from '@/stores/server-store';
 import {
   buildCopilotConfigPayload,
-  hasLegacyConnection,
+  changedLegacyFields,
   isConnectionUsable,
   isSelectionOverriddenByDeployment,
   type CopilotConfigView,
   type CopilotConnectionInfo,
+  type CopilotLegacyFieldState,
 } from '@/lib/copilot-config';
 
 import { Button } from '@/components/ui/button';
@@ -48,8 +49,7 @@ function matchConnection(
   connections: CopilotConnectionInfo[],
   selection: string
 ): CopilotConnectionInfo | undefined {
-  const normalized = selection.trim().toLowerCase();
-  return connections.find((connection) => connection.name.toLowerCase() === normalized);
+  return connections.find((connection) => connection.name === selection);
 }
 
 function connectionLabel(connection: CopilotConnectionInfo): string {
@@ -139,6 +139,10 @@ export default function SettingCenterPage() {
   const [selectedConnection, setSelectedConnection] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [model, setModel] = useState('qwen-turbo');
+  const [loadedLegacy, setLoadedLegacy] = useState<CopilotLegacyFieldState>({
+    apiKey: '',
+    model: 'qwen-turbo',
+  });
 
   const loadConfig = useCallback(async () => {
     setLoading(true);
@@ -146,7 +150,7 @@ export default function SettingCenterPage() {
       const response = await client.get('v3/console/copilot/config');
       const body = response as unknown as { data: CopilotConfigView };
       const next = body.data || {};
-      const storedSelection = (next.selectedConnection ?? '').trim();
+      const storedSelection = next.selectedConnection ?? '';
       const matched = matchConnection(next.connections ?? [], storedSelection);
       // A stored selection that can no longer serve requests falls back to automatic, so the
       // form never submits a connection the server would reject.
@@ -156,6 +160,7 @@ export default function SettingCenterPage() {
       );
       setApiKey(next.apiKey || '');
       setModel(next.model || 'qwen-turbo');
+      setLoadedLegacy({ apiKey: next.apiKey || '', model: next.model || 'qwen-turbo' });
     } catch {
       // Error handled by interceptor
     } finally {
@@ -175,8 +180,7 @@ export default function SettingCenterPage() {
       const payload = buildCopilotConfigPayload({
         selectedConnection,
         connections: config.connections,
-        apiKey,
-        model,
+        ...changedLegacyFields(loadedLegacy, { apiKey, model }),
       });
 
       await client.post('v3/console/copilot/config', JSON.stringify(payload), {
@@ -192,8 +196,7 @@ export default function SettingCenterPage() {
   };
 
   const connections = config.connections ?? [];
-  const legacyVisible = hasLegacyConnection(connections);
-  const storedSelection = (config.selectedConnection ?? '').trim();
+  const storedSelection = config.selectedConnection ?? '';
   const selectionKnown =
     !storedSelection || Boolean(matchConnection(connections, storedSelection));
   const activeConnection = config.activeConnection
@@ -275,7 +278,7 @@ export default function SettingCenterPage() {
                         key={connection.name}
                         connection={connection}
                         active={
-                          activeConnection?.name.toLowerCase() === connection.name.toLowerCase()
+                          activeConnection?.name === connection.name
                         }
                         labels={sourceLabels}
                       />
@@ -325,57 +328,55 @@ export default function SettingCenterPage() {
                 </div>
 
                 {/* Legacy Credential */}
-                {legacyVisible && (
-                  <div className="space-y-4 rounded-lg border border-dashed p-4">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-sm font-semibold">{t('settings.legacySection')}</h3>
-                      <Badge variant="secondary">{t('settings.deprecated')}</Badge>
-                    </div>
-                    <p className="text-xs text-muted-foreground">{t('settings.legacySectionDesc')}</p>
-
-                    {/* API Key */}
-                    <div className="space-y-2.5">
-                      <Label>{t('settings.apiKey')}</Label>
-                      <div className="relative">
-                        <Input
-                          type={showApiKey ? 'text' : 'password'}
-                          placeholder={t('settings.apiKeyPlaceholder')}
-                          value={apiKey}
-                          onChange={(e) => setApiKey(e.target.value)}
-                          className="pr-10"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowApiKey(!showApiKey)}
-                          className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
-                        >
-                          {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </button>
-                      </div>
-                      <p className="text-xs text-muted-foreground">{t('settings.legacyApiKeyHint')}</p>
-                    </div>
-
-                    {/* Model */}
-                    <div className="space-y-2.5">
-                      <Label>{t('settings.model')}</Label>
-                      <Select value={model} onValueChange={setModel}>
-                        <SelectTrigger>
-                          <SelectValue placeholder={t('settings.modelPlaceholder')} />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {modelOptions.map((m) => (
-                            <SelectItem key={m.value} value={m.value}>
-                              <span>{m.label}</span>
-                              {m.desc && (
-                                <span className="ml-2 text-muted-foreground text-xs">({m.desc})</span>
-                              )}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
+                <div className="space-y-4 rounded-lg border border-dashed p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold">{t('settings.legacySection')}</h3>
+                    <Badge variant="secondary">{t('settings.deprecated')}</Badge>
                   </div>
-                )}
+                  <p className="text-xs text-muted-foreground">{t('settings.legacySectionDesc')}</p>
+
+                  {/* API Key */}
+                  <div className="space-y-2.5">
+                    <Label>{t('settings.apiKey')}</Label>
+                    <div className="relative">
+                      <Input
+                        type={showApiKey ? 'text' : 'password'}
+                        placeholder={t('settings.apiKeyPlaceholder')}
+                        value={apiKey}
+                        onChange={(e) => setApiKey(e.target.value)}
+                        className="pr-10"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowApiKey(!showApiKey)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                      >
+                        {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                    <p className="text-xs text-muted-foreground">{t('settings.legacyApiKeyHint')}</p>
+                  </div>
+
+                  {/* Model */}
+                  <div className="space-y-2.5">
+                    <Label>{t('settings.model')}</Label>
+                    <Select value={model} onValueChange={setModel}>
+                      <SelectTrigger>
+                        <SelectValue placeholder={t('settings.modelPlaceholder')} />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {modelOptions.map((m) => (
+                          <SelectItem key={m.value} value={m.value}>
+                            <span>{m.label}</span>
+                            {m.desc && (
+                              <span className="ml-2 text-muted-foreground text-xs">({m.desc})</span>
+                            )}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
               </div>
             )}
 

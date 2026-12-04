@@ -37,6 +37,8 @@ import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mockStatic;
@@ -112,6 +114,25 @@ class CopilotConfigStorageTest {
             assertEquals(SERVER_ADDR, properties.getProperty(PropertyKeyConst.SERVER_ADDR));
             assertEquals("/custom", properties.getProperty(PropertyKeyConst.CONTEXT_PATH));
         }
+    }
+    
+    @Test
+    void testGetSnapshotRetainsRawDeclarationsFromSingleRead() throws Exception {
+        String content = "{\"enabled\":false,\"apiKey\":null,\"selectedConnection\":\"Prod-Qwen\"}";
+        when(configMaintainerService.getConfig(DATA_ID, GROUP, NAMESPACE))
+            .thenReturn(configDetail(content));
+        
+        StoredCopilotConfig snapshot = storage.getSnapshot();
+        
+        assertNotNull(snapshot);
+        assertEquals(content, snapshot.getContent());
+        assertTrue(snapshot.declares(StoredCopilotConfig.API_KEY));
+        assertNull(snapshot.getRaw(StoredCopilotConfig.API_KEY));
+        assertFalse(snapshot.declares(StoredCopilotConfig.MODEL));
+        assertFalse(snapshot.getProperties().isEnabled());
+        assertEquals("Prod-Qwen", snapshot.getRaw(StoredCopilotConfig.SELECTED_CONNECTION));
+        assertEquals("prodqwen", snapshot.getProperties().getSelectedConnection());
+        verify(configMaintainerService).getConfig(DATA_ID, GROUP, NAMESPACE);
     }
     
     @Test

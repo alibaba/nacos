@@ -17,6 +17,7 @@
 package com.alibaba.nacos.copilot.connection;
 
 import com.alibaba.nacos.common.utils.StringUtils;
+import com.alibaba.nacos.copilot.util.CopilotConnectionIdUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -73,10 +74,11 @@ public class ProviderReaderAggregator {
             try {
                 Map<String, CopilotModelConnection> fromReader = new LinkedHashMap<>();
                 for (CopilotModelConnection connection : reader.read(context)) {
-                    if (connection == null || StringUtils.isBlank(connection.getName())) {
+                    if (connection == null
+                        || !CopilotConnectionIdUtil.isValid(connection.getName())) {
                         continue;
                     }
-                    String key = ConnectionTable.normalizeName(connection.getName());
+                    String key = CopilotConnectionIdUtil.normalize(connection.getName());
                     if (fromReader.containsKey(key)) {
                         LOGGER.warn("Duplicate connection name [{}] in {}, keeping the first one",
                             key, reader.getClass().getSimpleName());
@@ -103,7 +105,7 @@ public class ProviderReaderAggregator {
         // wins the default selection. Connections with the same priority are ordered by name
         // because the underlying property source does not preserve declaration order.
         connections.sort(Comparator.comparingInt(CopilotModelConnection::getPriority)
-            .thenComparing(connection -> ConnectionTable.normalizeName(connection.getName())));
+            .thenComparing(connection -> CopilotConnectionIdUtil.normalize(connection.getName())));
         for (int i = 0; i < connections.size(); i++) {
             connections.set(i, validate(connections.get(i)));
         }
