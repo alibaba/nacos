@@ -241,8 +241,16 @@ class DeploymentConfigProviderReaderTest {
         
         List<CopilotModelConnection> connections = reader.read(context(environment));
         
-        assertEquals(1, connections.size());
-        assertEquals("prodqwen", connections.get(0).getName());
+        assertEquals(2, connections.size());
+        CopilotModelConnection broken = connections.stream()
+            .filter(connection -> "broken".equals(connection.getName())).findFirst().orElseThrow();
+        assertFalse(broken.isAvailable());
+        assertTrue(broken.getUnavailableReason().contains("declaration"));
+        assertEquals(ConnectionSource.DEPLOYMENT, broken.getSource());
+        CopilotModelConnection healthy = connections.stream()
+            .filter(connection -> "prodqwen".equals(connection.getName())).findFirst()
+            .orElseThrow();
+        assertTrue(healthy.isAvailable());
     }
     
     @ParameterizedTest
@@ -376,10 +384,14 @@ class DeploymentConfigProviderReaderTest {
         List<CopilotModelConnection> connections = assertDoesNotThrow(
             () -> new DeploymentConfigProviderReader().read(captured));
         
-        assertEquals(1, connections.size());
-        assertEquals("healthy", connections.get(0).getName());
-        assertEquals("qwen-max", connections.get(0).getModel());
-        assertEquals("healthy-key", connections.get(0).getApiKey());
+        assertEquals(2, connections.size());
+        CopilotModelConnection broken = byName(connections).get("broken");
+        assertFalse(broken.isAvailable());
+        assertTrue(broken.getUnavailableReason().contains("declaration"));
+        CopilotModelConnection healthy = byName(connections).get("healthy");
+        assertEquals("healthy", healthy.getName());
+        assertEquals("qwen-max", healthy.getModel());
+        assertEquals("healthy-key", healthy.getApiKey());
     }
     
     @Test
@@ -437,7 +449,7 @@ class DeploymentConfigProviderReaderTest {
     }
     
     @Test
-    void testUnresolvedCredentialPlaceholderSkipsOnlyBrokenConnection() {
+    void testUnresolvedCredentialPlaceholderMarksOnlyBrokenConnectionUnavailable() {
         MockEnvironment environment = new MockEnvironment()
             .withProperty("nacos.copilot.connections.broken.providerId", "dashscope")
             .withProperty("nacos.copilot.connections.broken.model", "qwen-max")
@@ -449,9 +461,12 @@ class DeploymentConfigProviderReaderTest {
         List<CopilotModelConnection> connections =
             new DeploymentConfigProviderReader().read(context(environment));
         
-        assertEquals(1, connections.size());
-        assertEquals("healthy", connections.get(0).getName());
-        assertEquals("healthy-key", connections.get(0).getApiKey());
+        assertEquals(2, connections.size());
+        CopilotModelConnection broken = byName(connections).get("broken");
+        assertFalse(broken.isAvailable());
+        assertTrue(broken.getUnavailableReason().contains("declaration"));
+        CopilotModelConnection healthy = byName(connections).get("healthy");
+        assertEquals("healthy-key", healthy.getApiKey());
     }
     
     @Test

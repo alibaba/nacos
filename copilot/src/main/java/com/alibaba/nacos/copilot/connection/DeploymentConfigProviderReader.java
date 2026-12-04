@@ -16,6 +16,7 @@
 
 package com.alibaba.nacos.copilot.connection;
 
+import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.copilot.util.CopilotConnectionIdUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -46,7 +47,8 @@ import java.util.Map;
  * <p>Raw connection IDs are validated before property sources are adapted and scoped through
  * Spring's configuration-property view. Relaxed environment-variable and property-file
  * spellings and their precedence keep working. Each connection is bound separately, so a
- * malformed block only drops that connection instead of hiding the others.
+ * malformed block is published as an unavailable connection with its diagnostic instead of
+ * hiding the others or letting a lower-priority connection with the same name take over.
  *
  * <p>Connection IDs accept ASCII letters, digits, dashes and underscores, with at least one
  * letter or digit. Their canonical identity ignores case, dashes and underscores. Binding
@@ -89,18 +91,28 @@ public class DeploymentConfigProviderReader implements ProviderReader {
         List<CopilotModelConnection> result = new ArrayList<>();
         for (Map.Entry<String, ConfigurationPropertyName> entry : connectionNames(sources)
             .entrySet()) {
+            String declared = entry.getValue()
+                .getElement(PREFIX_ELEMENTS, ConfigurationPropertyName.Form.DASHED)
+                .trim().toLowerCase(Locale.ROOT);
             try {
                 BindResult<DeploymentConnectionDefinition> bound =
                     binder.bind(entry.getValue(),
                         Bindable.of(DeploymentConnectionDefinition.class));
                 if (bound.isBound()) {
-                    String declared = entry.getValue()
-                        .getElement(PREFIX_ELEMENTS, ConfigurationPropertyName.Form.DASHED);
-                    result.add(bound.get().toConnection(declared.trim().toLowerCase(Locale.ROOT)));
+                    result.add(bound.get().toConnection(declared));
                 }
             } catch (RuntimeException e) {
-                LOGGER.warn("Failed to read Copilot connection [{}], skipping it: {}",
-                    entry.getKey(), e.getMessage());
+                String detail = StringUtils.isBlank(e.getMessage())
+                    ? e.getClass().getSimpleName() : e.getMessage();
+                LOGGER.warn("Failed to read Copilot connection [{}], marking it unavailable: {}",
+                    entry.getKey(), detail);
+                result.add(CopilotModelConnection.builder()
+                    .name(declared)
+                    .source(ConnectionSource.DEPLOYMENT)
+                    .priority(ORDER)
+                    .available(false)
+                    .unavailableReason("Invalid connection declaration: " + detail)
+                    .build());
             }
         }
         return result;
@@ -180,7 +192,7 @@ public class DeploymentConfigProviderReader implements ProviderReader {
             }
             for (ConfigurationPropertyName name : (IterableConfigurationPropertySource) source) {
                 if (!PREFIX_NAME.isAncestorOf(name)
-                    || name.getNumberOfElements() <= PREFIX_ELEMENTS) {
+                    || name.getNumberOfElements() <= PREFIX_ELEMENTS + 1) {
                     continue;
                 }
                 String original = name.getElement(PREFIX_ELEMENTS,

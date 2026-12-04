@@ -423,7 +423,7 @@ public class CopilotAgentManager {
     private DeploymentOverrides applyDeploymentConfig(ConfigurableEnvironment deployment,
         CopilotProperties target) {
         Binder binder = Binder.get(deployment);
-        applyDeploymentBoolean(binder, CONFIG_PREFIX + ".enabled", target);
+        applyDeploymentBoolean(deployment, binder, CONFIG_PREFIX + ".enabled", target);
         applyDeploymentString(binder, CONFIG_PREFIX + ".default-namespace",
             target::setDefaultNamespace);
         BindResult<String> apiKey = binder.bind(CONFIG_PREFIX + ".api-key", String.class);
@@ -458,13 +458,16 @@ public class CopilotAgentManager {
         return result.isBound();
     }
     
-    private void applyDeploymentBoolean(Binder binder, String key, CopilotProperties target) {
-        try {
-            BindResult<Boolean> result = binder.bind(key, Boolean.class);
-            result.ifBound(target::setEnabled);
-        } catch (RuntimeException e) {
-            LOGGER.warn("Ignoring deployment Copilot value for [{}] because it is not a "
-                + "boolean: {}", key, e.getMessage());
+    private void applyDeploymentBoolean(ConfigurableEnvironment deployment, Binder binder,
+        String key, CopilotProperties target) {
+        BindResult<Boolean> result = binder.bind(key, Boolean.class);
+        if (result.isBound()) {
+            target.setEnabled(result.get());
+            return;
+        }
+        if (deployment.containsProperty(key)) {
+            throw new IllegalStateException("Deployment Copilot value for [" + key
+                + "] must be a boolean");
         }
     }
     

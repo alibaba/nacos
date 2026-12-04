@@ -203,12 +203,18 @@ deployment configuration.
 String fields are three-state. A field absent from a source is inherited from
 the next lower source. A field declared as `null`, an empty string, or a
 whitespace-only string clears the value and blocks every lower source. `false`
-and `0` are real values, and type and required-field checks still apply. The
-stored document is read as raw JSON, so a field it does not contain is not
-confused with a field it clears, and a clear is never expressed by dropping the
-declaration, which would let the old value return. A stored JSON `null` clear is
-retained through unrelated saves. Settings, the connection table, and their
-sources are published together in one snapshot.
+and `0` are real values, and type and required-field checks still apply. A
+deployment `enabled` declaration must be a valid Boolean; an invalid or blank
+value fails the refresh and keeps the previous snapshot instead of inheriting a
+lower source. A deployment connection whose declaration fails to bind is still
+published as an unavailable deployment connection with its binding diagnostic,
+so it replaces a same-named lower-source connection instead of dropping the
+declaration and letting the old value return. The stored document is read as
+raw JSON, so a field it does not contain is not confused with a field it clears,
+and a clear is never expressed by dropping the declaration, which would let the
+old value return. A stored JSON `null` clear is retained through unrelated
+saves. Settings, the connection table, and their sources are published together
+in one snapshot.
 
 Upgrade impact: blank deployment placeholders now clear values rather than
 inherit stored values. The legacy credential priority is now deployment, stored,

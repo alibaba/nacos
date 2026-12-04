@@ -71,6 +71,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -1270,7 +1271,9 @@ class CopilotAgentManagerTest {
         assertEquals("higher-model", alpha.getModel());
         assertEquals("dashscope", alpha.getProviderId());
         assertFalse(alpha.isApiKeyConfigured());
-        assertTrue(alpha.isAvailable());
+        assertFalse(alpha.isAvailable());
+        assertEquals("apiKey is explicitly cleared", alpha.getUnavailableReason());
+        assertNull(alpha.getActualSource());
     }
     
     @Test
@@ -1300,38 +1303,57 @@ class CopilotAgentManagerTest {
         verifyNoInteractions(modelResolver);
     }
     
-    @Test
-    void testMalformedDeploymentEnabledPreservesStoredDisablementAndSelection() {
-        environment.setProperty("nacos.copilot.enabled", "not-a-boolean");
+    @ParameterizedTest
+    @ValueSource(strings = {"not-a-boolean", ""})
+    void testInvalidDeploymentEnabledFailsRefreshAndKeepsPreviousSnapshot(
+        String invalidEnabled) {
+        environment.setProperty("nacos.copilot.enabled", "false");
         when(configStorage.isAvailable()).thenReturn(true);
         when(configStorage.getSnapshot()).thenReturn(snapshotOf(
-            "{\"enabled\":false,\"selectedConnection\":\"Prod-Qwen\"}"));
+            "{\"enabled\":true,\"selectedConnection\":\"Prod-Qwen\"}"));
         CopilotModelConnection connection =
             buildConnection("configured-key", ConnectionSource.DEPLOYMENT);
         when(providerReaders.readAll(any())).thenReturn(tableOf(connection));
         CopilotAgentManager manager = new CopilotAgentManager(configStorage,
             providerReaders, modelResolver, new DefaultCopilotModelRouter(), environment);
-        
         manager.refreshConfig();
+        assertFalse(manager.getConfig().isEnabled());
         
+        environment.setProperty("nacos.copilot.enabled", invalidEnabled);
+        
+        assertThrows(RuntimeException.class, manager::refreshConfig);
         assertFalse(manager.getConfig().isEnabled());
         assertEquals("prodqwen", manager.getConfig().getSelectedConnection());
         CopilotConnectionStatus status = manager.getConnectionStatus();
-        assertEquals("prodqwen", status.getEffectiveSelectedConnection());
         assertEquals(SelectionSource.STORED, status.getSelectionSource());
-        assertEquals(1, status.getConnections().size());
-        CopilotConnectionInfo retained = status.getConnections().get(0);
-        assertEquals("prodqwen", retained.getName());
-        assertEquals("dashscope", retained.getProviderId());
-        assertEquals("qwen-plus", retained.getModel());
-        assertEquals(ConnectionSource.DEPLOYMENT, retained.getSource());
-        assertTrue(retained.isEnabled());
-        assertTrue(retained.isAvailable());
-        assertTrue(retained.isApiKeyConfigured());
-        assertNull(retained.getUnavailableReason());
         assertNull(status.getActiveConnection());
-        assertFalse(manager.isEnabled());
         assertNull(manager.createAgent("test prompt"));
+        verify(providerReaders, times(1)).readAll(any());
+    }
+    
+    @Test
+    void testMalformedDeploymentConnectionReplacesStoredLegacyWithoutRestoringCredential() {
+        MockEnvironment environment = new MockEnvironment()
+            .withProperty("nacos.copilot.connections.legacy.providerId", "dashscope")
+            .withProperty("nacos.copilot.connections.legacy.model", "deployment-model")
+            .withProperty("nacos.copilot.connections.legacy.stream", "not-a-boolean");
+        when(configStorage.isAvailable()).thenReturn(true);
+        when(configStorage.getSnapshot()).thenReturn(snapshotOf(
+            "{\"apiKey\":\"stored-key\",\"model\":\"stored-model\"}"));
+        CopilotAgentManager manager = managerWithRealReaders(environment);
+        
+        manager.refreshConfig();
+        
+        CopilotConnectionStatus status = manager.getConnectionStatus();
+        assertEquals(1, status.getConnections().size());
+        CopilotConnectionInfo connection = status.getConnections().get(0);
+        assertEquals("legacy", connection.getName());
+        assertEquals(ConnectionSource.DEPLOYMENT, connection.getSource());
+        assertFalse(connection.isAvailable());
+        assertTrue(connection.getUnavailableReason().contains("declaration"));
+        assertFalse(connection.isApiKeyConfigured());
+        assertNull(connection.getActualSource());
+        assertNull(status.getActiveConnection());
         verifyNoInteractions(modelResolver);
     }
     
