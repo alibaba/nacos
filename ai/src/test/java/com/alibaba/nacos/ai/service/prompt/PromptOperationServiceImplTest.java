@@ -1047,6 +1047,7 @@ class PromptOperationServiceImplTest {
     void testGetPromptDetailSuccessfully() throws NacosException {
         AiResource meta = createMeta(PROMPT_KEY, 1L,
             "{\"labels\":{\"latest\":\"0.0.1\"},\"editingVersion\":\"0.0.2\",\"onlineCnt\":1}");
+        meta.setOwner("nacos");
         when(aiResourcePersistService.find(NS, PROMPT_KEY, PROMPT_TYPE)).thenReturn(meta);
         
         Page<AiResourceVersion> vPage = new Page<>();
@@ -1061,6 +1062,7 @@ class PromptOperationServiceImplTest {
         assertEquals("0.0.1", detail.getLatestVersion());
         assertEquals("0.0.2", detail.getEditingVersion());
         assertEquals(1, detail.getOnlineCnt());
+        assertEquals("nacos", detail.getOwner());
     }
     
     @Test
@@ -1125,6 +1127,7 @@ class PromptOperationServiceImplTest {
         metaPage.setPagesAvailable(1);
         AiResource r =
             createMeta(PROMPT_KEY, 1L, "{\"labels\":{\"latest\":\"0.0.1\"},\"onlineCnt\":1}");
+        r.setOwner("nacos");
         r.setScope("PUBLIC");
         metaPage.setPageItems(Collections.singletonList(r));
         when(aiResourcePersistService.list(any(QueryCondition.class), eq(1), eq(10)))
@@ -1136,6 +1139,7 @@ class PromptOperationServiceImplTest {
         assertEquals(1, result.getTotalCount());
         assertEquals(1, result.getPageItems().size());
         assertEquals(PROMPT_KEY, result.getPageItems().get(0).getPromptKey());
+        assertEquals("nacos", result.getPageItems().get(0).getOwner());
         assertEquals("PUBLIC", result.getPageItems().get(0).getScope());
     }
     

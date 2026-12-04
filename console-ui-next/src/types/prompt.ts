@@ -19,6 +19,7 @@ export interface PromptVariable {
 export interface PromptMetaSummary {
   schemaVersion: number;
   promptKey: string;
+  owner?: string;
   scope?: string;
   writable?: boolean;
   description: string;
