@@ -21,10 +21,19 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { MonacoEditor } from '@/components/config/MonacoEditor';
 import { ConfigTagsInput } from '@/components/config/ConfigTagsInput';
 import { configApi } from '@/api/config';
 import { useNamespaceStore } from '@/stores/namespace-store';
+import { MAX_VISIBLE_DUPLICATE_KEYS, findDuplicateKeys } from '@/lib/config-duplicate-key';
 import { CONFIG_TYPES, type ConfigType } from '@/types/config';
 
 const INVALID_CHARS = /[@#$%^&*\s]+/g;
@@ -43,6 +52,8 @@ export default function NewConfigPage() {
   const [content, setContent] = useState('');
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [duplicateKeys, setDuplicateKeys] = useState<string[]>([]);
+  const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
 
   const validateForm = (): boolean => {
     if (!dataId.trim()) {
@@ -68,9 +79,7 @@ export default function NewConfigPage() {
     return true;
   };
 
-  const handleSubmit = async () => {
-    if (!validateForm()) return;
-
+  const publishConfig = async () => {
     setIsSubmitting(true);
     try {
       await configApi.publish({
@@ -91,6 +100,19 @@ export default function NewConfigPage() {
     } finally {
       setIsSubmitting(false);
     }
+  };
+
+  const handleSubmit = () => {
+    if (!validateForm()) return;
+
+    const duplicates = findDuplicateKeys(content, type);
+    if (duplicates.length > 0) {
+      setDuplicateKeys(duplicates);
+      setDuplicateDialogOpen(true);
+      return;
+    }
+
+    void publishConfig();
   };
 
   const handleCancel = () => {
@@ -244,6 +266,40 @@ export default function NewConfigPage() {
           {isSubmitting ? t('common.loading') : t('config.publish')}
         </Button>
       </div>
+
+      {/* Duplicate Key Warning Dialog */}
+      <Dialog open={duplicateDialogOpen} onOpenChange={setDuplicateDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('config.duplicateKeyWarningTitle')}</DialogTitle>
+            <DialogDescription>{t('config.duplicateKeyWarningDescription')}</DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-64 list-disc overflow-y-auto rounded-md border bg-muted/40 py-3 pl-9 pr-3 font-mono text-sm break-all">
+            {duplicateKeys.slice(0, MAX_VISIBLE_DUPLICATE_KEYS).map((key) => (
+              <li key={key}>{key}</li>
+            ))}
+          </ul>
+          {duplicateKeys.length > MAX_VISIBLE_DUPLICATE_KEYS && (
+            <p className="text-sm text-muted-foreground">
+              {t('config.duplicateKeyMore', { count: duplicateKeys.length - MAX_VISIBLE_DUPLICATE_KEYS })}
+            </p>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDuplicateDialogOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                setDuplicateDialogOpen(false);
+                void publishConfig();
+              }}
+            >
+              {t('config.publishAnyway')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
