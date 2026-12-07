@@ -184,6 +184,10 @@ Maven `native` 是显式启用的 Bootstrap 构建 profile：独立构建 JVM �
 AOT 是显式开启的构建/运行模式。普通 JVM 未开启 AOT 时必须保持原有启动、条件 Bean、
 数据源插件和扩展协议装载行为，不得依赖 AOT 产物或执行其一致性校验。
 
+- Native 构建没有 `spring.datasource.*` 配置且类路径没有内嵌 JDBC 驱动时，
+  跳过 Spring Boot 的备用数据源自动配置。保留显式 Spring 数据源配置、插件自行注册的 Bean
+  和实验性 Derby 路径。Nacos 存储继续使用自己的数据源。
+
 - 构建器按部署类型准备 core、web、console，并按配置准备独立 ai-registry context；子 context
   必须保留原有 parent 关系。构建期不得 refresh 启动业务服务或将服务标记为 ready。
 - 每个阶段生成独立初始化代码，通过带版本的阶段索引选取。缺失或过期的索引必须明确失败。

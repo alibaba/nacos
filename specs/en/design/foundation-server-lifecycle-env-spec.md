@@ -243,6 +243,10 @@ loading behavior, without requiring AOT artifacts or validating their manifest.
 - Prepare core, web and console according to deployment type, and ai-registry
   when enabled, preserving the original parent relationships. Build-time
   processing must not refresh business services or mark the server ready.
+- During Native preparation, omit Spring Boot's fallback datasource auto-configuration
+  when the build has no `spring.datasource.*` settings or embedded JDBC driver.
+  Preserve explicit Spring datasource configuration, plugin-defined beans, and
+  the experimental Derby path. Nacos storage continues to use its own datasource.
 - Generate separate initialization code per phase and select it through a
   versioned phase index. Missing or outdated indexes must fail explicitly.
 - The generated initializers are selected by class name, so their reflection hints must be
