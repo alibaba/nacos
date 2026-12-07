@@ -83,6 +83,27 @@ class ConfigFilterChainManagerTest {
     }
     
     @Test
+    void testAddDuplicateFilterWithLargerOrder() throws NacosException {
+        final ConfigFilterChainManager configFilterChainManager =
+            new ConfigFilterChainManager(new Properties());
+        MyIConfigFilter filter1 = new MyIConfigFilter("filter1", 1);
+        MyIConfigFilter filter2 = new MyIConfigFilter("filter2", 2);
+        MyIConfigFilter repeatFilter = new MyIConfigFilter("filter1", 5);
+        
+        configFilterChainManager.addFilter(filter1);
+        configFilterChainManager.addFilter(filter2);
+        configFilterChainManager.addFilter(repeatFilter);
+        
+        ConfigRequest configRequest = new ConfigRequest();
+        configFilterChainManager.doFilter(configRequest, new ConfigResponse());
+        
+        IConfigContext configContext = configRequest.getConfigContext();
+        
+        assertEquals(2, configContext.getParameter("filterCount"));
+        assertEquals(Arrays.asList(1, 2), configContext.getParameter("orders"));
+    }
+    
+    @Test
     void testAddDuplicateFilterWithSmallerOrder() throws NacosException {
         final ConfigFilterChainManager configFilterChainManager =
             new ConfigFilterChainManager(new Properties());
