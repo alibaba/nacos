@@ -68,12 +68,35 @@ gray selector is provided.
 Gray publish must:
 
 - validate rule type, version, expression, and priority;
+- validate `grayName` charset and length before writing, rejecting an over-length
+  value with a `400` parameter-validation error. The length limit is the
+  `config_info_gray.gray_name` column width (`128`), not the v1 tag limit (`16`):
+  a tag grayName is `tag_{tag}`, so a maximum-length v1 tag produces a `20`
+  character grayName that must remain publishable and loadable;
 - enforce the maximum gray-version count, default `10` through
   `nacos.config.gray.version.max.count`;
 - persist gray content and rule metadata;
 - publish a Config change event with the affected `grayName`, following the
   [Event Dispatch And NotifyCenter Spec](../design/foundation-event-dispatch-spec.md);
 - record persistence trace with a gray-specific event type.
+
+With the raw disk backend, publish must also validate the actual local
+`PathEncoderManager` output before persistence. The encoded filename budget is
+`255` UTF-16 code units on Windows and macOS, and `255` UTF-8 bytes on other
+platforms, including Linux. For example, Windows encoding expands `:` to
+`%A3%`: 63 colons followed by `abc` fit, while 64 colons must be rejected with
+`400`. Linux accepts 85 `汉` characters (255 bytes) but rejects an additional
+ASCII character. Windows and macOS retain 128-character Chinese names.
+RocksDB does not use gray names as filenames and retains charset and column-width
+validation without the raw disk filename budget.
+
+Raw disk dump uses the same encoded filename budget, without renaming existing
+files. This validation is local to the node; it does not guarantee portability
+to a different OS or writability on every filesystem, nor does it validate total
+path length. Previously persisted over-budget names remain rejected rather than
+silently migrated. A rejected `grayName` is reported as
+`grayName`, not as another identity field, following the
+[Config Consistency, Dump, And Visibility Spec](config-consistency-dump-visibility-spec.md).
 
 Deleting a gray variant removes only that variant and not the formal config.
 
