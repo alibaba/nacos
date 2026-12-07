@@ -173,11 +173,11 @@ validator. Java format checks and any local upstream-tool results are separate
 from API coverage totals. Private MCP recall is covered separately below;
 MCP Artifact identity mapping is covered below. Coverage classifications are unchanged.
 
-## MCP Registry `/v0` response conversion
+## MCP Registry `/v0` and `/v0.1` response conversion
 
 | API surface / test class | Covered API operations | Current status | Current / missing coverage |
 | --- | --- | --- | --- |
-| `NacosMcpRegistryServiceTest` (module UT), `McpRegistryControllerTest` | `GET /v0/servers`, `GET /v0/servers/{serverName}/versions/{version}` response assembly | Partial | Module unit tests verify remotes URL construction for `DIRECT` endpoints (null protocol/path defaults to `http` and empty path; explicit protocol/path and default-port omission preserved) and `_meta.official.status` population from the MCP server lifecycle status. Controller contract tests verify routing and envelope shape with a mocked service. Standalone IT: `McpRegistryAdaptorOpenApiITCase` registers a `DIRECT`-endpoint MCP server without `protocol`/`path` through the admin flow and verifies `GET /v0/servers` plus `GET /v0/servers/{name}/versions/{version}` render an `http` remotes URL with no `null` fragment and a populated `_meta.official.status` (requires `nacos.ai.mcp.registry.enabled=true`, now enabled in the IT workflows). |
+| `NacosMcpRegistryServiceTest` (module UT), `McpRegistryControllerTest` | `GET /v0/servers`, `GET /v0/servers/{serverName}/versions/{version}` response assembly; `GET /v0.1/servers`, `GET /v0.1/servers/{name}/versions`, `GET /v0.1/servers/{serverName}/versions/{version}` stable-prefix aliases (success, version path-parameter forwarding, and 404 error-shape parity) | Partial | Module unit tests verify remotes URL construction for `DIRECT` endpoints (null protocol/path defaults to `http` and empty path; explicit protocol/path and default-port omission preserved) and `_meta.official.status` population from the MCP server lifecycle status. Controller contract tests verify routing and envelope shape with a mocked service, including the `/v0.1` frozen stable prefix aliases. Standalone IT: `McpRegistryAdaptorOpenApiITCase` registers a `DIRECT`-endpoint MCP server without `protocol`/`path` through the admin flow and verifies `GET /v0/servers` plus `GET /v0/servers/{name}/versions/{version}` render an `http` remotes URL with no `null` fragment and a populated `_meta.official.status`; `testV01StablePrefixServesSameReadContract` repeats the list, versions, and version-detail reads against the `/v0.1` alias paths (requires `nacos.ai.mcp.registry.enabled=true`, now enabled in the IT workflows). |
 
 ## Private MCP index and query visibility
 
@@ -204,3 +204,12 @@ pending. These cases do not establish complete ARD Registry compatibility.
 This expands the existing Artifact surface row; it does not add a row to the
 coverage denominator. Standard MCP Artifact URLs identify a canonical name, even
 when it looks like a UUID. Legacy MCP management ID selectors are unchanged.
+
+## MCP Registry front-protocol fallback
+
+| API surface / IT class | Covered API operations | Current status | Current / missing coverage |
+| --- | --- | --- | --- |
+| `NacosMcpRegistryServiceTest`, `McpRegistryAdaptorOpenApiITCase` | `GET /v0/servers`, `GET /v0/servers/{name}/versions`, `GET /v0/servers/{name}/versions/{version}` | Partial | Module tests cover missing/empty front protocol with `mcp-sse` and `mcp-streamable`, explicit front-protocol precedence, and omission of remotes for a plain HTTP or unknown backend. Standalone IT registers native MCP servers without frontProtocol through the admin API and checks transport type in all three registry reads, alongside the existing explicit HTTP-backend case. Persisted null/empty combinations that an authoring API normalizes are pinned by the module tests. |
+
+These cases extend existing MCP registry operations; they do not add HTTP endpoints
+or change the coverage denominator.

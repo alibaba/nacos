@@ -881,6 +881,47 @@ class ClientWorkerTest {
         
     }
     
+    @Test
+    void testNotifiesListenerOfFailoverUpdateWhileServerSyncIsPending() throws NacosException {
+        clientWorker.shutdown();
+        String dataId = "failover-update";
+        String group = "failover-group";
+        CacheData cache = clientWorker.addCacheDataIfAbsent(dataId, group);
+        String envName = cache.envName;
+        String tenant = cache.getTenant();
+        File failoverFile = mock(File.class);
+        Mockito.when(failoverFile.exists()).thenReturn(true);
+        Mockito.when(failoverFile.lastModified()).thenReturn(1L);
+        localConfigInfoProcessorMockedStatic.when(
+            () -> LocalConfigInfoProcessor.getFailoverFile(envName, dataId, group, tenant))
+            .thenReturn(failoverFile);
+        localConfigInfoProcessorMockedStatic.when(
+            () -> LocalConfigInfoProcessor.getFailover(envName, dataId, group, tenant))
+            .thenReturn("A", "B");
+        
+        List<String> received = new ArrayList<>();
+        cache.addListener(new AbstractListener() {
+            
+            @Override
+            public void receiveConfigInfo(String configInfo) {
+                received.add(configInfo);
+            }
+        });
+        cache.setConsistentWithServer(true);
+        clientWorker.getAgent().executeConfigListen();
+        assertEquals(Collections.singletonList("A"), received);
+        
+        cache.setConsistentWithServer(false);
+        Mockito.when(failoverFile.lastModified()).thenReturn(2L);
+        clientWorker.getAgent().executeConfigListen();
+        
+        assertEquals("B", cache.getContent());
+        assertEquals(Arrays.asList("A", "B"), received);
+        
+        clientWorker.getAgent().executeConfigListen();
+        assertEquals(Arrays.asList("A", "B"), received);
+    }
+    
     /**
      * Regression test for NPE in ConfigRpcTransportClient.checkListenCache.
      *

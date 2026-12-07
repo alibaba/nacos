@@ -19,9 +19,11 @@ package com.alibaba.nacos.config.server.utils;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
 import com.alibaba.nacos.api.model.v2.ErrorCode;
+import com.alibaba.nacos.common.pathencoder.PathEncoderManager;
 import com.alibaba.nacos.common.utils.StringUtils;
 import org.springframework.http.HttpStatus;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
 /**
@@ -40,6 +42,10 @@ public class ParamUtils {
     private static final int TAG_MAX_LEN = 16;
     
     private static final int TENANT_MAX_LEN = 128;
+    
+    private static final int GRAY_NAME_MAX_LEN = 128;
+    
+    private static final int GRAY_FILENAME_MAX_LEN = 255;
     
     private static final String CONFIG_TAGS = "config_tags";
     
@@ -259,6 +265,57 @@ public class ParamUtils {
                     "too long namespaceId, over 128");
             }
         }
+    }
+    
+    /**
+     * Check the grayName for the dump disk path. The limit is the gray_name column width (128),
+     * not the v1 tag limit (16), because a tag grayName is {@code "tag_" + tag} and may reach 20.
+     */
+    public static void checkGrayName(String grayName) {
+        if (StringUtils.isNotBlank(grayName)) {
+            if (!isValid(grayName.trim())) {
+                throw new IllegalArgumentException("invalid grayName : " + grayName);
+            }
+            if (grayName.length() > GRAY_NAME_MAX_LEN) {
+                throw new IllegalArgumentException("too long grayName, over 128");
+            }
+            if (isGrayFilenameTooLong(grayName)) {
+                throw new IllegalArgumentException(
+                    "too long grayName after path encoding, over 255");
+            }
+        }
+    }
+    
+    /**
+     * Check the grayName for [v3] publish.
+     */
+    public static void checkGrayNameV2(String grayName) throws NacosApiException {
+        if (StringUtils.isNotBlank(grayName)) {
+            if (!isValid(grayName.trim())) {
+                throw new NacosApiException(HttpStatus.BAD_REQUEST.value(),
+                    ErrorCode.PARAMETER_VALIDATE_ERROR,
+                    "invalid grayName : " + grayName);
+            }
+            if (grayName.length() > GRAY_NAME_MAX_LEN) {
+                throw new NacosApiException(HttpStatus.BAD_REQUEST.value(),
+                    ErrorCode.PARAMETER_VALIDATE_ERROR,
+                    "too long grayName, over 128");
+            }
+            if (!"rocksdb".equalsIgnoreCase(System.getProperty("config_disk_type"))
+                && isGrayFilenameTooLong(grayName)) {
+                throw new NacosApiException(HttpStatus.BAD_REQUEST.value(),
+                    ErrorCode.PARAMETER_VALIDATE_ERROR,
+                    "too long grayName after path encoding, over 255");
+            }
+        }
+    }
+    
+    private static boolean isGrayFilenameTooLong(String grayName) {
+        String filename = PathEncoderManager.getInstance().encode(grayName);
+        String osName = System.getProperty("os.name");
+        int length = osName.startsWith("Windows") || osName.startsWith("Mac")
+            ? filename.length() : filename.getBytes(StandardCharsets.UTF_8).length;
+        return length > GRAY_FILENAME_MAX_LEN;
     }
     
 }

@@ -133,7 +133,7 @@ liveness probe available, and verifies that requests to the independent ARD
 port cannot inherit a Nacos authorization header. The guard complements rather
 than replaces the functional scenario rows. The live
 [authorization operation registry](AUTHORIZATION_OPERATION_COVERAGE.md) maps all
-394 production `@Secured` methods in 57 Controllers to direct tests or reviewed
+395 production `@Secured` methods in 57 Controllers to direct tests or reviewed
 parser/resource-equivalence groups and is checked against source by
 `ModuleAuthorizationITCase`.
 
@@ -223,9 +223,19 @@ auth-disabled standalone server. The eleven-argument SDK bridge passed its
 15-case Config class with each of the default and Jackson 3 adapters. No
 API-surface classification or coverage total changes.
 Config publish scenarios preserve dots inside names while rejecting exact `.`
-and `..` identity segments, and gray validation rejects directory control names.
-Batch delete and export-by-id scenarios verify that storage IDs remain scoped by
-the requested namespace, and clone
+and `..` identity segments, and gray validation rejects directory control names
+and over-length `grayName` (beyond the `128` column width) while accepting ASCII
+column-width names and 85-character Chinese names. Rawdisk platform-specific gray
+cases use the explicit external server OS property `nacos.test.config.server.os`
+(`linux`, `windows`, or `mac`): Linux covers 256 UTF-8 byte rejection; Windows
+covers 255/256 encoded filename units; Windows/macOS cover 128 Chinese characters.
+Linux/Windows rejection cases also require `nacos.test.config.server.backend=rawdisk`
+matching the external server backend; RocksDB is not subject to the filename
+budget. Platform cases are skipped when their required server properties are
+absent. API checks cover persistence/query and controlled errors, while config
+unit tests cover actual disk round trips; they do not prove cross-OS migration
+or all-filesystem writability. Batch delete and export-by-id scenarios verify
+that storage IDs remain scoped by the requested namespace, and clone
 scenarios verify that storage IDs are resolved only within the requested source
 namespace before writing to the target namespace. Config, history, and capacity
 responses also verify that storage IDs remain JSON strings. Removed pre-3.0 compatibility
@@ -458,7 +468,7 @@ compensation/state protocol.
 | Admin API | [ADMIN_API_TEST_SCENARIOS.md](ADMIN_API_TEST_SCENARIOS.md) | `src/test/java/com/alibaba/nacos/test/adminapi` |
 | Console API | [CONSOLE_API_TEST_SCENARIOS.md](CONSOLE_API_TEST_SCENARIOS.md) | `src/test/java/com/alibaba/nacos/test/consoleapi` |
 | Auth API | [AUTH_API_TEST_SCENARIOS.md](AUTH_API_TEST_SCENARIOS.md) | `src/test/java/com/alibaba/nacos/test/adminapi/auth`, `src/test/java/com/alibaba/nacos/test/openapi/auth` |
-| AI Registry Adaptor | [AI_REGISTRY_ADAPTOR_API_TEST_SCENARIOS.md](AI_REGISTRY_ADAPTOR_API_TEST_SCENARIOS.md) | `ai-registry-adaptor/src/test/java/com/alibaba/nacos/airegistry`, `src/test/java/com/alibaba/nacos/test/openapi/ard` |
+| AI Registry Adaptor | [AI_REGISTRY_ADAPTOR_API_TEST_SCENARIOS.md](AI_REGISTRY_ADAPTOR_API_TEST_SCENARIOS.md) | `ai-registry-adaptor/src/test/java/com/alibaba/nacos/airegistry`, `src/test/java/com/alibaba/nacos/test/openapi/ard`, `src/test/java/com/alibaba/nacos/test/openapi/mcp/McpRegistryAdaptorOpenApiITCase.java` (including missing front-protocol fallback for MCP list/version reads) |
 
 ## Agent model consolidation
 
@@ -553,6 +563,24 @@ resource files through list/detail, version reads, and ZIP downloads. The focuse
 parser tests cover folded scalars, chomping, indentation, and colons in the text.
 Historical backfill and frontmatter search are out of scope. Existing `pageSize`
 behavior is unchanged.
+
+## Skill runtime metadata query (#15970)
+
+`SkillClientOpenApiITCase` covers `GET /v3/client/ai/skills/info`: resolved
+latest/version/label tokens, version-over-label priority, display-only
+frontmatter projection (null for non-display versions), label mapping, and the
+missing/invalid name and absent skill/version error paths. The endpoint requires
+the canonical `skillName` parameter; the IT covers missing and blank
+`skillName`, invalid name format, conflicting legacy `name`/`skillCard`
+parameters that must not change the queried Skill, and a caller whose read
+permission is scoped to the requested Skill. The existing ZIP download endpoint
+keeps its `name` parameter and download coverage unchanged. Service unit tests
+verify the metadata path performs no version-row or package-storage reads and
+reuses the display frontmatter snapshot; controller, form, extractor, and HTTP
+proxy tests cover the new endpoint, the dedicated info-query form/extractor, and
+SDK model wiring. The path is additive and does not change ZIP download or
+listener semantics; API paths and strict/effective coverage totals remain
+unchanged.
 
 ## Config detail schema (#15853)
 

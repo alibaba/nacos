@@ -1081,17 +1081,17 @@ public class ClientWorker implements Closeable {
                     
                     checkLocalConfig(cache);
                     
+                    if (cache.isUseLocalConfigInfo()) {
+                        cache.checkListenerMd5();
+                        continue;
+                    }
+                    
                     // check local listeners consistent.
                     if (cache.isConsistentWithServer()) {
                         cache.checkListenerMd5();
                         if (!needAllSync) {
                             continue;
                         }
-                    }
-                    
-                    // If local configuration information is used, then skip the processing directly.
-                    if (cache.isUseLocalConfigInfo()) {
-                        continue;
                     }
                     
                     if (!cache.isDiscard()) {
