@@ -159,6 +159,13 @@ Repository service 在 datasource 细节之上定义领域存储语义。它是�
 Config 的 repository 语义由
 [Config 持久化、Dump 与历史规范](../config/config-persistence-history-spec.md)定义。
 
+### 4.1 嵌入式写入批次
+
+在公共嵌入式写入执行器中，语句抛出 `BadSqlGrammarException` 或
+`DataIntegrityViolationException` 时，必须回滚事务，包括批次中已执行的语句。
+执行器在回滚后返回失败。如有失败回调，执行器应携带原始异常调用一次。
+带有 `rollBackOnUpdateFail` 标记的更新影响零行时，批次也必须回滚。
+
 ## 5. 分布式嵌入式存储
 
 分布式嵌入式存储使用 CP 基础能力进行持久写入排序。当前 Config 嵌入式存储 group 是
