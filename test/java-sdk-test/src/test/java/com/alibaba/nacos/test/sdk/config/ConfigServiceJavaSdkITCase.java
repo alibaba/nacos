@@ -41,7 +41,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -84,7 +87,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *     and stops callbacks after cancel.</li>
  *     <li>Filter/type behavior: valid non-text config types are preserved in query result
  *     metadata, and a public SDK config filter can transform publish request content and query
- *     response content.</li>
+ *     response content. Same-name filters keep the first registration across smaller, equal,
+ *     and larger orders, and distinct names with equal orders keep registration order.</li>
  *     <li>Directed recovery: two original clients and an original listener survive a real
  *     standalone process replacement, resynchronize server state, and continue querying and
  *     publishing with authentication enabled.</li>
@@ -389,6 +393,54 @@ public class ConfigServiceJavaSdkITCase extends JavaSdkBaseITCase {
     }
 
     @Test
+    public void testAddConfigFilterKeepsFirstRegistrationPerName() throws Exception {
+        ConfigService configService = createConfigService();
+        String dataId = randomDataId("filter-dedupe");
+        String group = randomGroup("config");
+        String originalContent = "sdk.filter.dedupe=true";
+        String filterName = "javaSdkItDedupeFilter";
+        addCleanup(() -> configService.removeConfig(dataId, group));
+
+        configService.addConfigFilter(new TransformingConfigFilter(filterName, 5,
+                "|first-publish", "|first-query"));
+        configService.addConfigFilter(new TransformingConfigFilter(filterName, 1,
+                "|smaller-publish", "|smaller-query"));
+        configService.addConfigFilter(new TransformingConfigFilter(filterName, 5,
+                "|equal-publish", "|equal-query"));
+        configService.addConfigFilter(new TransformingConfigFilter(filterName, 9,
+                "|larger-publish", "|larger-query"));
+
+        String storedContent = originalContent + "|first-publish";
+        String visibleContent = storedContent + "|first-query";
+        assertTrue(configService.publishConfig(dataId, group, originalContent));
+        waitUntilConfigEquals(configService, dataId, group, visibleContent);
+
+        ConfigQueryResult queryResult = configService.getConfigWithResult(dataId, group,
+                DEFAULT_TIMEOUT_MS);
+        assertEquals(visibleContent, queryResult.getContent());
+    }
+
+    @Test
+    public void testAddConfigFilterKeepsRegistrationOrderForEqualOrders() throws Exception {
+        ConfigService configService = createConfigService();
+        String dataId = randomDataId("filter-order");
+        String group = randomGroup("config");
+        String originalContent = "sdk.filter.order=true";
+        List<String> requestOrder = new ArrayList<>();
+        addCleanup(() -> configService.removeConfig(dataId, group));
+
+        configService.addConfigFilter(new OrderRecordingConfigFilter("javaSdkItOrderFilterA", 7,
+                requestOrder));
+        configService.addConfigFilter(new OrderRecordingConfigFilter("javaSdkItOrderFilterB", 7,
+                requestOrder));
+
+        assertTrue(configService.publishConfig(dataId, group, originalContent));
+        waitUntilConfigEquals(configService, dataId, group, originalContent);
+        assertEquals(Arrays.asList("javaSdkItOrderFilterA", "javaSdkItOrderFilterB"),
+                requestOrder);
+    }
+
+    @Test
     public void testFuzzyWatchReturnsKeysAndStopsAfterCancel() throws Exception {
         ConfigService configService = createConfigService();
         String group = randomGroup("fuzzy");
@@ -609,6 +661,26 @@ public class ConfigServiceJavaSdkITCase extends JavaSdkBaseITCase {
 
         static final String QUERY_SUFFIX = "|response-filter";
 
+        private final String filterName;
+
+        private final int order;
+
+        private final String publishSuffix;
+
+        private final String querySuffix;
+
+        TransformingConfigFilter() {
+            this("javaSdkItTransformingConfigFilter", 0, PUBLISH_SUFFIX, QUERY_SUFFIX);
+        }
+
+        TransformingConfigFilter(String filterName, int order, String publishSuffix,
+                String querySuffix) {
+            this.filterName = filterName;
+            this.order = order;
+            this.publishSuffix = publishSuffix;
+            this.querySuffix = querySuffix;
+        }
+
         @Override
         public void init(Properties properties) {
         }
@@ -616,23 +688,61 @@ public class ConfigServiceJavaSdkITCase extends JavaSdkBaseITCase {
         @Override
         public void doFilter(IConfigRequest request, IConfigResponse response,
                 IConfigFilterChain filterChain) throws NacosException {
-            if (null != request) {
-                request.putParameter(CONTENT, request.getParameter(CONTENT) + PUBLISH_SUFFIX);
+            if (null != request && null != request.getParameter(CONTENT)) {
+                request.putParameter(CONTENT, request.getParameter(CONTENT) + publishSuffix);
             }
             filterChain.doFilter(request, response);
             if (null != response && null != response.getParameter(CONTENT)) {
-                response.putParameter(CONTENT, response.getParameter(CONTENT) + QUERY_SUFFIX);
+                response.putParameter(CONTENT, response.getParameter(CONTENT) + querySuffix);
             }
         }
 
         @Override
         public int getOrder() {
-            return 0;
+            return order;
         }
 
         @Override
         public String getFilterName() {
-            return "javaSdkItTransformingConfigFilter";
+            return filterName;
+        }
+    }
+
+    private static class OrderRecordingConfigFilter extends AbstractConfigFilter {
+
+        private final String filterName;
+
+        private final int order;
+
+        private final List<String> requestOrder;
+
+        OrderRecordingConfigFilter(String filterName, int order, List<String> requestOrder) {
+            this.filterName = filterName;
+            this.order = order;
+            this.requestOrder = requestOrder;
+        }
+
+        @Override
+        public void init(Properties properties) {
+        }
+
+        @Override
+        public void doFilter(IConfigRequest request, IConfigResponse response,
+                IConfigFilterChain filterChain) throws NacosException {
+            if (null != request && null != request.getParameter(CONTENT)) {
+                requestOrder.add(filterName);
+            }
+            filterChain.doFilter(request, response);
+        }
+
+        @Override
+        public int getOrder() {
+            return order;
+        }
+
+        @Override
+        public String getFilterName() {
+            return filterName;
         }
     }
 }
