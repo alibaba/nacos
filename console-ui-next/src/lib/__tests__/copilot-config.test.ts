@@ -5,7 +5,9 @@ import {
   changedLegacyFields,
   changedSelection,
   isConnectionUsable,
+  isInvalidMaskedApiKeyEdit,
   isSelectionOverriddenByDeployment,
+  isStoredSelectionNotEffective,
   resolveInitialSelection,
   type CopilotConnectionInfo,
 } from '../copilot-config';
@@ -156,6 +158,35 @@ describe('stored selection preservation', () => {
     expect(resolveInitialSelection({})).toBe('');
   });
 
+  it.each([
+    { source: 'STORED' as const, stored: 'prod-qwen', effective: 'prod-qwen', mismatch: false },
+    { source: 'NONE' as const, stored: 'prod-qwen', effective: '', mismatch: true },
+    { source: 'NONE' as const, stored: '', effective: '', mismatch: false },
+  ])('reports a generic mismatch for $source with stored="$stored"', ({ source, stored, effective, mismatch }) => {
+    const config = {
+      selectedConnection: stored,
+      effectiveSelectedConnection: effective,
+      selectedConnectionSource: source,
+    };
+    expect(isStoredSelectionNotEffective(config)).toBe(mismatch);
+    expect(isSelectionOverriddenByDeployment(config)).toBe(false);
+    const selection = resolveInitialSelection(config);
+    expect(selection).toBe(stored);
+    expect(buildCopilotConfigPayload({
+      selectedConnection: changedSelection(selection, selection),
+      model: 'qwen-max',
+    })).toEqual({ model: 'qwen-max' });
+  });
+
+  it('does not infer a generic mismatch from missing metadata or a deployment-owned selection', () => {
+    expect(isStoredSelectionNotEffective({ selectedConnection: 'prod-qwen' })).toBe(false);
+    expect(isStoredSelectionNotEffective({
+      selectedConnection: 'prod-qwen',
+      effectiveSelectedConnection: 'alpha',
+      selectedConnectionSource: 'DEPLOYMENT',
+    })).toBe(false);
+  });
+
   it('omits the selection when the form still holds the stored value', () => {
     expect(changedSelection('legacy', 'legacy')).toBeUndefined();
     expect(changedSelection('', '')).toBeUndefined();
@@ -170,6 +201,25 @@ describe('stored selection preservation', () => {
         apiKey: 'local-test-key',
       })
     ).toEqual({ apiKey: 'local-test-key' });
+  });
+});
+
+describe('masked API key edit validation', () => {
+  it.each([
+    { name: 'unchanged mask', current: 'st******ey', invalid: false },
+    { name: 'edited prefix', current: 'new******ey', invalid: true },
+    { name: 'edited suffix', current: 'st******new', invalid: true },
+    { name: 'only mask remains', current: '******', invalid: true },
+    { name: 'complete replacement', current: 'new-key', invalid: false },
+    { name: 'cleared key', current: '', invalid: false },
+    { name: 'fewer than six stars', current: 'new*****key', invalid: false },
+  ])('validates $name', ({ current, invalid }) => {
+    expect(isInvalidMaskedApiKeyEdit('st******ey', current)).toBe(invalid);
+  });
+
+  it('rejects a newly entered masked value even when no stored key was loaded', () => {
+    expect(isInvalidMaskedApiKeyEdit(undefined, 'new******key')).toBe(true);
+    expect(isInvalidMaskedApiKeyEdit('', 'new******key')).toBe(true);
   });
 });
 

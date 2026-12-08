@@ -50,6 +50,18 @@ export function isSelectionOverriddenByDeployment(config: CopilotConfigView): bo
   return (config.selectedConnectionSource ?? 'NONE').toUpperCase() === 'DEPLOYMENT';
 }
 
+export function isStoredSelectionNotEffective(config: CopilotConfigView): boolean {
+  // NONE does not identify the cause; report the mismatch without attributing it to deployment.
+  return config.selectedConnectionSource === 'NONE'
+    && Boolean(config.selectedConnection)
+    && !config.effectiveSelectedConnection;
+}
+
+export function isInvalidMaskedApiKeyEdit(loaded: string | undefined, current: string): boolean {
+  // The backend treats any value containing this marker as a masked placeholder, not a new key.
+  return current !== loaded && current.includes('******');
+}
+
 export interface CopilotLegacyFieldState {
   apiKey?: string;
   model?: string;

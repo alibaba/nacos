@@ -13,7 +13,9 @@ import {
   changedLegacyFields,
   changedSelection,
   isConnectionUsable,
+  isInvalidMaskedApiKeyEdit,
   isSelectionOverriddenByDeployment,
+  isStoredSelectionNotEffective,
   resolveInitialSelection,
   type CopilotConfigView,
   type CopilotConnectionInfo,
@@ -173,7 +175,12 @@ export default function SettingCenterPage() {
     }
   }, [copilotEnabled, loadConfig]);
 
+  const invalidApiKeyEdit = isInvalidMaskedApiKeyEdit(loadedLegacy.apiKey, apiKey);
+
   const handleSave = async () => {
+    if (invalidApiKeyEdit) {
+      return;
+    }
     setSaving(true);
     try {
       const payload = buildCopilotConfigPayload({
@@ -194,6 +201,8 @@ export default function SettingCenterPage() {
     }
   };
 
+  const selectionOverriddenByDeployment = isSelectionOverriddenByDeployment(config);
+  const storedSelectionNotEffective = isStoredSelectionNotEffective(config);
   const connections = config.connections ?? [];
   const storedSelection = config.selectedConnection ?? '';
   const selectionKnown =
@@ -294,13 +303,15 @@ export default function SettingCenterPage() {
                       </div>
                     )}
                   </RadioGroup>
-                  {isSelectionOverriddenByDeployment(config) && (
+                  {(selectionOverriddenByDeployment || storedSelectionNotEffective) && (
                     <div className="flex items-start gap-3 rounded-lg border border-yellow-600/40 bg-yellow-50/50 p-3 dark:bg-yellow-950/20">
                       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-yellow-600 dark:text-yellow-400" />
                       <span className="text-xs text-muted-foreground">
-                        {t('settings.selectionOverriddenByDeployment', {
-                          name: config.effectiveSelectedConnection || '',
-                        })}
+                        {selectionOverriddenByDeployment
+                          ? t('settings.selectionOverriddenByDeployment', {
+                            name: config.effectiveSelectedConnection || '',
+                          })
+                          : t('settings.storedSelectionNotEffective')}
                       </span>
                     </div>
                   )}
@@ -336,9 +347,12 @@ export default function SettingCenterPage() {
 
                   {/* API Key */}
                   <div className="space-y-2.5">
-                    <Label>{t('settings.apiKey')}</Label>
+                    <Label htmlFor="copilot-api-key">{t('settings.apiKey')}</Label>
                     <div className="relative">
                       <Input
+                        id="copilot-api-key"
+                        aria-invalid={invalidApiKeyEdit}
+                        aria-describedby={invalidApiKeyEdit ? 'copilot-api-key-error' : undefined}
                         type={showApiKey ? 'text' : 'password'}
                         placeholder={t('settings.apiKeyPlaceholder')}
                         value={apiKey}
@@ -353,6 +367,11 @@ export default function SettingCenterPage() {
                         {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
                     </div>
+                    {invalidApiKeyEdit && (
+                      <p id="copilot-api-key-error" role="alert" className="text-xs text-destructive">
+                        {t('settings.apiKeyMaskEditError')}
+                      </p>
+                    )}
                     <p className="text-xs text-muted-foreground">{t('settings.legacyApiKeyHint')}</p>
                   </div>
 
@@ -381,7 +400,7 @@ export default function SettingCenterPage() {
 
             {/* Save Action */}
             <div className="flex justify-end mt-6 pt-5 border-t">
-              <Button onClick={handleSave} disabled={saving || loading} className="gap-2 min-w-[120px]">
+              <Button onClick={handleSave} disabled={saving || loading || invalidApiKeyEdit} className="gap-2 min-w-[120px]">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                 {saving ? t('common.loading') : t('common.save')}
               </Button>

@@ -53,6 +53,7 @@ import com.alibaba.nacos.plugin.auth.constant.ActionTypes;
 import com.alibaba.nacos.plugin.auth.constant.SignType;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.context.properties.bind.BindException;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -298,9 +299,17 @@ public class ConsoleCopilotConfigController {
         try {
             agentManager.refreshConfig();
         } catch (RuntimeException e) {
+            String reason = "configuration refresh failed";
+            if (e instanceof BindException) {
+                reason = "deployment property binding failed";
+            } else if (e instanceof IllegalStateException) {
+                reason = "invalid configuration state";
+            }
             throw new NacosApiException(HttpStatus.INTERNAL_SERVER_ERROR.value(),
-                ErrorCode.SERVER_ERROR, "Copilot configuration was stored but not activated; "
-                    + "this node keeps the previous configuration until the next refresh");
+                ErrorCode.SERVER_ERROR,
+                "Copilot configuration was stored but not activated; reason: "
+                    + reason
+                    + "; this node keeps the previous configuration until the next refresh");
         }
     }
     

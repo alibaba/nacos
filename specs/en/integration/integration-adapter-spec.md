@@ -305,6 +305,12 @@ Model connection rules:
   and provider dependencies, plus aligned storage server, namespace, and read/write
   permissions. Sharing stored configuration alone does not synchronize runtime
   snapshots.
+- Once Console singleton initialization finishes, runtime stored-config reads use
+  the same `ConfigProxy` as the Console API, including its target, context path,
+  authentication and normalized `nacos.copilot.config.namespace` (default `public`).
+  Registering this reader also refreshes the manager, including a manager reused
+  from the parent context in merged deployments. Before that wiring, storage can
+  still use its initial maintainer client; it is not the Console runtime read path.
 
 Recommended file example:
 
@@ -345,10 +351,15 @@ Console configuration API rules:
   `studioUrl`, `studioProject`, `selectedConnection`), the effective
   `effectiveSelectedConnection` with its `selectedConnectionSource`, the
   sanitized connection list, and the routed `activeConnection`, which is `null`
-  when Copilot is disabled or no usable connection exists. Each connection
+  when Copilot is disabled or no usable connection exists. Server state
+  `copilot_enabled` reflects the enabled flag in the current runtime snapshot,
+  not a cached deployment value or connection usability; an uninitialized
+  snapshot reports disabled. Each connection
   exposes `name`, `providerId`, `displayName`, `model`, `source`, `enabled`,
   `available`, `unavailableReason`, `apiKeyConfigured`, and `actualSource`; the
-  stored api key is returned masked, and neither the credential nor the value
+  stored api key is returned masked. Missing editable fields use built-in form
+  defaults, not deployment values; merely loading these defaults does not persist
+  them. Explicit stored nulls remain cleared. Neither the credential nor the value
   behind `actualSource` appears in the connection metadata. `actualSource` is
   `ENVIRONMENT` when the `legacy` connection resolved its key from
   `COPILOT_API_KEY`, `DEPLOYMENT` when the key is declared in the deployment
@@ -365,7 +376,11 @@ Console configuration API rules:
   this state instead of presenting a saved value as if it were in use. A blank
   or whitespace-only deployment value is a clear, so the selection becomes
   `Automatic` and the stored selection is no longer effective; the effective
-  source stays `NONE` because no connection is selected.
+  source stays `NONE` because no connection is selected. If a stored selection
+  remains while the effective selection is empty with source `NONE`, the console
+  shows that the stored selection is inactive and the effective preference is
+  `Automatic`, without changing the stored selection or attributing every `NONE`
+  result to deployment configuration.
 - `POST /v3/console/copilot/config` accepts only `apiKey`, `model`, `studioUrl`,
   `studioProject`, and `selectedConnection`; other fields are ignored. A field
   absent from the request keeps its stored value, and only the submitted fields
@@ -382,7 +397,10 @@ Console configuration API rules:
   `legacy` connection so it no longer falls back to `COPILOT_API_KEY`. A blank
   value without a stored key is a no-op, so an untouched legacy console form
   does not start blocking the environment. An explicit deployment
-  `nacos.copilot.apiKey` still applies through the regular precedence.
+  `nacos.copilot.apiKey` still applies through the regular precedence. The console
+  rejects edits that retain the `******` mask marker but differ from the loaded
+  mask, with a prompt to enter a complete replacement or clear the field; it must
+  not report such an edit as a successful credential change.
 - `selectedConnection` is validated and canonicalized before it is stored; an empty
   value persists a JSON `null` clear declaration for `Automatic`, retained through
   unrelated saves. Routing uses the default order unless deployment declares a
@@ -421,7 +439,9 @@ Console configuration API rules:
   after successful persistence remains a deferred gap: it is only logged, with no
   compensation or extra state protocol. If runtime activation throws, the API
   returns HTTP 500 / `SERVER_ERROR` stating "stored but not activated" with a
-  sanitized reason; the node keeps the previous snapshot until another refresh.
+  sanitized reason category (deployment binding failure, invalid configuration
+  state, or other refresh failure), never the raw exception message or configured
+  values; the node keeps the previous snapshot until another refresh.
 - The stored api key and model remain editable as deprecated migration fields,
   including when no runtime `LEGACY` connection exists. New deployments should
   declare `nacos.copilot.connections.*`.

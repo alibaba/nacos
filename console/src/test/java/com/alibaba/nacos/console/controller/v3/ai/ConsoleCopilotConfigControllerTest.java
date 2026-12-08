@@ -47,6 +47,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.boot.context.properties.bind.BindException;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.mock.env.MockEnvironment;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -882,6 +885,27 @@ class ConsoleCopilotConfigControllerTest {
             .andExpect(status().isInternalServerError()).andReturn().getResponse();
         
         assertTrue(response.getContentAsString().contains("stored but not activated"));
+        assertTrue(response.getContentAsString().contains("reason: invalid configuration state"));
+        assertFalse(response.getContentAsString().contains("probe-secret-key"));
+    }
+    
+    @Test
+    void testActivationBindingFailureReportsSafeCategory() throws Exception {
+        MockEnvironment environment = new MockEnvironment()
+            .withProperty("nacos.copilot.enabled", "probe-secret-key");
+        RuntimeException failure = assertThrows(BindException.class,
+            () -> Binder.get(environment).bind("nacos.copilot.enabled", Boolean.class));
+        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE)).thenReturn(null);
+        when(configProxy.publishConfig(any(), any())).thenReturn(true);
+        doThrow(failure).when(agentManager).refreshConfig();
+        
+        MockHttpServletResponse response = mockMvc.perform(
+            post("/v3/console/copilot/config").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"model\":\"new-model\"}"))
+            .andExpect(status().isInternalServerError()).andReturn().getResponse();
+        
+        assertTrue(
+            response.getContentAsString().contains("reason: deployment property binding failed"));
         assertFalse(response.getContentAsString().contains("probe-secret-key"));
     }
     

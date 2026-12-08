@@ -460,6 +460,15 @@ environments; see the [Copilot Step4 matrix](CONSOLE_API_TEST_SCENARIOS.md#copil
 The rare post-persist local read failure remains explicitly deferred, with no
 compensation/state protocol.
 
+The follow-up review adds fixed, non-sensitive activation-failure reason categories,
+current-snapshot `copilot_enabled` state, and a Console ConfigProxy reader shared
+by API and runtime refreshes. Controller fault injection, real-manager module-state
+tests and Console-only/merged context fixtures cover these boundaries; live remote,
+auth-on and hot-refresh HTTP scenarios are not claimed. Focused UI tests and a local
+browser fixture cover mask-edit rejection, replacement/clear, and preserving a saved
+selection when its effective source is NONE. The browser uses the real settings
+component with a controlled API adapter, not a full backend E2E deployment.
+
 ## Coverage Documents
 
 | API surface | Scenario document | Test package |

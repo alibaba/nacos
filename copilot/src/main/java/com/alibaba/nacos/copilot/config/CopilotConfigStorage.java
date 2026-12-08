@@ -31,6 +31,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.util.Properties;
+import java.util.function.Supplier;
 
 /**
  * Copilot configuration storage using Nacos Config.
@@ -55,6 +56,18 @@ public class CopilotConfigStorage {
     private String contextPath;
     
     private ConfigMaintainerService configMaintainerService;
+    
+    private volatile Supplier<ConfigDetailInfo> configReader;
+    
+    /**
+     * Register the runtime reader, used instead of the initial maintainer client once the
+     * Console has wired its own configuration path.
+     *
+     * @param configReader reader of the stored document
+     */
+    public void registerConfigReader(Supplier<ConfigDetailInfo> configReader) {
+        this.configReader = configReader;
+    }
     
     /**
      * Initialize config maintainer service.
@@ -104,13 +117,15 @@ public class CopilotConfigStorage {
      * @return stored document, or {@code null} when nothing is stored or the read failed
      */
     public StoredCopilotConfig getSnapshot() {
-        if (configMaintainerService == null) {
+        Supplier<ConfigDetailInfo> reader = configReader;
+        if (reader == null && configMaintainerService == null) {
             return null;
         }
         
         try {
-            ConfigDetailInfo configInfo = configMaintainerService.getConfig(
-                CONFIG_DATA_ID, CONFIG_GROUP, configNamespace);
+            ConfigDetailInfo configInfo = reader == null
+                ? configMaintainerService.getConfig(CONFIG_DATA_ID, CONFIG_GROUP, configNamespace)
+                : reader.get();
             
             if (configInfo != null && StringUtils.isNotBlank(configInfo.getContent())) {
                 return StoredCopilotConfig.parse(configInfo.getContent());
@@ -186,6 +201,6 @@ public class CopilotConfigStorage {
      * @return true if config storage is available
      */
     public boolean isAvailable() {
-        return configMaintainerService != null;
+        return configReader != null || configMaintainerService != null;
     }
 }

@@ -220,6 +220,10 @@ registry、skills.sh 或其他 AI Registry 协议兼容面。
   不会覆盖部署连接。
 - 刷新只作用于当前节点；在一个控制台保存不会隐式刷新其他控制台。各节点需要相同的连接配置与
   provider 依赖，并对齐存储服务地址、命名空间及读写权限；共享已存配置不等于运行快照同步。
+- Console 单例初始化完成后，运行时读取已存配置复用 Console API 的 `ConfigProxy`，使用相同
+  的目标地址、上下文路径、认证及归一化的 `nacos.copilot.config.namespace`（默认 `public`）。
+  注册读取器后会刷新 manager，包括 merged 部署中从父上下文复用的 manager；接入之前仍可
+  使用存储自身初始化的 maintainer client，但该客户端不再承担 Console 运行时读取。
 
 推荐的文件配置：
 
@@ -254,10 +258,13 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
 - `GET /v3/console/copilot/config` 返回可编辑的已存字段（`model`、`studioUrl`、
   `studioProject`、`selectedConnection`）、生效选择 `effectiveSelectedConnection` 及其
   来源 `selectedConnectionSource`、脱敏后的连接列表，以及路由得到的
-  `activeConnection`（Copilot 被禁用或没有可用连接时为 `null`）。每个连接只暴露 `name`、`providerId`、`displayName`、`model`、
+  `activeConnection`（Copilot 被禁用或没有可用连接时为 `null`）。Server state 中的
+  `copilot_enabled` 反映当前运行时快照的开关，而不是缓存的部署值或连接可用性；未初始化快照
+  报告禁用。每个连接只暴露 `name`、`providerId`、`displayName`、`model`、
   `source`、`enabled`、`available`、`unavailableReason`、`apiKeyConfigured` 和
-  `actualSource`；已保存的 apiKey 以掩码返回，连接元数据中既不包含凭据，也不包含
-  `actualSource` 背后的值。`legacy` 连接从 `COPILOT_API_KEY` 解析到密钥时
+  `actualSource`；已保存的 apiKey 以掩码返回。缺失的可编辑字段使用内置表单默认值，而不是
+  部署值；加载这些默认值不会将其持久化，已存的显式 null 仍表示清除。连接元数据中既不包含
+  凭据，也不包含 `actualSource` 背后的值。`legacy` 连接从 `COPILOT_API_KEY` 解析到密钥时
   `actualSource` 为 `ENVIRONMENT`，密钥由部署配置声明时为 `DEPLOYMENT`，来自控制台
   已存值时为 `CONSOLE`，连接没有凭据时为 `null`。
 - `selectedConnectionSource` 在部署配置声明了 `nacos.copilot.selectedConnection` 时为
@@ -266,6 +273,8 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
   `Automatic` 同理，它会清除已存选择，但不能覆盖部署值。API 同时返回生效选择和来源，
   让控制台可以解释该状态，而不是把已存值当作正在使用的值展示。部署值为空或仅含空白时
   表示清除，选择变为 `Automatic`，已存选择不再生效；由于没有选中连接，生效来源仍为 `NONE`。
+  已存选择非空但生效选择为空且来源为 `NONE` 时，控制台提示已存选择当前未生效、有效偏好为
+  `Automatic`，不会修改已存选择，也不会将所有 `NONE` 状态都归因于部署配置。
 - `POST /v3/console/copilot/config` 只接受 `apiKey`、`model`、`studioUrl`、
   `studioProject` 和 `selectedConnection`，其他字段被忽略；请求中缺失的字段保留已存值。
   只有提交的字段会写入已存文档，未提交的字段不会用部署值或默认值回填。控制台表单只提交
@@ -275,7 +284,8 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
 - apiKey 为三态：缺失或掩码值保留已存密钥；非空值替换密钥；空值清除已存密钥，并标记
   `legacy` 连接不再回退到 `COPILOT_API_KEY`。没有已存密钥时提交空值是无操作，避免未改动的
   旧版控制台表单开始阻断环境变量。部署配置显式设置的 `nacos.copilot.apiKey` 仍按既有优先级
-  生效。
+  生效。控制台拒绝与加载时掩码不同、但仍包含 `******` 的局部修改，提示输入完整新密钥或
+  清空字段，不能将这种修改报告为成功更换密钥。
 - `selectedConnection` 写入前会校验并归一化；空值为 `Automatic` 保存 JSON `null` 清除声明，
   保存其他字段时仍保留。部署未声明选择时路由回到默认顺序。非空值必须符合 ID 语法，
   并指向存在、已启用且可用的连接，保存的是其 canonical ID；语法非法或连接不存在、被禁用、
@@ -296,8 +306,8 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
   发布采用普通创建或更新语义，不保证并发首次发布互不覆盖。持久化成功后本地读取偶发失败仍是
   延后处理的缺口：只记录
   日志，不做补偿，也不引入额外状态协议。运行时激活抛出异常时，API 返回 HTTP 500 /
-  `SERVER_ERROR`，明确说明 "stored but not activated" 并附脱敏原因；节点保留上一份快照，
-  直到再次刷新。
+  `SERVER_ERROR`，明确说明 "stored but not activated" 并附脱敏原因类别（部署绑定失败、配置
+  状态非法或其他刷新失败），不返回异常原文或配置值；节点保留上一份快照，直到再次刷新。
 - 已存的 apiKey 与 model 作为废弃迁移字段保留可编辑，即使当前没有运行时 `LEGACY` 连接。
   新部署应声明 `nacos.copilot.connections.*`。
 - 真实的 `LEGACY` 连接每次刷新都会输出带 `nacos.copilot.connections.*` 迁移提示的废弃告警，

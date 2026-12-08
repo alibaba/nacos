@@ -1173,6 +1173,7 @@
     "noActiveConnection": "Доступных подключений модели нет, Copilot недоступен",
     "connectionMissing": "Сохранённого выбора больше нет в этом окружении. Выберите другое подключение.",
     "selectionOverriddenByDeployment": "Конфигурация развёртывания задаёт nacos.copilot.selectedConnection={{name}} и переопределяет выбор, сохранённый здесь, включая Automatic. Сохранённое значение применяется только после удаления этого параметра.",
+    "storedSelectionNotEffective": "Сохранённый выбор сейчас не действует; используется Automatic. Проверьте конфигурацию развёртывания.",
     "connectionUnavailable": "Недоступно",
     "connectionDisabled": "Отключено",
     "sourceDeployment": "Конфигурация развёртывания",
@@ -1185,6 +1186,7 @@
     "deprecated": "Устарело",
     "apiKey": "API Key",
     "apiKeyPlaceholder": "Введите API Key",
+    "apiKeyMaskEditError": "Введите новый ключ целиком или очистите поле; частичное изменение маски не допускается.",
     "model": "Модель",
     "modelPlaceholder": "Выберите модель",
     "saveSuccess": "Сохранено"
