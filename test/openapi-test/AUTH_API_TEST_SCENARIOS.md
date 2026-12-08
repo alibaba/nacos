@@ -58,11 +58,12 @@ coverage calculation.
   ordinary CI does not execute or count this diagnostic suite as passing. It records independent detail/list/search/write/delete
   results with anonymous access disabled and enabled, and exercises visibility grants,
   downgrade/revoke, management authority, the separate API permission gate, mixed pagination
-  and cross-type/namespace grant isolation. Coverage is partial: PUBLIC Prompt has no supported
-  HTTP fixture path; per-operation lifecycle and full Console account matrices remain gaps.
+  and cross-type/namespace grant isolation. PUBLIC and PRIVATE Prompt fixtures now use the
+  supported Prompt scope API. Per-operation lifecycle and full Console account matrices remain
+  gaps.
 
 - [AUTHORIZATION_OPERATION_COVERAGE.md](AUTHORIZATION_OPERATION_COVERAGE.md) is the live
-  method-level inventory for all 395 production `@Secured` operations across 57 Controllers.
+  method-level inventory for all 397 production `@Secured` operations across 57 Controllers.
   `ModuleAuthorizationITCase` compares every operation and normalized annotation tuple with
   source on each run; 50 representative Controller scenarios exercise the common four-state
   matrix.

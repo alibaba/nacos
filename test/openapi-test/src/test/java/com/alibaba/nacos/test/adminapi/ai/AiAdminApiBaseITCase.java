@@ -696,6 +696,12 @@ public abstract class AiAdminApiBaseITCase extends OpenApiBaseITCase {
         return form;
     }
 
+    protected Map<String, String> promptScopeForm(String promptKey, String scope) {
+        Map<String, String> form = promptQueryForm(promptKey);
+        form.put("scope", scope);
+        return form;
+    }
+
     protected void deletePromptQuietly(String promptKey) throws Exception {
         deleteQuietly(ADMIN_PROMPT_PATH, promptQuery(promptKey));
     }
