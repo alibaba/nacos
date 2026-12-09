@@ -836,6 +836,11 @@ Database-specific transaction fault injection, rolling-version deployments,
 independent-console deployment, and interactive UI behavior remain deployment
 validation scenarios; test definitions do not imply those environments were run.
 
+`ConfigHistoryAdminApiOpenApiITCase#testGrayCasRecordsPreviousVersionAndRejectsStaleMd5`
+covers gray Admin API CAS on a standalone server. It verifies the previous
+content and MD5 in history after a matching update, and the existing conflict
+response with unchanged content and history after a stale update.
+
 `ConfigHistoryAdminApiOpenApiITCase#testGrayPublishDoesNotRecordOperationMessage`
 checks that out-of-scope gray publishes omit the message. The Admin case also
 verifies successful CAS messages and unchanged history after a stale-md5
