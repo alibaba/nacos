@@ -90,6 +90,7 @@ public class PromptConsoleApiOpenApiITCase extends AiConsoleApiBaseITCase {
         assertEquals("1.0.0", governance.get("labels").get("latest").asText(), governance.toString());
         assertEquals("initial description", governance.get("description").asText(), governance.toString());
         assertEquals("openapi,console", governance.get("bizTagsStr").asText(), governance.toString());
+        assertEquals(expectedOwner(), governance.get("owner").asText(), governance.toString());
 
         JsonNode onlineDetail = getJsonOk(CONSOLE_PROMPT_VERSION_PATH, promptVersionQuery(promptKey, "1.0.0"))
                 .get("data");
@@ -243,6 +244,17 @@ public class PromptConsoleApiOpenApiITCase extends AiConsoleApiBaseITCase {
                 .addParam("pageSize", "10")).get("data");
         assertEquals("PUBLIC", findByName(publicList, "promptKey", promptKey)
                 .get("scope").asText());
+        if (AUTH_ENABLED) {
+            JsonNode sharedGovernance = getJsonOk(CONSOLE_PROMPT_GOVERNANCE_PATH,
+                    promptQuery(promptKey), AuthIdentity.CLIENT_READ_ONLY).get("data");
+            assertEquals(expectedOwner(), sharedGovernance.get("owner").asText(),
+                    sharedGovernance.toString());
+            JsonNode sharedList = getJsonOk(CONSOLE_PROMPT_LIST_PATH, promptQuery(promptKey)
+                    .addParam("search", "accurate").addParam("pageNo", "1")
+                    .addParam("pageSize", "10"), AuthIdentity.CLIENT_READ_ONLY).get("data");
+            assertEquals(expectedOwner(), findByName(sharedList, "promptKey", promptKey)
+                    .get("owner").asText(), sharedList.toString());
+        }
 
         assertEquals("ok", putFormOk(CONSOLE_PROMPT_PATH + "/scope",
                 promptScopeForm(promptKey, "PRIVATE")).get("data").asText());
@@ -316,6 +328,11 @@ public class PromptConsoleApiOpenApiITCase extends AiConsoleApiBaseITCase {
         JsonNode found = findByName(page, "promptKey", promptKey);
         assertTrue(!found.isMissingNode(), page.toString());
         assertEquals(promptKey, found.get("promptKey").asText(), found.toString());
+        assertEquals(expectedOwner(), found.get("owner").asText(), found.toString());
+    }
+
+    private String expectedOwner() throws Exception {
+        return AUTH_ENABLED ? identityUsername(AuthIdentity.ADMIN) : "";
     }
 
 }

@@ -91,6 +91,7 @@ import { DetailTagChip } from '@/components/ai/DetailTagChip';
 import { CliCommandCard } from '@/components/ai/CliCommandCard';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { PromptVersionDiffPanel } from './PromptVersionDiffPanel';
+import { canManagePromptVisibility, getPromptVisibilityTarget } from './visibility-entry';
 
 function extractVariables(template: string): string[] {
   if (!template) return [];
@@ -158,7 +159,10 @@ export default function PromptDetailPage() {
   const [versionSheetOpen, setVersionSheetOpen] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [scopeToggling, setScopeToggling] = useState(false);
-  const [visibilityDialogOpen, setVisibilityDialogOpen] = useState(false);
+  const [visibilityDialogTarget, setVisibilityDialogTarget] = useState<{
+    namespaceId: string;
+    promptKey: string;
+  } | null>(null);
   const [forcePublishConfirmOpen, setForcePublishConfirmOpen] = useState(false);
 
   // Create draft from version dialog
@@ -198,7 +202,14 @@ export default function PromptDetailPage() {
 
   const variables = useMemo(() => extractVariables(template), [template]);
   const meta = currentGovernance;
-  const canManageVisibility = globalAdmin || meta?.owner === username;
+  const canManageVisibility = canManagePromptVisibility(globalAdmin, username, meta?.owner);
+  const visibilityTarget = getPromptVisibilityTarget(namespaceId, promptKey);
+  const visibilityDialogOpen = Boolean(
+    visibilityDialogTarget
+    && visibilityDialogTarget.namespaceId === namespaceId
+    && visibilityDialogTarget.promptKey === promptKey
+    && canManageVisibility,
+  );
   const versionInfo = storeVersion;
   const labelsMap = meta?.labels || {};
   const currentVersionStatus = versionInfo?.status;
@@ -263,6 +274,10 @@ export default function PromptDetailPage() {
     }
     return () => clearCurrentPrompt();
   }, [promptKey, loadGovernance, clearCurrentPrompt]);
+
+  useEffect(() => {
+    setVisibilityDialogTarget(null);
+  }, [namespaceId, promptKey, canManageVisibility]);
 
   // When governance loads, select the first version
   useEffect(() => {
@@ -801,7 +816,7 @@ export default function PromptDetailPage() {
                   : undefined}
                 visibilityTooltip={t('common.visibilityAuthorization.title')}
                 onVisibilityClick={canManageVisibility
-                  ? () => setVisibilityDialogOpen(true)
+                  ? () => setVisibilityDialogTarget({ namespaceId, promptKey })
                   : undefined}
               />
               <div className="flex items-center gap-2">
@@ -1595,10 +1610,12 @@ export default function PromptDetailPage() {
 
       <VisibilityAuthorizationDialog
         open={visibilityDialogOpen}
-        onOpenChange={setVisibilityDialogOpen}
-        namespaceId={namespaceId}
-        resourceType="prompt"
-        resourceName={promptKey}
+        onOpenChange={(open) => {
+          if (!open) {
+            setVisibilityDialogTarget(null);
+          }
+        }}
+        {...visibilityTarget}
         onSuccess={loadGovernance}
       />
     </div>

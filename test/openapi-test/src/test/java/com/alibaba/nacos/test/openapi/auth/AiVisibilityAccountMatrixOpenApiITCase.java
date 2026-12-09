@@ -68,6 +68,9 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
     private static final String VERSION = "1.0.0";
 
     private static final String ONLY_CASE = System.getProperty("nacos.test.visibility.matrix.only", "");
+
+    private static final Set<String> LIST_OWNER_TYPES = Set.of("agent", "prompt", "skill",
+        "agentspec");
     
     private final Forms forms = new Forms();
     
@@ -194,7 +197,7 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
 
     private Fixture createFixture(String type, String scope, TestIdentity owner, String name,
         String namespace) throws Exception {
-        Fixture fixture = new Fixture(type, name, scope, namespace);
+        Fixture fixture = new Fixture(type, name, scope, namespace, owner.username());
         addCleanup(() -> deleteForm(SERVER_BASE_URL, fixture.path(), adminToken(),
             fixture.identity()));
         Map<String, String> draft = forms.draft(type, fixture.name());
@@ -214,9 +217,7 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
         setScope(fixture, scope, owner.token());
         JsonNode metadata = metadata(fixture);
         assertEquals(scope, metadata.findValue("scope").asText(), metadata.toString());
-        if (!"prompt".equals(type)) {
-            assertEquals(owner.username(), metadata.findValue("owner").asText(), metadata.toString());
-        }
+        assertEquals(owner.username(), metadata.findValue("owner").asText(), metadata.toString());
         return fixture;
     }
     
@@ -248,7 +249,10 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
             assertEquals(200, response.status(), response.body());
             assertTrue(response.body().contains(fixture.name()), response.body());
             if (actor.token() != null) {
-                assertSuccess(response);
+                JsonNode data = assertSuccess(response).path("data");
+                JsonNode owner = data.findValue("owner");
+                assertEquals(fixture.owner(), null == owner ? null : owner.asText(),
+                    response.body());
             }
         } else if (actor.token() == null && !ANONYMOUS_ENABLED) {
             assertEquals(agentSpecDownload ? 403 : 401, response.status(), response.body());
@@ -288,6 +292,12 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
                 data.toString());
             assertEquals(readable && page == 1, data.path("pageItems").toString()
                 .contains(fixture.name()), data.toString());
+            if (readable && page == 1 && actor.token() != null
+                && LIST_OWNER_TYPES.contains(fixture.type())) {
+                JsonNode owner = data.path("pageItems").get(0).findValue("owner");
+                assertEquals(fixture.owner(), null == owner ? null : owner.asText(),
+                    data.toString());
+            }
         }
     }
     
@@ -538,7 +548,8 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
     private record Actor(String name, String username, String token, String grant) {
     }
     
-    private record Fixture(String type, String name, String scope, String namespace) {
+    private record Fixture(String type, String name, String scope, String namespace,
+        String owner) {
         
         String segment() {
             return switch (type) {
