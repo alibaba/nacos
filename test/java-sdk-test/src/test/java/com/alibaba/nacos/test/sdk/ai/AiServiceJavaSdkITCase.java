@@ -97,6 +97,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *     A2A unsubscribe-stop behavior, single/batch/TLS A2A endpoint registration, and RAD capability
  *     queries followed by Discover and explicit A2A conversion across all three effective
  *     Agent transport modes.</li>
+ *     <li>Listener behavior: an exception in one MCP change callback does not prevent another
+ *     listener on the same subscription from receiving the changed endpoint.</li>
  *     <li>Boundary/validation: missing MCP, A2A, Prompt, Skill, AgentSpec, endpoint, and
  *     listener parameters throw controlled {@link NacosException} values; missing subscribed
  *     resources return nullable SDK shapes where the SDK defines them.</li>
@@ -357,6 +359,74 @@ public class AiServiceJavaSdkITCase extends JavaSdkBaseITCase {
                 () -> aiService.registerMcpServerEndpoint(randomServiceName("missing-mcp"),
                         LOCALHOST, randomPort()));
         assertEquals(NacosException.NOT_FOUND, missingMcp.getErrCode(), missingMcp.toString());
+    }
+
+    @Test
+    public void testMcpChangeDeliversToOtherListenerWhenFirstCallbackThrows() throws Exception {
+        Properties properties = sdkProperties();
+        properties.setProperty(AiConstants.AI_MCP_SERVER_CACHE_UPDATE_INTERVAL, "500");
+        AiService aiService = createAiService(properties);
+        McpMaintainerService maintainer = createMcpMaintainerService();
+        String mcpName = randomServiceName("mcp-listener-isolation");
+        String version = "1.0.0";
+        String exportPath = "/mcp/ref";
+        int registeredPort = randomPort();
+
+        String mcpId = aiService.releaseMcpServer(
+                buildRemoteMcpServer(mcpName, version, exportPath),
+                buildMcpToolSpecification(mcpName), buildMcpResourceSpecification(mcpName));
+        addCleanup(() -> maintainer.deleteMcpServer(Constants.DEFAULT_NAMESPACE_ID, mcpName,
+                null, null));
+        addCleanup(() -> aiService.deregisterMcpServerEndpoint(mcpName, LOCALHOST, registeredPort));
+
+        AtomicReference<NacosMcpServerEvent> failedEvent = new AtomicReference<>();
+
+        class ChangeListener extends AbstractNacosMcpServerListener {
+
+            private final AtomicReference<McpServerDetailInfo> initialSnapshot =
+                    new AtomicReference<>();
+
+            private final AtomicReference<NacosMcpServerEvent> receivedChange =
+                    new AtomicReference<>();
+
+            @Override
+            public void onEvent(NacosMcpServerEvent event) {
+                McpServerDetailInfo detail = event.getMcpServerDetailInfo();
+                if (!containsMcpEndpoint(detail, registeredPort, exportPath, null)) {
+                    initialSnapshot.compareAndSet(null, detail);
+                    return;
+                }
+                if (failedEvent.compareAndSet(null, event)) {
+                    receivedChange.set(event);
+                    throw new IllegalStateException("Intentional MCP listener failure");
+                }
+                if (failedEvent.get() == event) {
+                    receivedChange.set(event);
+                }
+            }
+        }
+
+        ChangeListener firstListener = new ChangeListener();
+        ChangeListener secondListener = new ChangeListener();
+        addCleanup(() -> aiService.unsubscribeMcpServer(mcpName, firstListener));
+        addCleanup(() -> aiService.unsubscribeMcpServer(mcpName, secondListener));
+        aiService.subscribeMcpServer(mcpName, firstListener);
+        aiService.subscribeMcpServer(mcpName, secondListener);
+        waitUntil("both latest listeners should receive the initial MCP snapshot",
+                () -> firstListener.initialSnapshot.get() != null
+                        && secondListener.initialSnapshot.get() != null);
+        assertEquals(mcpId, firstListener.initialSnapshot.get().getId());
+        assertEquals(mcpId, secondListener.initialSnapshot.get().getId());
+
+        aiService.registerMcpServerEndpoint(mcpName, LOCALHOST, registeredPort, version);
+        waitUntil("registered MCP endpoint should be visible from query",
+                () -> containsMcpEndpoint(aiService.getMcpServer(mcpName),
+                        registeredPort, exportPath, null));
+        waitUntil("one listener should throw for the changed MCP endpoint",
+                () -> failedEvent.get() != null);
+        waitUntil("both MCP listeners should receive the same change event despite the exception",
+                () -> firstListener.receivedChange.get() == failedEvent.get()
+                        && secondListener.receivedChange.get() == failedEvent.get());
     }
 
     @Test
