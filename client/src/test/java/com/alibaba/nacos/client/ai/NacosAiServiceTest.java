@@ -95,6 +95,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.MockedConstruction;
 import org.mockito.Mockito;
@@ -108,6 +109,11 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import com.alibaba.nacos.client.ai.remote.redo.AgentEndpointPublicationRedoData;
@@ -417,6 +423,7 @@ class NacosAiServiceTest {
             Mockito.mock(AbstractNacosMcpServerListener.class);
         McpServerDetailInfo expected = new McpServerDetailInfo();
         when(mcpTransportRouter.queryMcpServer("testMcpName", null)).thenReturn(expected);
+        when(aiChangeNotifier.isMcpServerSubscribed("testMcpName", null)).thenReturn(true);
         McpServerDetailInfo actual = nacosAiService.subscribeMcpServer("testMcpName", listener);
         assertEquals(expected, actual);
         verify(mcpServerCacheHolder).processMcpServerDetailInfo(expected);
@@ -424,6 +431,62 @@ class NacosAiServiceTest {
         verify(aiChangeNotifier).registerListener(eq("testMcpName"), isNull(),
             any(McpServerListenerInvoker.class));
         verify(listener).onEvent(any(NacosMcpServerEvent.class));
+    }
+    
+    @Test
+    void resubscribingToCachedMcpServerRestartsPolling() throws Exception {
+        injectMocks(new AiChangeNotifier());
+        
+        String mcpName = "testMcpName";
+        AbstractNacosMcpServerListener firstListener =
+            Mockito.mock(AbstractNacosMcpServerListener.class);
+        AbstractNacosMcpServerListener nextListener =
+            Mockito.mock(AbstractNacosMcpServerListener.class);
+        McpServerDetailInfo detail = new McpServerDetailInfo();
+        when(mcpServerCacheHolder.getMcpServer(mcpName, null)).thenReturn(null, detail);
+        when(mcpTransportRouter.queryMcpServer(mcpName, null)).thenReturn(detail);
+        
+        assertSame(detail, nacosAiService.subscribeMcpServer(mcpName, firstListener));
+        nacosAiService.unsubscribeMcpServer(mcpName, firstListener);
+        assertSame(detail, nacosAiService.subscribeMcpServer(mcpName, nextListener));
+        
+        InOrder polling = Mockito.inOrder(mcpServerCacheHolder);
+        polling.verify(mcpServerCacheHolder).addMcpServerUpdateTask(mcpName, null);
+        polling.verify(mcpServerCacheHolder).removeMcpServerUpdateTask(mcpName, null);
+        polling.verify(mcpServerCacheHolder).addMcpServerUpdateTask(mcpName, null);
+        verify(mcpTransportRouter).queryMcpServer(mcpName, null);
+        verify(nextListener).onEvent(any(NacosMcpServerEvent.class));
+    }
+    
+    @Test
+    void lastMcpUnsubscribeWhileInitialQueryIsInFlightPreventsPolling() throws Exception {
+        injectMocks(new AiChangeNotifier());
+        String mcpName = "testMcpName";
+        AbstractNacosMcpServerListener listener =
+            Mockito.mock(AbstractNacosMcpServerListener.class);
+        McpServerDetailInfo detail = new McpServerDetailInfo();
+        CountDownLatch queryStarted = new CountDownLatch(1);
+        CountDownLatch resumeQuery = new CountDownLatch(1);
+        when(mcpTransportRouter.queryMcpServer(mcpName, null)).thenAnswer(invocation -> {
+            queryStarted.countDown();
+            assertTrue(resumeQuery.await(5, TimeUnit.SECONDS), "initial query was not released");
+            return detail;
+        });
+        
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<McpServerDetailInfo> subscription =
+                executor.submit(() -> nacosAiService.subscribeMcpServer(mcpName, listener));
+            assertTrue(queryStarted.await(5, TimeUnit.SECONDS), "initial query did not start");
+            nacosAiService.unsubscribeMcpServer(mcpName, listener);
+            verify(mcpServerCacheHolder).removeMcpServerUpdateTask(mcpName, null);
+            resumeQuery.countDown();
+            assertSame(detail, subscription.get(5, TimeUnit.SECONDS));
+            verify(mcpServerCacheHolder, never()).addMcpServerUpdateTask(mcpName, null);
+        } finally {
+            resumeQuery.countDown();
+            executor.shutdownNow();
+        }
     }
     
     @Test
@@ -1293,6 +1356,7 @@ class NacosAiServiceTest {
         when(mcpTransportRouter.queryMcpServer("mcp", "1.0.0")).thenThrow(failure);
         
         if (code == NacosException.NOT_FOUND) {
+            when(aiChangeNotifier.isMcpServerSubscribed("mcp", "1.0.0")).thenReturn(true);
             assertNull(nacosAiService.mcp().subscribeMcpServer("mcp", "1.0.0", listener));
             verify(mcpServerCacheHolder).addMcpServerUpdateTask("mcp", "1.0.0");
         } else {
@@ -1457,6 +1521,11 @@ class NacosAiServiceTest {
     }
     
     private void injectMocks() throws NoSuchFieldException, IllegalAccessException {
+        injectMocks(aiChangeNotifier);
+    }
+    
+    private void injectMocks(AiChangeNotifier notifier)
+        throws NoSuchFieldException, IllegalAccessException {
         try {
             lenient().when(grpcTransport.requireGrpcClient()).thenReturn(grpcClient);
         } catch (NacosException e) {
@@ -1532,7 +1601,7 @@ class NacosAiServiceTest {
         field.set(nacosAiService, httpPublicationCoordinator);
         field = NacosAiService.class.getDeclaredField("aiChangeNotifier");
         field.setAccessible(true);
-        field.set(nacosAiService, aiChangeNotifier);
+        field.set(nacosAiService, notifier);
         try {
             autoBuildGrpcClient.shutdown();
             autoBuildHttpProxy.shutdown();
