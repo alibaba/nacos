@@ -91,6 +91,7 @@ import { DetailTagChip } from '@/components/ai/DetailTagChip';
 import { CliCommandCard } from '@/components/ai/CliCommandCard';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { PromptVersionDiffPanel } from './PromptVersionDiffPanel';
+import { canManagePromptVisibility, getPromptVisibilityTarget } from './visibility-entry';
 
 function extractVariables(template: string): string[] {
   if (!template) return [];
@@ -198,7 +199,8 @@ export default function PromptDetailPage() {
 
   const variables = useMemo(() => extractVariables(template), [template]);
   const meta = currentGovernance;
-  const canManageVisibility = globalAdmin || meta?.owner === username;
+  const canManageVisibility = canManagePromptVisibility(globalAdmin, username, meta?.owner);
+  const visibilityTarget = getPromptVisibilityTarget(namespaceId, promptKey);
   const versionInfo = storeVersion;
   const labelsMap = meta?.labels || {};
   const currentVersionStatus = versionInfo?.status;
@@ -1596,9 +1598,7 @@ export default function PromptDetailPage() {
       <VisibilityAuthorizationDialog
         open={visibilityDialogOpen}
         onOpenChange={setVisibilityDialogOpen}
-        namespaceId={namespaceId}
-        resourceType="prompt"
-        resourceName={promptKey}
+        {...visibilityTarget}
         onSuccess={loadGovernance}
       />
     </div>
