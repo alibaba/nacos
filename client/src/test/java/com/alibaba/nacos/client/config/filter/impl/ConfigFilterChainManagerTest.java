@@ -93,6 +93,7 @@ class ConfigFilterChainManagerTest {
         final CountDownLatch filterAdded = new CountDownLatch(1);
         
         manager.addFilter(new IConfigFilter() {
+            
             @Override
             public void init(Properties properties) {
             }
