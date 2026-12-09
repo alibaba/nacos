@@ -191,7 +191,12 @@ verifies definitions, legacy aliases, effect modes, effective values, source
 metadata, API-side secret masking, plugin-type execution/criticality metadata,
 critical disable rejection, exclusive restart-only selection, and OIDC restart-only update
 rejection. It also verifies local-only runtime mutation and empty-map source
-clear through refreshed detail metadata.
+clear through refreshed detail metadata. The LDAP and OIDC scenarios and the
+exclusive restart-only selection need an auth plugin besides `auth:nacos`; they are
+disabled when `nacos.test.plugin.ldap-auth.enabled` or
+`nacos.test.plugin.oidc-auth.enabled` is `false`, for a server that does not carry the
+plugin, such as the Native Image distribution (see
+[plugin-dependent scenarios](../../specs/en/testing/api-integration-test-spec.md#52-plugin-dependent-scenarios)).
 The plugin Console row remains `Partial`: availability checks verify true node values and
 list-count consistency for an enabled plugin, both required parameters, and unknown-plugin
 errors. Standalone IT cannot exercise remote-member fan-out. Core regression tests verify
@@ -323,7 +328,10 @@ by `McpConsoleApiOpenApiITCase` through Nacos 3.3.x. Their default HTTP 410 and
 `API_DEPRECATED` responses use the shared
 `nacos.core.api.compatibility.enabled` gate. They are planned for removal in
 Nacos 3.4.0; the managed `/v3/console/ai/import/*` flow is covered separately by
-`AiResourceImportConsoleApiOpenApiITCase`.
+`AiResourceImportConsoleApiOpenApiITCase`. That class and its Admin counterpart run their
+form-validation and unknown-source scenarios on every server. The scenarios that need the
+default importer plugins are disabled when `nacos.test.plugin.ai-importer.enabled` is
+`false`, for a server that does not carry the plugin, such as the Native Image distribution.
 
 MCP lifecycle Version summaries and exact details now expose optional
 `publishPipelineInfo`. Admin and Console standalone scenarios cover the
