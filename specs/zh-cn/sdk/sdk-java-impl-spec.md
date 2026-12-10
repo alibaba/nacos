@@ -355,6 +355,23 @@ Maintainer SDK 中暴露存储 ID 选择器的方法，例如批量删除中的 
 该重载用于独立控制台转发；已有发布签名及共享 HTTP 客户端的响应读取行为保持不变。
 此处定义目标合同；新增公开方法前须审阅签名，并更新 SDK IT、场景及覆盖登记。
 
+原生 CAS 正式发布桥接增加以下 `@Since("3.3.0")` 十一参数完整元数据重载；既有九参数及
+十参数方法保持不带 CAS 的普通创建或更新发布：
+
+```java
+boolean publishConfig(String dataId, String groupName, String namespaceId,
+    String content, String appName, String srcUser, String configTags, String desc,
+    String type, String changeMessage, String casMd5)
+    throws NacosException;
+```
+
+官方实现复用既有发布实现，以已有 HTTP 请求头传递非空白 `casMd5`，不先查询再写入。
+无 CAS 时保留普通创建或更新语义。独立控制台仅在 CAS 非空白时选择新重载，保留完整
+元数据及可选 `changeMessage`；普通发布沿用既有重载路径。Beta 方法及请求形态不变。
+接口兼容默认实现将无 CAS 调用委托给既有说明重载；不支持的 CAS 调用以
+`SERVER_NOT_IMPLEMENTED` 拒绝，不得静默丢弃条件。CAS 错误保留既有
+`RESOURCE_CONFLICT` detail code 及异常映射。共享 HTTP 响应处理不变。
+
 ### 7.3 NamingMaintainerService
 
 `NamingMaintainerService` 包含：

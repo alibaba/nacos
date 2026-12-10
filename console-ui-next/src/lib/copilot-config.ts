@@ -30,22 +30,16 @@ export interface CopilotConfigView {
 }
 
 export interface CopilotConfigPayload {
-  selectedConnection: string;
+  selectedConnection?: string;
   apiKey?: string;
   model?: string;
 }
 
 interface CopilotConfigPayloadInput {
-  selectedConnection: string;
+  selectedConnection?: string;
   connections?: CopilotConnectionInfo[];
   apiKey?: string;
   model?: string;
-}
-
-export function hasLegacyConnection(connections?: CopilotConnectionInfo[]): boolean {
-  return (connections ?? []).some(
-    (connection) => (connection.source ?? '').toUpperCase() === 'LEGACY'
-  );
 }
 
 export function isConnectionUsable(connection: CopilotConnectionInfo): boolean {
@@ -56,22 +50,68 @@ export function isSelectionOverriddenByDeployment(config: CopilotConfigView): bo
   return (config.selectedConnectionSource ?? 'NONE').toUpperCase() === 'DEPLOYMENT';
 }
 
+export function isStoredSelectionNotEffective(config: CopilotConfigView): boolean {
+  // NONE does not identify the cause; report the mismatch without attributing it to deployment.
+  return config.selectedConnectionSource === 'NONE'
+    && Boolean(config.selectedConnection)
+    && !config.effectiveSelectedConnection;
+}
+
+export function isInvalidMaskedApiKeyEdit(loaded: string | undefined, current: string): boolean {
+  // The backend treats any value containing this marker as a masked placeholder, not a new key.
+  return current !== loaded && current.includes('******');
+}
+
+export interface CopilotLegacyFieldState {
+  apiKey?: string;
+  model?: string;
+}
+
+/**
+ * Only fields the user actually edited are submitted, so an untouched form never persists
+ * loaded defaults or masked placeholders as new declarations.
+ */
+export function changedLegacyFields(
+  loaded: CopilotLegacyFieldState,
+  current: CopilotLegacyFieldState
+): CopilotLegacyFieldState {
+  const changed: CopilotLegacyFieldState = {};
+  if (current.apiKey !== undefined && current.apiKey !== loaded.apiKey) {
+    changed.apiKey = current.apiKey;
+  }
+  if (current.model !== undefined && current.model !== loaded.model) {
+    changed.model = current.model;
+  }
+  return changed;
+}
+
+/**
+ * A stored selection that is missing or unusable is still shown so the operator can diagnose
+ * it. It is only submitted when the operator changes it, so unrelated saves keep it intact.
+ */
+export function resolveInitialSelection(config: CopilotConfigView): string {
+  return config.selectedConnection ?? '';
+}
+
+export function changedSelection(loaded: string, current: string): string | undefined {
+  return current === loaded ? undefined : current;
+}
+
 export function buildCopilotConfigPayload({
   selectedConnection,
-  connections,
   apiKey,
   model,
 }: CopilotConfigPayloadInput): CopilotConfigPayload {
-  const payload: CopilotConfigPayload = { selectedConnection: selectedConnection.trim() };
-  // Without a legacy connection the backend keeps the stored key/model, so submitting them
-  // could overwrite a value the operator can no longer see.
-  if (hasLegacyConnection(connections)) {
-    if (apiKey !== undefined) {
-      payload.apiKey = apiKey;
-    }
-    if (model !== undefined) {
-      payload.model = model;
-    }
+  const payload: CopilotConfigPayload = {};
+  if (selectedConnection !== undefined) {
+    payload.selectedConnection = selectedConnection.trim();
+  }
+  // Stored legacy fields remain editable throughout deprecation, independently of routing.
+  if (apiKey !== undefined) {
+    payload.apiKey = apiKey;
+  }
+  if (model !== undefined) {
+    payload.model = model;
   }
   return payload;
 }

@@ -16,6 +16,7 @@
 
 package com.alibaba.nacos.copilot.config;
 
+import com.alibaba.nacos.copilot.util.CopilotConnectionIdUtil;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
@@ -190,6 +191,6 @@ public class CopilotProperties {
      * @param selectedConnection selected connection name
      */
     public void setSelectedConnection(String selectedConnection) {
-        this.selectedConnection = selectedConnection;
+        this.selectedConnection = CopilotConnectionIdUtil.normalize(selectedConnection);
     }
 }

@@ -213,20 +213,29 @@ mapping and cache branches.
 
 Config scenario rows cover the current 3.3 Config model. Blank or omitted
 namespace inputs are expected to use `public`, and beta/tag gray behavior is
-verified through the current gray model. Config publish scenarios preserve dots
-inside names while rejecting exact `.` and `..` identity segments, and gray
-validation rejects directory control names and over-length `grayName` (beyond the
-`128` column width) while accepting ASCII column-width names and 85-character
-Chinese names. Rawdisk platform-specific gray cases use the explicit external
-server OS property `nacos.test.config.server.os` (`linux`, `windows`, or `mac`):
-Linux covers 256 UTF-8 byte rejection; Windows covers 255/256 encoded filename
-units; Windows/macOS cover 128 Chinese characters. Linux/Windows rejection cases
-also require `nacos.test.config.server.backend=rawdisk` matching the external
-server backend; RocksDB is not subject to the filename budget. Platform cases
-are skipped when their required server properties are absent. API checks cover persistence/query and controlled
-errors, while config unit tests cover actual disk round trips; they do not prove
-cross-OS migration or all-filesystem writability. Batch delete and export-by-id scenarios
-verify that storage IDs remain scoped by the requested namespace, and clone
+verified through the current gray model. The existing Config Admin publish row
+retains ordinary create-or-update publish and matching/stale `casMd5` header
+scenarios. Stale CAS retains existing HTTP 500 / `RESOURCE_CONFLICT` without
+changing stored content or metadata.
+See the [publish-mode matrix](ADMIN_API_TEST_SCENARIOS.md#config-admin-publish-modes-15906).
+On 2026-12-03, the narrowed Config Admin class passed 9/9 against an isolated
+auth-disabled standalone server. The eleven-argument SDK bridge passed its
+15-case Config class with each of the default and Jackson 3 adapters. No
+API-surface classification or coverage total changes.
+Config publish scenarios preserve dots inside names while rejecting exact `.`
+and `..` identity segments, and gray validation rejects directory control names
+and over-length `grayName` (beyond the `128` column width) while accepting ASCII
+column-width names and 85-character Chinese names. Rawdisk platform-specific gray
+cases use the explicit external server OS property `nacos.test.config.server.os`
+(`linux`, `windows`, or `mac`): Linux covers 256 UTF-8 byte rejection; Windows
+covers 255/256 encoded filename units; Windows/macOS cover 128 Chinese characters.
+Linux/Windows rejection cases also require `nacos.test.config.server.backend=rawdisk`
+matching the external server backend; RocksDB is not subject to the filename
+budget. Platform cases are skipped when their required server properties are
+absent. API checks cover persistence/query and controlled errors, while config
+unit tests cover actual disk round trips; they do not prove cross-OS migration
+or all-filesystem writability. Batch delete and export-by-id scenarios verify
+that storage IDs remain scoped by the requested namespace, and clone
 scenarios verify that storage IDs are resolved only within the requested source
 namespace before writing to the target namespace. Config, history, and capacity
 responses also verify that storage IDs remain JSON strings. Removed pre-3.0 compatibility
@@ -407,6 +416,58 @@ and rejects duplicates, while structured-filter scenarios cover exact-all
 tags, exact-any capabilities, and MCP protocol filtering. Validation coverage
 includes unknown types, malformed cursors, query/limit bounds, numbered-page
 bounds, default namespace, and successful empty results.
+
+## Copilot Step4 configuration contract (#16061)
+
+The existing `CopilotConsoleApiOpenApiITCase` row remains `Partial`; no HTTP
+surface or coverage percentage is added. The external-client cases now assert
+patch-only stored JSON (no deployment/default backfill), preservation of seeded
+`null` clears across unrelated saves, Automatic's persisted clear declaration,
+masked-key/connection metadata, sequential updates and credential clear retention,
+selection validation without a write, and HTTP 503 for invalid stored JSON on
+reads and saves without exposing credential details or changing content.
+Fixtures use the generic Config API and restore the prior document through the
+existing cleanup/session helpers;
+no LLM generation is invoked.
+
+The 2026-12-02 canonical-ID update adds GET normalization of a raw stored
+`Prod_Qwen` selection without rewriting it on read or unrelated save,
+retained malformed stored selections with their provenance for diagnostics,
+and HTTP 400/no-write coverage for malformed connection IDs. On 2026-12-03,
+all 12 Copilot cases passed against a freshly rebuilt isolated standalone server
+with the narrowed persistence contract, including these three cases and the
+nine existing regression cases. The
+malformed stored-selection fixture activates the raw document through the existing
+save API before asserting runtime provenance. This run used disabled auth and no
+real provider credentials; no LLM generation or auth-on execution is claimed.
+Pure environment declaration, file/environment deduplication and cross-spelling
+routing with a second valid connection are covered by directed unit fixtures,
+not the default standalone profile. Canonical IDs are exposed by the API and
+persisted for submitted selections; the UI uses those IDs without its own
+normalization.
+
+On 2026-12-03, this narrowed revision passed 9 Config Admin and 12 Copilot HTTP
+cases plus 15 Config SDK cases with each of the default and Jackson 3 adapters,
+all without skips. The 480-case focused unit run and compilation,
+RAT/Checkstyle/SpotBugs/Spotless gates also passed. The isolated fixture used
+disabled auth and no real provider credentials; auth-on execution is not claimed.
+Remote existing-document CAS conflicts must re-read/re-apply patches. First
+publish is ordinary create-or-update, with no concurrent-first-publish
+non-overwrite guarantee. Independent-console CAS, deployment > stored > environment precedence
+and highest-source clears, deletion/restart behavior, per-node refresh, and
+injected read/persist/activation failures still need separately controlled
+environments; see the [Copilot Step4 matrix](CONSOLE_API_TEST_SCENARIOS.md#copilot-step4-configuration-matrix).
+The rare post-persist local read failure remains explicitly deferred, with no
+compensation/state protocol.
+
+The follow-up review adds fixed, non-sensitive activation-failure reason categories,
+current-snapshot `copilot_enabled` state, and a Console ConfigProxy reader shared
+by API and runtime refreshes. Controller fault injection, real-manager module-state
+tests and Console-only/merged context fixtures cover these boundaries; live remote,
+auth-on and hot-refresh HTTP scenarios are not claimed. Focused UI tests and a local
+browser fixture cover mask-edit rejection, replacement/clear, and preserving a saved
+selection when its effective source is NONE. The browser uses the real settings
+component with a controlled API adapter, not a full backend E2E deployment.
 
 ## Coverage Documents
 

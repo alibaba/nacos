@@ -422,6 +422,29 @@ signatures and the shared HTTP client's response handling remain unchanged.
 This is a target contract. Review new public signatures and update SDK ITs,
 scenarios, and coverage registry before completing a public API addition.
 
+The native CAS formal-publish bridge adds this `@Since("3.3.0")`
+eleven-argument full-metadata overload; the existing nine- and ten-argument
+methods remain ordinary create-or-update publish without CAS:
+
+```java
+boolean publishConfig(String dataId, String groupName, String namespaceId,
+    String content, String appName, String srcUser, String configTags, String desc,
+    String type, String changeMessage, String casMd5)
+    throws NacosException;
+```
+
+The official implementation forwards a nonblank `casMd5` through the existing
+HTTP header using its existing publish implementation. It does not query before
+writing. Without CAS, publish retains ordinary create-or-update semantics.
+Independent-console forwarding selects this overload only for nonblank CAS,
+preserving full metadata and optional `changeMessage`; ordinary publish keeps
+its existing overload path. Beta continues using its existing method and request
+shape. The interface's compatibility default delegates calls without CAS to the
+existing message overload, but rejects unsupported CAS calls with
+`SERVER_NOT_IMPLEMENTED` rather than silently dropping the condition. CAS errors
+keep the existing `RESOURCE_CONFLICT` detail code and exception mapping. Shared
+HTTP response handling is unchanged.
+
 ### 7.3 NamingMaintainerService
 
 `NamingMaintainerService` includes:

@@ -1176,6 +1176,7 @@
     "noActiveConnection": "当前没有可用的模型连接，Copilot 暂不可用",
     "connectionMissing": "已保存的选择在当前环境中不存在，请重新选择",
     "selectionOverriddenByDeployment": "部署配置已通过 nacos.copilot.selectedConnection 指定「{{name}}」，会覆盖此处保存的选择（包括 Automatic）。保存的值会保留，移除该部署项后才会生效。",
+    "storedSelectionNotEffective": "已保存选择当前未生效，有效选择为 Automatic；请检查部署配置。",
     "connectionUnavailable": "不可用",
     "connectionDisabled": "已禁用",
     "sourceDeployment": "部署配置",
@@ -1188,6 +1189,7 @@
     "deprecated": "已废弃",
     "apiKey": "API 密钥",
     "apiKeyPlaceholder": "请输入 API Key",
+    "apiKeyMaskEditError": "请输入完整新密钥或清空，不允许局部修改掩码。",
     "model": "模型",
     "modelPlaceholder": "请选择模型",
     "saveSuccess": "保存成功"
