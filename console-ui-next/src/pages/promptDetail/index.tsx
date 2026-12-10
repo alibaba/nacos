@@ -79,6 +79,8 @@ import { PipelineStatusDisplay } from '@/pages/skillManagement/components/Pipeli
 import { LabelBindDialog } from '@/components/ai/LabelBindDialog';
 import { AiVersionSelectOption } from '@/components/ai/AiVersionSelectOption';
 import { CreateDraftFromVersionButton } from '@/components/ai/CreateDraftFromVersionButton';
+import { AiResourceStatusControls } from '@/components/ai/AiResourceStatusControls';
+import { VisibilityAuthorizationDialog } from '@/components/ai/VisibilityAuthorizationDialog';
 import {
   VersionLifecycleActionBar,
   VersionLifecycleActionDivider,
@@ -89,6 +91,7 @@ import { DetailTagChip } from '@/components/ai/DetailTagChip';
 import { CliCommandCard } from '@/components/ai/CliCommandCard';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { PromptVersionDiffPanel } from './PromptVersionDiffPanel';
+import { canManagePromptVisibility, getPromptVisibilityTarget } from './visibility-entry';
 
 function extractVariables(template: string): string[] {
   if (!template) return [];
@@ -117,7 +120,7 @@ export default function PromptDetailPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { currentNamespace } = useNamespaceStore();
-  const { globalAdmin } = useAuthStore();
+  const { globalAdmin, username } = useAuthStore();
   const copilotEnabled = useServerStore((s) => s.copilotEnabled);
   const {
     currentGovernance,
@@ -155,6 +158,8 @@ export default function PromptDetailPage() {
   // Version history sheet
   const [versionSheetOpen, setVersionSheetOpen] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [scopeToggling, setScopeToggling] = useState(false);
+  const [visibilityDialogOpen, setVisibilityDialogOpen] = useState(false);
   const [forcePublishConfirmOpen, setForcePublishConfirmOpen] = useState(false);
 
   // Create draft from version dialog
@@ -194,6 +199,8 @@ export default function PromptDetailPage() {
 
   const variables = useMemo(() => extractVariables(template), [template]);
   const meta = currentGovernance;
+  const canManageVisibility = canManagePromptVisibility(globalAdmin, username, meta?.owner);
+  const visibilityTarget = getPromptVisibilityTarget(namespaceId, promptKey);
   const versionInfo = storeVersion;
   const labelsMap = meta?.labels || {};
   const currentVersionStatus = versionInfo?.status;
@@ -236,6 +243,21 @@ export default function PromptDetailPage() {
       toast.error(t('prompt.loadFailed'));
     }
   }, [fetchVersionDetail, namespaceId, promptKey, t]);
+
+  const handleToggleScope = async () => {
+    const currentScope = meta?.scope || 'PRIVATE';
+    const newScope = currentScope === 'PUBLIC' ? 'PRIVATE' : 'PUBLIC';
+    setScopeToggling(true);
+    try {
+      await promptApi.updateScope({ promptKey, namespaceId, scope: newScope });
+      toast.success(t('prompt.scopeUpdateSuccess'));
+      await loadGovernance();
+    } catch {
+      toast.error(t('prompt.scopeUpdateFailed'));
+    } finally {
+      setScopeToggling(false);
+    }
+  };
 
   useEffect(() => {
     if (promptKey) {
@@ -766,6 +788,24 @@ export default function PromptDetailPage() {
                   <span className="text-xs text-muted-foreground font-mono bg-muted/60 px-1.5 py-0.5 rounded">v{selectedVersion}</span>
                 )}
               </div>
+              <AiResourceStatusControls
+                showEnabled={false}
+                enabled={true}
+                enabledLabel=""
+                disabledLabel=""
+                publicLabel={t('prompt.scopePublic')}
+                privateLabel={t('prompt.scopePrivate')}
+                scope={meta?.scope || 'PRIVATE'}
+                scopeDisabled={scopeToggling || meta?.writable === false}
+                onScopeChange={handleToggleScope}
+                visibilityLabel={canManageVisibility
+                  ? t('common.visibilityAuthorization.entry')
+                  : undefined}
+                visibilityTooltip={t('common.visibilityAuthorization.title')}
+                onVisibilityClick={canManageVisibility
+                  ? () => setVisibilityDialogOpen(true)
+                  : undefined}
+              />
               <div className="flex items-center gap-2">
                 {meta.description ? (
                   <p className="text-sm text-muted-foreground leading-relaxed max-w-2xl">{meta.description}</p>
@@ -1554,6 +1594,13 @@ export default function PromptDetailPage() {
           onSave={handleSaveLabels}
         />
       )}
+
+      <VisibilityAuthorizationDialog
+        open={visibilityDialogOpen}
+        onOpenChange={setVisibilityDialogOpen}
+        {...visibilityTarget}
+        onSuccess={loadGovernance}
+      />
     </div>
   );
 }

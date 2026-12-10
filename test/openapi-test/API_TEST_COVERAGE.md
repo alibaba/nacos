@@ -133,7 +133,7 @@ liveness probe available, and verifies that requests to the independent ARD
 port cannot inherit a Nacos authorization header. The guard complements rather
 than replaces the functional scenario rows. The live
 [authorization operation registry](AUTHORIZATION_OPERATION_COVERAGE.md) maps all
-395 production `@Secured` methods in 57 Controllers to direct tests or reviewed
+397 production `@Secured` methods in 57 Controllers to direct tests or reviewed
 parser/resource-equivalence groups and is checked against source by
 `ModuleAuthorizationITCase`.
 
@@ -530,17 +530,23 @@ run in both merged and independent Console deployments; independent mode additio
 that the Console-to-Server Maintainer call uses the configured server identity for the internal
 delegation instead of applying the target Admin API's unrelated resource permission.
 
-Agent/MCP visibility coverage: the existing Agent Admin, Agent Console and MCP rows include independent scope updates and default PUBLIC creation. `AiResourceVisibilityOpenApiITCase` strengthens those rows with auth-enabled non-owner READ/WRITE and explicit grant/revoke tests; it does not add a new counted API surface. Default creation tests do not grant explicit visibility to their readers. Auth-disabled runs cannot validate isolation. Existing unrelated coverage gaps remain unchanged.
+Agent/MCP/Prompt visibility coverage: the existing Agent Admin, Agent Console, MCP and Prompt
+rows include independent scope updates. `AiResourceVisibilityOpenApiITCase` strengthens those
+rows with auth-enabled non-owner READ/WRITE, explicit grant/revoke, denied scope updates that
+leave the stored scope unchanged, and runtime reads; it does not add a new counted API surface.
+Default creation tests do not grant explicit visibility to their readers. Auth-disabled runs
+cannot validate isolation. Existing unrelated coverage gaps remain unchanged.
 
 `AiVisibilityAccountMatrixOpenApiITCase` adds a cross-cutting
 [account/scope matrix](AI_VISIBILITY_ACCOUNT_MATRIX.md) over the existing five AI resource
 surfaces. This diagnostic suite requires `nacos.test.visibility.matrix.enabled=true` and is
 not counted as passing coverage when disabled in ordinary CI. It separates ordinary API
 permission from explicit visibility grants and records
-anonymous-disabled/enabled outcomes for detail, list/count/pages, search, labels and deletion.
-PUBLIC Prompt fixtures are blocked by the current HTTP contract. Failed scenarios remain
-failures, and unexecuted lifecycle or Console combinations are not marked covered. Existing
-surface counts, classifications and strict/effective coverage totals remain unchanged.
+anonymous-disabled/enabled outcomes for detail, list/count/pages, search, labels, scope
+transitions and deletion. PUBLIC Prompt fixtures use the Prompt scope API and are no longer
+blocked. Failed scenarios remain failures, and unexecuted lifecycle or Console combinations
+are not marked covered. Existing surface counts, classifications and strict/effective coverage
+totals remain unchanged.
 
 The [2026-10-28 execution](AI_VISIBILITY_ACCOUNT_MATRIX_RESULTS.md) recorded 59 passing,
 4 failing and 7 blocked account combinations. PRIVATE MCP Client Search failed for four
@@ -548,9 +554,10 @@ authorized identities; Agent draft creation returned intermittent 500 responses 
 successful focused reruns. These findings are retained rather than counted as passing coverage.
 An explicitly authorized offline Derby fixture experiment then passed all seven PUBLIC Prompt
 combinations and 43 checks, bringing the combined matrix to 66 passing and four failing rows.
-This manual fixture coverage does not remove the ordinary IT's PUBLIC Prompt preparation gap.
-Its administrator grant-revocation cleanup returned 403; isolated leftover grants/roles were
-removed and verified separately, with the cleanup exception retained in the execution report.
+That fixture experiment has been superseded by the Prompt scope HTTP API; the matrix now
+prepares PUBLIC Prompt through the supported contract. Its administrator grant-revocation
+cleanup returned 403; isolated leftover grants/roles were removed and verified separately,
+with the cleanup exception retained in the execution report.
 
 Skill frontmatter (#15345) is covered on Admin and Console lists through draft
 creation/update, draft deletion, publish and version online/offline transitions.
