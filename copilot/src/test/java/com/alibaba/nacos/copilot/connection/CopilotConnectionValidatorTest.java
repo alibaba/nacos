@@ -16,61 +16,25 @@
 
 package com.alibaba.nacos.copilot.connection;
 
-import io.agentscope.core.model.Model;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
-
-import java.net.InetAddress;
-import java.net.UnknownHostException;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.lenient;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
 
 /**
  * Test for CopilotConnectionValidator.
  *
  * @author nacos
  */
-@ExtendWith(MockitoExtension.class)
 class CopilotConnectionValidatorTest {
     
-    @Mock
-    private CopilotModelResolver modelResolver;
-    
-    private final AtomicReference<String> allowlist = new AtomicReference<>("");
-    
-    private InetAddress[] resolvedAddresses;
-    
-    private UnknownHostException resolveFailure;
-    
-    private CopilotConnectionValidator validator;
-    
-    @BeforeEach
-    void setUp() {
-        lenient().when(modelResolver.canResolve(any())).thenReturn(true);
-        validator = new CopilotConnectionValidator(modelResolver, allowlist::get, host -> {
-            if (resolveFailure != null) {
-                throw resolveFailure;
-            }
-            return resolvedAddresses;
-        });
-    }
+    private final CopilotConnectionValidator validator = new CopilotConnectionValidator();
     
     @Test
-    void testMissingProviderIdIsUnavailable() {
+    void testMissingProviderIdIsInvalid() {
         CopilotModelConnection connection = CopilotModelConnection.builder()
             .name("broken")
             .model("qwen-max")
@@ -78,12 +42,12 @@ class CopilotConnectionValidatorTest {
         
         CopilotModelConnection validated = validator.validate(connection);
         
-        assertFalse(validated.isAvailable());
-        assertTrue(validated.getUnavailableReason().contains("providerId"));
+        assertFalse(validated.isConfigValid());
+        assertTrue(validated.getInvalidReason().contains("providerId"));
     }
     
     @Test
-    void testMissingModelIsUnavailable() {
+    void testMissingModelIsInvalid() {
         CopilotModelConnection connection = CopilotModelConnection.builder()
             .name("broken")
             .providerId("dashscope")
@@ -91,12 +55,12 @@ class CopilotConnectionValidatorTest {
         
         CopilotModelConnection validated = validator.validate(connection);
         
-        assertFalse(validated.isAvailable());
-        assertTrue(validated.getUnavailableReason().contains("model"));
+        assertFalse(validated.isConfigValid());
+        assertTrue(validated.getInvalidReason().contains("model"));
     }
     
     @Test
-    void testLegacyConnectionWithoutApiKeyIsUnavailable() {
+    void testLegacyConnectionWithoutApiKeyIsAValidDeclaration() {
         CopilotModelConnection connection = CopilotModelConnection.builder()
             .name("legacy")
             .providerId("dashscope")
@@ -106,30 +70,27 @@ class CopilotConnectionValidatorTest {
         
         CopilotModelConnection validated = validator.validate(connection);
         
-        assertFalse(validated.isAvailable());
-        assertTrue(validated.getUnavailableReason().contains("apiKey"));
-        verify(modelResolver, never()).resolve(any());
+        assertTrue(validated.isConfigValid());
+        assertNull(validated.getInvalidReason());
     }
     
     @Test
-    void testDeploymentConnectionWithoutApiKeyIsProbed() {
-        when(modelResolver.resolve(any())).thenReturn(mock(Model.class));
+    void testDisabledConnectionIsAValidDeclaration() {
         CopilotModelConnection connection = CopilotModelConnection.builder()
-            .name("local-ollama")
-            .providerId("ollama")
-            .model("qwen2.5")
+            .name("prod-qwen")
+            .providerId("dashscope")
+            .model("qwen-max")
+            .enabled(false)
             .source(ConnectionSource.DEPLOYMENT)
             .build();
         
         CopilotModelConnection validated = validator.validate(connection);
         
-        assertTrue(validated.isAvailable());
-        assertNull(validated.getUnavailableReason());
-        verify(modelResolver).resolve(connection);
+        assertTrue(validated.isConfigValid());
     }
     
     @Test
-    void testExplicitlyClearedDeploymentApiKeyIsUnavailableWithoutProbe() {
+    void testExplicitlyClearedDeploymentApiKeyIsAValidDeclaration() {
         CopilotModelConnection connection = CopilotModelConnection.builder()
             .name("prod-qwen")
             .providerId("dashscope")
@@ -140,140 +101,74 @@ class CopilotConnectionValidatorTest {
         
         CopilotModelConnection validated = validator.validate(connection);
         
-        assertFalse(validated.isAvailable());
-        assertEquals("apiKey is explicitly cleared", validated.getUnavailableReason());
-        verifyNoInteractions(modelResolver);
+        assertTrue(validated.isConfigValid());
     }
     
     @Test
-    void testPreMarkedUnavailableConnectionKeepsItsReason() {
+    void testUnresolvableProviderIsAValidDeclaration() {
+        CopilotModelConnection connection = CopilotModelConnection.builder()
+            .name("prod-openai")
+            .providerId("openai")
+            .model("gpt-4")
+            .apiKey("key")
+            .source(ConnectionSource.DEPLOYMENT)
+            .build();
+        
+        CopilotModelConnection validated = validator.validate(connection);
+        
+        assertTrue(validated.isConfigValid());
+    }
+    
+    @Test
+    void testPreMarkedInvalidConnectionKeepsItsReason() {
         CopilotModelConnection connection = CopilotModelConnection.builder()
             .name("broken")
             .source(ConnectionSource.DEPLOYMENT)
             .priority(10)
-            .available(false)
-            .unavailableReason("invalid declaration: stream must be a boolean")
+            .configValid(false)
+            .invalidReason("invalid declaration: stream must be a boolean")
             .build();
         
         CopilotModelConnection validated = validator.validate(connection);
         
-        assertFalse(validated.isAvailable());
-        assertEquals("invalid declaration: stream must be a boolean",
-            validated.getUnavailableReason());
-        verifyNoInteractions(modelResolver);
+        assertSame(connection, validated);
+        assertFalse(validated.isConfigValid());
+        assertEquals("invalid declaration: stream must be a boolean", validated.getInvalidReason());
     }
     
     @Test
-    void testUnresolvableProviderIsUnavailableWithoutProbe() {
-        when(modelResolver.canResolve(any())).thenReturn(false);
-        CopilotModelConnection connection = CopilotModelConnection.builder()
-            .name("prod-openai")
-            .providerId("openai")
-            .model("gpt-4")
-            .apiKey("key")
-            .source(ConnectionSource.DEPLOYMENT)
-            .build();
+    void testHttpBaseUrlIsAValidDeclaration() {
+        CopilotModelConnection validated = validator.validate(
+            deploymentConnection("http://llm.example.com"));
         
-        CopilotModelConnection validated = validator.validate(connection);
-        
-        assertFalse(validated.isAvailable());
-        assertTrue(validated.getUnavailableReason().contains("openai:gpt-4"));
-        verify(modelResolver, never()).resolve(any());
+        assertTrue(validated.isConfigValid());
+        assertNull(validated.getInvalidReason());
     }
     
     @Test
-    void testResolveFailureReasonIsPreserved() {
-        when(modelResolver.resolve(any()))
-            .thenThrow(new IllegalArgumentException("No provider for openai:gpt-4"));
-        CopilotModelConnection connection = CopilotModelConnection.builder()
-            .name("prod-openai")
-            .providerId("openai")
-            .model("gpt-4")
-            .apiKey("key")
-            .source(ConnectionSource.DEPLOYMENT)
-            .build();
+    void testHttpsBaseUrlIsAValidDeclaration() {
+        CopilotModelConnection validated = validator.validate(
+            deploymentConnection("https://llm.example.com/v1"));
         
-        CopilotModelConnection validated = validator.validate(connection);
-        
-        assertFalse(validated.isAvailable());
-        assertEquals("No provider for openai:gpt-4", validated.getUnavailableReason());
+        assertTrue(validated.isConfigValid());
     }
     
     @Test
-    void testExplicitHttpBaseUrlIsRejected() throws UnknownHostException {
-        resolvedAddresses = new InetAddress[] {InetAddress.getByName("8.8.8.8")};
-        CopilotModelConnection connection = deploymentConnection("http://example.com");
+    void testMalformedBaseUrlIsInvalid() {
+        CopilotModelConnection validated = validator.validate(
+            deploymentConnection("not a url"));
         
-        CopilotModelConnection validated = validator.validate(connection);
-        
-        assertFalse(validated.isAvailable());
-        assertTrue(validated.getUnavailableReason().contains("https"));
+        assertFalse(validated.isConfigValid());
+        assertTrue(validated.getInvalidReason().contains("valid URI"));
     }
     
     @Test
-    void testAllowlistedHostMayUseHttp() throws UnknownHostException {
-        allowlist.set("example.com");
-        resolvedAddresses = new InetAddress[] {InetAddress.getByName("10.0.0.5")};
-        when(modelResolver.resolve(any())).thenReturn(mock(Model.class));
-        CopilotModelConnection connection = deploymentConnection("http://llm.example.com");
+    void testBaseUrlWithoutSchemeIsInvalid() {
+        CopilotModelConnection validated = validator.validate(
+            deploymentConnection("llm.example.com/v1"));
         
-        CopilotModelConnection validated = validator.validate(connection);
-        
-        assertTrue(validated.isAvailable());
-    }
-    
-    @Test
-    void testPrivateHostIsRejected() throws UnknownHostException {
-        resolvedAddresses = new InetAddress[] {InetAddress.getByName("10.0.0.5")};
-        CopilotModelConnection connection = deploymentConnection("https://llm.example.com");
-        
-        CopilotModelConnection validated = validator.validate(connection);
-        
-        assertFalse(validated.isAvailable());
-        assertTrue(validated.getUnavailableReason().contains("private or local"));
-    }
-    
-    @Test
-    void testLoopbackHostIsRejected() throws UnknownHostException {
-        resolvedAddresses = new InetAddress[] {InetAddress.getLoopbackAddress()};
-        CopilotModelConnection connection = deploymentConnection("https://llm.example.com");
-        
-        CopilotModelConnection validated = validator.validate(connection);
-        
-        assertFalse(validated.isAvailable());
-        assertTrue(validated.getUnavailableReason().contains("private or local"));
-    }
-    
-    @Test
-    void testInvalidBaseUrlIsRejected() {
-        CopilotModelConnection connection = deploymentConnection("not a url");
-        
-        CopilotModelConnection validated = validator.validate(connection);
-        
-        assertFalse(validated.isAvailable());
-        assertTrue(validated.getUnavailableReason().contains("valid URI"));
-    }
-    
-    @Test
-    void testUnresolvableHostIsRejected() {
-        resolveFailure = new UnknownHostException("llm.example.com");
-        CopilotModelConnection connection = deploymentConnection("https://llm.example.com");
-        
-        CopilotModelConnection validated = validator.validate(connection);
-        
-        assertFalse(validated.isAvailable());
-        assertTrue(validated.getUnavailableReason().contains("can not be resolved"));
-    }
-    
-    @Test
-    void testPublicHttpsHostIsAvailable() throws UnknownHostException {
-        resolvedAddresses = new InetAddress[] {InetAddress.getByName("8.8.8.8")};
-        when(modelResolver.resolve(any())).thenReturn(mock(Model.class));
-        CopilotModelConnection connection = deploymentConnection("https://llm.example.com");
-        
-        CopilotModelConnection validated = validator.validate(connection);
-        
-        assertTrue(validated.isAvailable());
+        assertFalse(validated.isConfigValid());
+        assertTrue(validated.getInvalidReason().contains("scheme"));
     }
     
     private CopilotModelConnection deploymentConnection(String baseUrl) {

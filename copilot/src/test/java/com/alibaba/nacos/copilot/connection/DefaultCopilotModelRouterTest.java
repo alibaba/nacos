@@ -36,8 +36,8 @@ class DefaultCopilotModelRouterTest {
     @Test
     void testSelectedConnectionWins() {
         ConnectionTable table = table(
-            deployment("prod-qwen", true, true),
-            legacy("legacy", true, true));
+            deployment("prod-qwen", true, true, "deployment-key"),
+            legacy("legacy", true, true, "legacy-key"));
         
         CopilotModelConnection selected = router.route(table, "LEGACY");
         
@@ -47,8 +47,8 @@ class DefaultCopilotModelRouterTest {
     @Test
     void testSelectedConnectionIgnoresCaseAndSpaces() {
         ConnectionTable table = table(
-            deployment("prod-qwen", true, true),
-            legacy("legacy", true, true));
+            deployment("prod-qwen", true, true, "deployment-key"),
+            legacy("legacy", true, true, "legacy-key"));
         
         CopilotModelConnection selected = router.route(table, "  PROD-QWEN ");
         
@@ -56,10 +56,10 @@ class DefaultCopilotModelRouterTest {
     }
     
     @Test
-    void testUnavailableSelectionFallsBackToDeployment() {
+    void testDisabledSelectionFallsBackToDeployment() {
         ConnectionTable table = table(
-            deployment("prod-qwen", true, true),
-            legacy("legacy", false, true));
+            deployment("prod-qwen", true, true, "deployment-key"),
+            legacy("legacy", false, true, "legacy-key"));
         
         CopilotModelConnection selected = router.route(table, "legacy");
         
@@ -69,8 +69,8 @@ class DefaultCopilotModelRouterTest {
     @Test
     void testPrefersDeploymentOverLegacy() {
         ConnectionTable table = table(
-            legacy("legacy", true, true),
-            deployment("prod-qwen", true, true));
+            legacy("legacy", true, true, "legacy-key"),
+            deployment("prod-qwen", true, true, "deployment-key"));
         
         CopilotModelConnection selected = router.route(table, null);
         
@@ -80,8 +80,8 @@ class DefaultCopilotModelRouterTest {
     @Test
     void testFallsBackToLegacy() {
         ConnectionTable table = table(
-            deployment("prod-qwen", false, true),
-            legacy("legacy", true, true));
+            deployment("prod-qwen", false, true, "deployment-key"),
+            legacy("legacy", true, true, "legacy-key"));
         
         CopilotModelConnection selected = router.route(table, null);
         
@@ -89,21 +89,51 @@ class DefaultCopilotModelRouterTest {
     }
     
     @Test
-    void testSkipsUnavailableConnections() {
+    void testSkipsInvalidConnections() {
         ConnectionTable table = table(
-            deployment("unavailable", true, false),
-            deployment("prod-qwen", true, true));
+            deployment("invalid", true, false, "deployment-key"),
+            deployment("prod-qwen", true, true, "deployment-key"));
         
-        CopilotModelConnection selected = router.route(table, "unavailable");
+        CopilotModelConnection selected = router.route(table, "invalid");
         
         assertEquals("prodqwen", selected.getName());
     }
     
     @Test
-    void testReturnsNullWhenNothingIsSelectable() {
+    void testDeploymentWithoutDeclaredCredentialFallsBackToProviderEnvironment() {
+        ConnectionTable table = table(deployment("prod-qwen", true, true, null));
+        
+        assertEquals("prodqwen", router.route(table, null).getName());
+    }
+    
+    @Test
+    void testDeploymentWithClearedCredentialIsNotRunnable() {
         ConnectionTable table = table(
-            deployment("disabled", false, true),
-            legacy("broken", true, false));
+            deployment("prod-qwen", true, true, ""),
+            legacy("legacy", true, true, "legacy-key"));
+        
+        CopilotModelConnection selected = router.route(table, "prod-qwen");
+        
+        assertEquals("legacy", selected.getName());
+    }
+    
+    @Test
+    void testLegacyWithoutCredentialIsNotRunnable() {
+        ConnectionTable table = table(
+            legacy("legacy", true, true, null),
+            legacy("configured", true, true, "legacy-key"));
+        
+        CopilotModelConnection selected = router.route(table, "legacy");
+        
+        assertEquals("configured", selected.getName());
+    }
+    
+    @Test
+    void testReturnsNullWhenNothingIsRunnable() {
+        ConnectionTable table = table(
+            deployment("disabled", false, true, "deployment-key"),
+            legacy("broken", true, false, "legacy-key"),
+            legacy("credential-less", true, true, null));
         
         assertNull(router.route(table, "broken"));
     }
@@ -118,7 +148,8 @@ class DefaultCopilotModelRouterTest {
         return new ConnectionTable(list);
     }
     
-    private CopilotModelConnection deployment(String name, boolean enabled, boolean available) {
+    private CopilotModelConnection deployment(String name, boolean enabled, boolean configValid,
+        String apiKey) {
         return CopilotModelConnection.builder()
             .name(name)
             .providerId("dashscope")
@@ -126,11 +157,13 @@ class DefaultCopilotModelRouterTest {
             .source(ConnectionSource.DEPLOYMENT)
             .priority(DeploymentConfigProviderReader.ORDER)
             .enabled(enabled)
-            .available(available)
+            .configValid(configValid)
+            .apiKey(apiKey)
             .build();
     }
     
-    private CopilotModelConnection legacy(String name, boolean enabled, boolean available) {
+    private CopilotModelConnection legacy(String name, boolean enabled, boolean configValid,
+        String apiKey) {
         return CopilotModelConnection.builder()
             .name(name)
             .providerId("dashscope")
@@ -138,7 +171,8 @@ class DefaultCopilotModelRouterTest {
             .source(ConnectionSource.LEGACY)
             .priority(100)
             .enabled(enabled)
-            .available(available)
+            .configValid(configValid)
+            .apiKey(apiKey)
             .build();
     }
 }

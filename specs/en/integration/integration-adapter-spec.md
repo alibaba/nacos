@@ -210,7 +210,7 @@ deployment `enabled` declaration must be a valid Boolean; an invalid or blank
 value fails a runtime refresh and keeps the previous snapshot instead of
 inheriting a lower source. At startup the same value is logged and Copilot
 starts with its empty, disabled snapshot instead of aborting the server. A deployment connection whose declaration fails to bind is still
-published as an unavailable deployment connection with its binding diagnostic,
+published as a deployment connection with `configValid=false` and its binding diagnostic,
 so it replaces a same-named lower-source connection instead of dropping the
 declaration and letting the old value return. The stored document is read as
 raw JSON, so a field it does not contain is not confused with a field it clears,
@@ -221,8 +221,11 @@ in one snapshot.
 
 Upgrade impact: blank deployment placeholders now clear values rather than
 inherit stored values. The legacy credential priority is now deployment, stored,
-then environment, instead of environment first. Review existing placeholders
-and credentials before upgrading.
+then environment, instead of environment first. The console configuration API
+replaces `available`/`unavailableReason` with `configValid`/`invalidReason`, and
+save-time selection checks no longer require a connection to be enabled or
+usable. Review existing placeholders, credentials, console clients, and custom
+integrations before upgrading.
 
 `nacos.copilot.selectedConnection` follows the same three-state rule: a blank
 deployment value now clears the selection so routing uses `Automatic`, instead
@@ -278,22 +281,43 @@ Model connection rules:
   connection with the same name; for any reader that still returns duplicate connections
   the aggregator keeps the first one and reports it.
 - Selection order is the connection named by
-  `nacos.copilot.selectedConnection`, then the first available deployment
-  connection, then the first available `legacy` connection. Connections are
-  ordered by priority and then by name, so ties within a source resolve
-  deterministically.
-- Every connection is validated at load time: `providerId` and `model` are
-  required; the `legacy` credential order is deployment, stored, then
-  `COPILOT_API_KEY`. An explicit clear at the highest declaring source blocks
-  every lower source; a stored clear cannot erase a deployment credential.
-  A cleared credential makes the connection unavailable instead of
-  leaving the provider's own environment fallback in charge; the provider
-  prefix is checked with `canResolve` before a `resolve` probe reports
-  construction errors; an explicit `baseUrl` must use https and resolve to a
-  public address unless its host matches `nacos.copilot.base-url.allowlist`.
-- A connection that fails validation is only marked unavailable with its
-  diagnostic reason; other connections keep serving. Upstream provider
-  diagnostics are preserved verbatim rather than replaced by a generic error.
+  `nacos.copilot.selectedConnection`, then the first runnable deployment
+  connection, then the first runnable `legacy` connection. Runnability is
+  decided at call time from the current snapshot, not at refresh or save.
+  Connections are ordered by priority and then by name, so ties within a source
+  resolve deterministically. A fallback is never written back to the stored
+  selection, and a failed request is not retried on another connection.
+- Every connection declaration is checked at load and refresh time without DNS
+  lookups or provider probing: `providerId` and `model` are required, and a
+  declared `baseUrl` must be a syntactically valid URI with a scheme and host.
+  The `legacy` credential order is deployment, stored, then `COPILOT_API_KEY`.
+  An explicit clear at the highest declaring source blocks every lower source;
+  a stored clear cannot erase a deployment credential. A declaration that fails
+  these checks is marked `configValid=false` with its `invalidReason`; other
+  connections keep serving.
+- Disabled connections, connections without a credential, and connections whose
+  provider or client cannot be constructed remain `configValid=true`: those are
+  call-time conditions, not declaration violations. A cleared credential blocks
+  the provider's own environment fallback, and a call that still lacks its
+  required credential fails explicitly instead of restoring an environment
+  value.
+- At call time the router takes the selected connection when it can run,
+  otherwise the first runnable enabled deployment connection, then the first
+  runnable `legacy` connection. Provider resolution, client construction, and
+  credential presence are checked there, so saving never waits on a provider.
+- Outbound address restriction is enforced in the call path: the final request
+  target, including a provider default or environment endpoint, redirects, and
+  DNS changes, must use https and resolve to a public address unless its host
+  matches `nacos.copilot.base-url.allowlist`. The target is checked before the
+  connection is opened and again for redirect hops; numeric and legacy IPv4
+  literal forms count as addresses, not names. Outbound requests do not use an
+  HTTP proxy, so the guarded resolution is authoritative. The provider boundary
+  is described in the implementation change.
+- Call failures log the connection name, stage, and a sanitized reason. Logs,
+  traces, diagnostics, and stream payloads never contain credentials or raw
+  upstream responses; the console reports only "unavailable" or "request
+  failed". This iteration adds only basic protection so external calls cannot
+  block the service; finer concurrency and stability work is out of scope.
 - When the effective `enabled` flag is false, Copilot rejects new requests, so
   routing reports no active connection while the connection table stays
   available for management.
@@ -337,9 +361,9 @@ Configuration refresh rules:
   configuration file changes; Copilot subscribes and re-binds
   `nacos.copilot.*`, so the connection table, `selectedConnection`, `enabled`,
   and the other deployment fields all apply.
-- A `selectedConnection` that is missing, disabled, or unavailable falls back
-  to the default selection order and is reported with a warning on the
-  refresh.
+- A `selectedConnection` that does not resolve to a runnable connection falls
+  back at call time and is reported with a warning. Refresh itself only re-binds
+  declarations and does not look up DNS or construct provider clients.
 - A pure console deployment does not watch the configuration file and requires
   a restart.
 - Keys removed while the process runs are not visible to a refresh and require a
@@ -356,9 +380,14 @@ Console configuration API rules:
   not a cached deployment value or connection usability; an uninitialized
   snapshot reports disabled. Each connection
   exposes `name`, `providerId`, `displayName`, `model`, `source`, `enabled`,
-  `available`, `unavailableReason`, `apiKeyConfigured`, and `actualSource`; the
-  stored api key is returned masked. Missing editable fields use built-in form
-  defaults, not deployment values; merely loading these defaults does not persist
+  `configValid`, `invalidReason`, `apiKeyConfigured`, and `actualSource`. The
+  `configValid` flag reports only whether the declaration satisfies the
+  contract; it does not mean the remote side was verified reachable. A disabled
+  connection, a missing or cleared credential, or an unreachable provider does
+  not make the declaration invalid, and `invalidReason` is present only when
+  `configValid` is false. The stored api key is returned masked. Missing editable
+  fields use built-in form defaults, not deployment values; merely loading these
+  defaults does not persist
   them. Explicit stored nulls remain cleared. Neither the credential nor the value
   behind `actualSource` appears in the connection metadata. `actualSource` is
   `ENVIRONMENT` when the `legacy` connection resolved its key from
@@ -404,27 +433,23 @@ Console configuration API rules:
 - `selectedConnection` is validated and canonicalized before it is stored; an empty
   value persists a JSON `null` clear declaration for `Automatic`, retained through
   unrelated saves. Routing uses the default order unless deployment declares a
-  selection. A non-empty value must have valid ID syntax and name an existing,
-  enabled, and available connection: its canonical ID is stored. Invalid syntax,
-  missing, disabled, or unavailable connections are rejected with HTTP 400 instead
-  of being saved. GET canonicalizes the stored selection for its response without
-  rewriting the document; unrelated patches preserve the original stored declaration.
-- Selection validation reads the connection table of the last applied refresh, so
-  the check itself performs no provider probe or DNS lookup. The refresh
-  triggered by the published configuration still runs synchronously on the
-  request thread before the response, and connection validation during that
-  refresh can resolve an explicit `baseUrl`; the save request as a whole is
-  therefore not free of availability-check I/O. It also waits for Studio
-  initialization when applicable. A request that both adds a
-  credential and selects the `legacy` connection is rejected until the
-  credential is saved and a refresh marks that connection usable, so the
-  console submits these as two requests. Clearing a credential together with
-  the same selection remains a valid configuration update and takes effect on
-  the following refresh. A save returns after the refresh triggered by the
-  published configuration, so `GET` reports the resulting table; there is no
-  pending-validation state. Asynchronous save/validation and a `configValid`
-  migration remain deferred to Step5; `available` and `unavailableReason` remain
-  the current API contract.
+  selection. A non-empty value must have valid ID syntax and name an existing
+  connection: its canonical ID is stored. Invalid syntax or a connection that is
+  not declared is rejected with HTTP 400. A disabled, unusable, or
+  credential-less connection is accepted; its usage consequence is reported at
+  call time. Adding a credential and selecting `legacy` in the same request is a
+  valid update and takes effect on the snapshot published by that save. GET
+  canonicalizes the stored selection for its response without rewriting the
+  document; unrelated patches preserve the original stored declaration.
+- Selection validation reads the connection table of the last applied refresh; it
+  does not contact any provider or resolve DNS. Saving performs no DNS lookup,
+  client construction, provider probe, or Studio wait. The order is validate →
+  persist → resolve declarations → atomically publish the snapshot → return
+  success; resolving declarations applies only the three-state rules and the
+  contract checks, without external I/O. `GET` reports the published table, so
+  there is no pending-validation state. `configValid`/`invalidReason` replace
+  `available`/`unavailableReason` in the same release; console UI, API clients,
+  and integrations must update together.
 - An unreadable or invalid stored JSON object returns HTTP 503 / `SERVER_ERROR`
   on reads and rejects saves before writing, without credential details or
   fabricated defaults. JSON followed by trailing content is invalid.
@@ -442,6 +467,11 @@ Console configuration API rules:
   sanitized reason category (deployment binding failure, invalid configuration
   state, or other refresh failure), never the raw exception message or configured
   values; the node keeps the previous snapshot until another refresh.
+- AgentScope Studio initialization is independent and asynchronous; a deadline
+  covers its actual I/O. A slow or failing Studio does not block saving or model
+  calls. After the configuration is replaced or cleared, a late initialization
+  must not activate the superseded configuration or leave reporting behavior
+  tied to it.
 - The stored api key and model remain editable as deprecated migration fields,
   including when no runtime `LEGACY` connection exists. New deployments should
   declare `nacos.copilot.connections.*`.
@@ -461,6 +491,12 @@ Rules:
 - API keys and model credentials must not be exposed through trace, metrics,
   server state, or assistant stream payloads. Credential management responses
   must remain Console API operations with explicit read/write authorization.
+- Saving accepts any declaration that satisfies the type, structure, and
+  required-field and declaration/reference rules. Disabled state, missing
+  credentials, and actual reachability are call-time concerns; administrators
+  own the chosen values and their consequences.
+- Proactive probing, health caches, revisions, retries, failover, extra
+  concurrency limits, and extra source types are out of scope for this step.
 
 ## 9. Boundary With AI Registry Adaptor
 

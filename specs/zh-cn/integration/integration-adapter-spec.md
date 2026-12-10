@@ -160,13 +160,16 @@ registry、skills.sh 或其他 AI Registry 协议兼容面。
 并阻断所有更低来源。`false` 与 `0` 是实值，类型与必填校验仍然保留。全局 `enabled` 的部署
 声明必须是合法 Boolean；非法或空白值会使运行时刷新失败并保留上一快照，而不是继承更低来源。
 冷启动遇到该值时记录日志并以空快照（禁用）启动，不阻断服务启动。
-部署连接声明绑定失败时，该连接仍以不可用的部署连接发布并保留绑定诊断，从而替换同名的更低
+部署连接声明绑定失败时，该连接仍以 `configValid=false` 的部署连接发布并保留绑定诊断，
+从而替换同名的更低
 来源连接，而不是丢弃声明后让旧值重新出现。已存文档按原始 JSON 读取，因此"未包含该字段"
 与"显式清除该字段"可以区分；清除也不通过丢掉声明来表达，否则旧值会重新出现。已存 JSON
 `null` 清除声明在保存其他字段时仍会保留。设置、连接表及其来源一次发布到同一快照。
 
 升级影响：部署配置中的空白占位值现在表示清除，不再继承已存值；旧连接凭据优先级改为部署、
-已存、环境变量，不再是环境变量优先。升级前请检查已有占位值与凭据。
+已存、环境变量，不再是环境变量优先。控制台配置 API 以 `configValid`/`invalidReason` 取代
+`available`/`unavailableReason`，保存时的选择校验也不再要求连接已启用或可用。升级前请检查
+已有占位值、凭据、控制台客户端及自定义集成。
 
 `nacos.copilot.selectedConnection` 遵循同一三态规则：部署侧空值现在表示清除，路由使用
 `Automatic`，而不再像上一版本那样让已存选择继续生效。连接表按来源独立合并：部署侧连接以完整
@@ -203,17 +206,29 @@ registry、skills.sh 或其他 AI Registry 协议兼容面。
   纯环境变量声明；不承诺自动探测、路径拼接或拼写纠错。
 - 连接按来源合并：部署侧连接替换同名的旧配置连接；聚合器对任一 reader 返回的重复连接
   保留第一个并告警。
-- 选择顺序为：`nacos.copilot.selectedConnection` 指定的连接、第一个可用部署侧连接、
-  第一个可用 `legacy` 连接。连接先按优先级、再按连接名排序，因此同一来源内的并列顺序是
-  确定的。
-- 加载期校验每个连接：`providerId` 与 `model` 必填；`legacy` 凭据按部署、已存、
-  `COPILOT_API_KEY` 的顺序解析。最高声明层的显式清除阻断所有更低来源；已存清除不能抹掉
-  部署凭据。清除凭据后该连接不可用，而不是把凭据交给 provider 自己的环境变量
-  兜底；先确认 classpath 上存在对应 provider
-  （`canResolve`），再用 `resolve` 探测构造错误；显式设置的 `baseUrl` 必须为 https 且解析
-  到公网地址，除非其 host 命中 `nacos.copilot.base-url.allowlist`。
-- 校验失败的连接只标记为不可用并保留诊断原因，不影响其他连接继续服务；上游 provider
-  的诊断信息按原样保留，不得替换为通用错误。
+- 选择顺序为：`nacos.copilot.selectedConnection` 指定的连接、第一个可运行的部署侧连接、
+  第一个可运行的 `legacy` 连接。是否可运行在调用时基于当前快照判断，而不是在刷新或保存时
+  判断。连接先按优先级、再按连接名排序，因此同一来源内的并列顺序是确定的。回退结果不会
+  写回已存选择，请求失败也不会自动换连接重试。
+- 加载与刷新时只校验连接声明，不做 DNS 查询或 provider 探测：`providerId` 与 `model`
+  必填，声明的 `baseUrl` 必须是含 scheme 与 host 的合法 URI。`legacy` 凭据按部署、已存、
+  `COPILOT_API_KEY` 的顺序解析；最高声明层的显式清除阻断所有更低来源，已存清除不能抹掉
+  部署凭据。声明校验失败的连接标记为 `configValid=false` 并保留 `invalidReason`，不影响
+  其他连接继续服务。
+- 被禁用的连接、没有凭据的连接，以及 provider 或客户端无法构造的连接仍为
+  `configValid=true`：这些是调用时条件，不是声明违约。清除凭据会阻断 provider 自己的环境
+  变量兜底；调用时仍缺少必需凭据则明确失败，而不是恢复环境变量值。
+- 调用时按当前快照选择：能运行时使用选中连接，否则使用第一个可运行的已启用部署侧连接，
+  再否则使用第一个可运行的 `legacy` 连接。provider 解析、客户端构造和凭据存在性检查都在
+  调用时进行，因此保存不会等待 provider。
+- 出站地址限制在实际调用路径执行：最终请求目标（包括 provider 默认端点或环境变量端点）、
+  重定向及 DNS 变化都必须使用 https 且解析到公网地址，除非其 host 命中
+  `nacos.copilot.base-url.allowlist`。目标在建立连接之前检查，并对重定向跳转再次检查；
+  数字及旧式 IPv4 字面量按地址而非域名处理。出站请求不使用 HTTP 代理，因此由受控解析
+  结果负责。provider 边界在实现变更中说明。
+- 调用失败日志记录连接名、阶段与脱敏原因。日志、trace、诊断及流式 payload 不包含凭据或
+  上游原始响应；页面只提示"不可用"或"请求失败"。本轮只做基本防护，避免外部调用阻塞服务；
+  更细的并发与稳定性工作不在本轮范围。
 - 生效的 `enabled` 为 false 时 Copilot 拒绝新请求，因此路由不返回活动连接，但连接表
   仍保留供管理查看。
 - 连接字段只在运行时从部署配置读取；通过通用配置接口写入 `copilot-config.json` 的同名字段
@@ -248,8 +263,8 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
 
 - merged 部署在配置文件变化时发布 `ServerConfigChangeEvent`，Copilot 订阅该事件并重新绑定
   `nacos.copilot.*`，连接表、`selectedConnection`、`enabled` 等部署配置一并生效。
-- `selectedConnection` 指定的连接不存在、被禁用或不可用时，路由回退到默认选择顺序，并在
-  刷新时输出告警。
+- `selectedConnection` 无法解析到可运行连接时，路由在调用时回退到默认选择顺序并输出告警。
+  刷新本身只重新绑定声明，不做 DNS 查询或客户端构造。
 - 纯控制台部署不监听配置文件，必须重启生效。
 - 运行中删除的配置键不会在刷新时消失，需要重启；环境变量不会触发热更新。
 
@@ -261,9 +276,11 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
   `activeConnection`（Copilot 被禁用或没有可用连接时为 `null`）。Server state 中的
   `copilot_enabled` 反映当前运行时快照的开关，而不是缓存的部署值或连接可用性；未初始化快照
   报告禁用。每个连接只暴露 `name`、`providerId`、`displayName`、`model`、
-  `source`、`enabled`、`available`、`unavailableReason`、`apiKeyConfigured` 和
-  `actualSource`；已保存的 apiKey 以掩码返回。缺失的可编辑字段使用内置表单默认值，而不是
-  部署值；加载这些默认值不会将其持久化，已存的显式 null 仍表示清除。连接元数据中既不包含
+  `source`、`enabled`、`configValid`、`invalidReason`、`apiKeyConfigured` 和
+  `actualSource`。`configValid` 只表示声明是否符合契约，不代表远端已验证可达；被禁用、
+  缺少或已清除凭据、provider 不可达都不会使声明无效，`invalidReason` 仅在
+  `configValid=false` 时出现。已保存的 apiKey 以掩码返回。缺失的可编辑字段使用内置表单
+  默认值，而不是部署值；加载这些默认值不会将其持久化，已存的显式 null 仍表示清除。连接元数据中既不包含
   凭据，也不包含 `actualSource` 背后的值。`legacy` 连接从 `COPILOT_API_KEY` 解析到密钥时
   `actualSource` 为 `ENVIRONMENT`，密钥由部署配置声明时为 `DEPLOYMENT`，来自控制台
   已存值时为 `CONSOLE`，连接没有凭据时为 `null`。
@@ -287,17 +304,16 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
   生效。控制台拒绝与加载时掩码不同、但仍包含 `******` 的局部修改，提示输入完整新密钥或
   清空字段，不能将这种修改报告为成功更换密钥。
 - `selectedConnection` 写入前会校验并归一化；空值为 `Automatic` 保存 JSON `null` 清除声明，
-  保存其他字段时仍保留。部署未声明选择时路由回到默认顺序。非空值必须符合 ID 语法，
-  并指向存在、已启用且可用的连接，保存的是其 canonical ID；语法非法或连接不存在、被禁用、
-  不可用时返回 HTTP 400，而不是保存该值。GET 返回归一化后的已存选择，但不改写文档；
+  保存其他字段时仍保留。部署未声明选择时路由回到默认顺序。非空值必须符合 ID 语法并指向
+  已声明的连接，保存的是其 canonical ID；语法非法或连接未声明时返回 HTTP 400。被禁用、
+  不可用或没有凭据的连接可以保存，其使用后果在调用时提示。新增凭据并同时选择 `legacy`
+  属于合法更新，在本次保存发布的快照上生效。GET 返回归一化后的已存选择，但不改写文档；
   未提交选择字段的其他补丁保留原有已存声明。
-- 选择校验读取最近一次刷新得到的连接表，校验本身不做 provider 探测或 DNS 查询。但发布触发
-  的刷新仍在该请求线程上同步执行完才返回，刷新中的连接校验可能解析显式设置的 `baseUrl`，
-  因此整个保存请求并非不含可用性检查 I/O；配置了 Studio 时也会等待其初始化。因此
-  "提交新凭据并同时选择 `legacy`" 会被拒绝，需要先保存凭据、待刷新把该连接标记为可用后再选择；控制台按两次请求提交。清空凭据并同时
-  提交同一选择仍是合法的配置更新，在随后一次刷新后生效。保存请求返回时已经完成由发布触发
-  的刷新，`GET` 直接反映结果表，不存在"校验中"的中间状态。异步保存/校验及 `configValid`
-  迁移仍留待 Step5；当前 API 继续使用 `available` 与 `unavailableReason`。
+- 选择校验读取最近一次刷新得到的连接表，不接触任何 provider，也不解析 DNS。保存过程不做
+  DNS 查询、客户端构造、provider 探测或 Studio 等待。顺序为：校验 → 持久化 → 解析声明 →
+  原子发布快照 → 返回成功；解析声明只应用三态规则与契约检查，不含外部 I/O。`GET` 反映
+  已发布的连接表，不存在"校验中"的中间状态。`configValid`/`invalidReason` 在同一版本取代
+  `available`/`unavailableReason`；控制台 UI、API 客户端与集成都必须同步升级。
 - 已存文档无法读取或不是合法 JSON 对象时，读取接口返回 HTTP 503 / `SERVER_ERROR`，保存
   请求在写入前被拒绝；不返回凭证细节或虚构默认值。JSON 后的多余内容也视为非法文档。
 - 保存依次执行：校验补丁、读取已存文档、仅持久化补丁字段，然后统一解析并原子激活新快照，
@@ -308,6 +324,8 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
   日志，不做补偿，也不引入额外状态协议。运行时激活抛出异常时，API 返回 HTTP 500 /
   `SERVER_ERROR`，明确说明 "stored but not activated" 并附脱敏原因类别（部署绑定失败、配置
   状态非法或其他刷新失败），不返回异常原文或配置值；节点保留上一份快照，直到再次刷新。
+- AgentScope Studio 初始化独立且异步，时限覆盖其真实 I/O。Studio 慢或失败不影响保存与模型
+  调用。配置被替换或清空后，迟到的初始化不得激活已被替换的配置，也不得残留旧的上报行为。
 - 已存的 apiKey 与 model 作为废弃迁移字段保留可编辑，即使当前没有运行时 `LEGACY` 连接。
   新部署应声明 `nacos.copilot.connections.*`。
 - 真实的 `LEGACY` 连接每次刷新都会输出带 `nacos.copilot.connections.*` 迁移提示的废弃告警，
@@ -321,6 +339,9 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
 - Copilot 返回的 prompt/skill artifact 必须通过所属 AI resource API 校验后，才能成为标准资源。
 - API key 和模型凭据不得通过 trace、metrics、server state 或 assistant stream payload 暴露。
   凭据管理响应必须保持为带明确读写鉴权的 Console API 操作。
+- 保存接受所有满足类型、结构、必填及声明/引用规则的配置。禁用状态、缺少凭据与实际可达性
+  属于调用时问题；管理员负责所选择的配置值及其使用后果。
+- 主动探测、健康缓存、revision、重试、failover、额外并发限制及额外来源类型不在本轮范围。
 
 ## 9. 与 AI Registry Adaptor 的边界
 

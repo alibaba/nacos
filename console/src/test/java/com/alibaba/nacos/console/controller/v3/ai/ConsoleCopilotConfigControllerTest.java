@@ -470,45 +470,47 @@ class ConsoleCopilotConfigControllerTest {
     }
     
     @Test
-    void testSaveConfigRejectsDisabledSelectedConnection() throws Exception {
+    void testSaveConfigAcceptsDisabledSelectedConnection() throws Exception {
+        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE)).thenReturn(null);
+        when(configProxy.publishConfig(any(), any())).thenReturn(true);
         when(agentManager.getConnectionStatus()).thenReturn(
             statusOfConnections(deploymentConnection("prod-qwen", false, true, null)));
         
-        mockMvc.perform(post("/v3/console/copilot/config")
-            .contentType(MediaType.APPLICATION_JSON)
-            .content("{\"selectedConnection\":\"prod-qwen\"}"))
-            .andExpect(status().isBadRequest());
+        saveConfig("{\"selectedConnection\":\"prod-qwen\"}");
         
-        verify(configProxy, never()).publishConfig(any(), any());
+        // Usability is decided at call time, so the declaration can be saved while disabled.
+        assertEquals("prodqwen", savedConfig().get("selectedConnection"));
+        verify(agentManager).refreshConfig();
     }
     
     @Test
-    void testSaveConfigRejectsUnavailableSelectedConnection() throws Exception {
+    void testSaveConfigAcceptsSelectedConnectionWithInvalidDeclaration() throws Exception {
+        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE)).thenReturn(null);
+        when(configProxy.publishConfig(any(), any())).thenReturn(true);
         when(agentManager.getConnectionStatus()).thenReturn(
             statusOfConnections(deploymentConnection("prod-qwen", true, false, "no provider")));
         
-        mockMvc.perform(post("/v3/console/copilot/config")
-            .contentType(MediaType.APPLICATION_JSON)
-            .content("{\"selectedConnection\":\"prod-qwen\"}"))
-            .andExpect(status().isBadRequest());
+        saveConfig("{\"selectedConnection\":\"prod-qwen\"}");
         
-        verify(configProxy, never()).publishConfig(any(), any());
+        assertEquals("prodqwen", savedConfig().get("selectedConnection"));
+        verify(agentManager).refreshConfig();
     }
     
     @Test
-    void testSaveConfigRejectsSelectingLegacyBeforeItsNewKeyIsApplied() throws Exception {
+    void testSaveConfigAcceptsSelectingLegacyWithANewKeyInTheSameRequest() throws Exception {
+        when(configProxy.getConfigDetail(DATA_ID, GROUP, NAMESPACE)).thenReturn(null);
+        when(configProxy.publishConfig(any(), any())).thenReturn(true);
         when(agentManager.getConnectionStatus()).thenReturn(
             statusOfConnections(legacyConnection(false, "legacy connection has no api key")));
         
-        mockMvc.perform(post("/v3/console/copilot/config")
-            .contentType(MediaType.APPLICATION_JSON)
-            .content("{\"apiKey\":\"new-key-1234\",\"selectedConnection\":\"legacy\"}"))
-            .andExpect(status().isBadRequest());
+        saveConfig("{\"apiKey\":\"new-key-1234\",\"selectedConnection\":\"legacy\"}");
         
-        // The table from the previous refresh has no credential yet, so the key has to be
-        // saved in one request before the selection can be saved in the next.
-        verify(configProxy, never()).publishConfig(any(), any());
-        verify(agentManager, never()).refreshConfig();
+        // The table from the previous refresh has no credential yet; the new key and the
+        // selection are persisted together and become runnable after the refresh.
+        Map<String, Object> saved = savedConfig();
+        assertEquals("new-key-1234", saved.get("apiKey"));
+        assertEquals("legacy", saved.get("selectedConnection"));
+        verify(agentManager).refreshConfig();
     }
     
     @Test
@@ -957,7 +959,7 @@ class ConsoleCopilotConfigControllerTest {
     }
     
     private CopilotModelConnection deploymentConnection(String name, boolean enabled,
-        boolean available, String unavailableReason) {
+        boolean configValid, String invalidReason) {
         return CopilotModelConnection.builder()
             .name(name)
             .providerId("dashscope")
@@ -967,12 +969,12 @@ class ConsoleCopilotConfigControllerTest {
             .priority(10)
             .apiKey("configured-key")
             .enabled(enabled)
-            .available(available)
-            .unavailableReason(unavailableReason)
+            .configValid(configValid)
+            .invalidReason(invalidReason)
             .build();
     }
     
-    private CopilotModelConnection legacyConnection(boolean available, String unavailableReason) {
+    private CopilotModelConnection legacyConnection(boolean configValid, String invalidReason) {
         return CopilotModelConnection.builder()
             .name("legacy")
             .providerId("dashscope")
@@ -982,8 +984,8 @@ class ConsoleCopilotConfigControllerTest {
             .priority(100)
             .apiKey("configured-key")
             .credentialSource(CredentialSource.CONSOLE)
-            .available(available)
-            .unavailableReason(unavailableReason)
+            .configValid(configValid)
+            .invalidReason(invalidReason)
             .build();
     }
     

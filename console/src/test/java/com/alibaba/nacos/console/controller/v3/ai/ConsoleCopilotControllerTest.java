@@ -19,6 +19,7 @@ package com.alibaba.nacos.console.controller.v3.ai;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
 import com.alibaba.nacos.api.ai.model.skills.SkillResource;
 import com.alibaba.nacos.copilot.adapter.StreamResponseCallback;
+import com.alibaba.nacos.copilot.config.CopilotAgentManager;
 import com.alibaba.nacos.copilot.form.PromptDebugForm;
 import com.alibaba.nacos.copilot.form.PromptOptimizationForm;
 import com.alibaba.nacos.copilot.form.SkillGenerationForm;
@@ -65,6 +66,9 @@ class ConsoleCopilotControllerTest {
     @Mock
     private PromptDebugService promptDebugService;
     
+    @Mock
+    private CopilotAgentManager agentManager;
+    
     @Captor
     private ArgumentCaptor<StreamResponseCallback<SkillOptimizationResponse>> skillOptCaptor;
     
@@ -82,7 +86,7 @@ class ConsoleCopilotControllerTest {
     @BeforeEach
     void setUp() {
         controller = new ConsoleCopilotController(skillOptimizationService,
-            skillGenerationService, promptOptimizationService, promptDebugService);
+            skillGenerationService, promptOptimizationService, promptDebugService, agentManager);
     }
     
     // ===== optimizeSkillStream tests =====
