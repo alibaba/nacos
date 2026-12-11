@@ -26,8 +26,8 @@ strengthen existing surface rows; classifications and coverage totals are unchan
 The cross-cutting [default-plugin account/scope matrix](AI_VISIBILITY_ACCOUNT_MATRIX.md)
 checks five-resource Client Search and the opted-in Skill/AgentSpec download paths alongside
 the Admin resource matrix. ARD anonymous reads are measured separately from ordinary Client
-API entry authorization. PUBLIC Prompt fixtures remain unavailable through the current HTTP
-contract; surface classifications and coverage totals are unchanged.
+API entry authorization. PUBLIC Prompt fixtures use the supported Prompt scope API; surface
+classifications and coverage totals are unchanged.
 
 This document records which client OpenAPI operations are covered by the
 standalone-server IT classes under

@@ -209,6 +209,52 @@ public class PromptConsoleApiOpenApiITCase extends AiConsoleApiBaseITCase {
     }
 
     @Test
+    public void testPromptScopeRoundTripAndValidation() throws Exception {
+        String promptKey = randomPromptKey("prompt-console-scope");
+        postFormOk(CONSOLE_PROMPT_PATH + "/draft",
+                promptDraftForm(promptKey, "1.0.0", "Console scope {{name}} template",
+                        "scope desc", "scope"));
+        addCleanup(() -> deletePromptQuietly(promptKey));
+        postFormOk(CONSOLE_PROMPT_PATH + "/force-publish",
+                withUpdateLatestLabel(promptPublishForm(promptKey, "1.0.0")));
+
+        assertEquals("PRIVATE", getJsonOk(CONSOLE_PROMPT_GOVERNANCE_PATH,
+                promptQuery(promptKey)).get("data").get("scope").asText());
+        JsonNode privateList = getJsonOk(CONSOLE_PROMPT_LIST_PATH, promptQuery(promptKey)
+                .addParam("search", "accurate").addParam("pageNo", "1")
+                .addParam("pageSize", "10")).get("data");
+        assertEquals("PRIVATE", findByName(privateList, "promptKey", promptKey)
+                .get("scope").asText());
+
+        assertEquals("ok", putFormOk(CONSOLE_PROMPT_PATH + "/scope",
+                promptScopeForm(promptKey, "PUBLIC")).get("data").asText());
+        JsonNode publicGovernance = getJsonOk(CONSOLE_PROMPT_GOVERNANCE_PATH,
+                promptQuery(promptKey)).get("data");
+        assertEquals("PUBLIC", publicGovernance.get("scope").asText(),
+                publicGovernance.toString());
+        JsonNode publicList = getJsonOk(CONSOLE_PROMPT_LIST_PATH, promptQuery(promptKey)
+                .addParam("search", "accurate").addParam("pageNo", "1")
+                .addParam("pageSize", "10")).get("data");
+        assertEquals("PUBLIC", findByName(publicList, "promptKey", promptKey)
+                .get("scope").asText());
+
+        assertEquals("ok", putFormOk(CONSOLE_PROMPT_PATH + "/scope",
+                promptScopeForm(promptKey, "PRIVATE")).get("data").asText());
+        JsonNode governance = getJsonOk(CONSOLE_PROMPT_GOVERNANCE_PATH, promptQuery(promptKey))
+                .get("data");
+        assertEquals("PRIVATE", governance.get("scope").asText(), governance.toString());
+
+        assertError(putRaw(CONSOLE_PROMPT_PATH + "/scope",
+                queryFrom(promptScopeForm(randomPromptKey("absent-console-scope"), "PUBLIC"))),
+                404, ErrorCode.RESOURCE_NOT_FOUND, "not found");
+        assertError(putRaw(CONSOLE_PROMPT_PATH + "/scope", promptQuery(promptKey)), 400,
+                ErrorCode.PARAMETER_MISSING, "scope");
+        assertError(putRaw(CONSOLE_PROMPT_PATH + "/scope",
+                queryFrom(promptScopeForm(promptKey, "TEAM_EDIT"))), 400,
+                ErrorCode.PARAMETER_VALIDATE_ERROR, "scope");
+    }
+
+    @Test
     public void testPromptValidationAndNotFoundErrors() throws Exception {
         assertError(getRaw(CONSOLE_PROMPT_GOVERNANCE_PATH,
                 Query.newInstance().addParam("namespaceId", DEFAULT_NAMESPACE)), 400,

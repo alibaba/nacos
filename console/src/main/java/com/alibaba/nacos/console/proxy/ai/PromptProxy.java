@@ -143,4 +143,9 @@ public class PromptProxy {
         throws NacosException {
         promptHandler.updateBizTags(namespaceId, promptKey, bizTags);
     }
+    
+    public void updateScope(String namespaceId, String promptKey, String scope)
+        throws NacosException {
+        promptHandler.updateScope(namespaceId, promptKey, scope);
+    }
 }
