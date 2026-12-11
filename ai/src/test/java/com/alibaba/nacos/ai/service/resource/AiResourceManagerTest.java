@@ -2789,6 +2789,46 @@ class AiResourceManagerTest {
         assertEquals(NacosException.NOT_FOUND, ex.getErrCode());
     }
     
+    @Test
+    void toggleVersionOnlineStatusShouldRejectUnpublishedVersionOnline() {
+        for (String status : List.of(AiResourceConstants.VERSION_STATUS_DRAFT,
+            AiResourceConstants.VERSION_STATUS_REVIEWING,
+            AiResourceConstants.VERSION_STATUS_REVIEWED)) {
+            AiResource meta = buildMeta("res");
+            ResourceVersionInfo info = new ResourceVersionInfo();
+            info.setOnlineCnt(0);
+            AiResourceVersion v = new AiResourceVersion();
+            v.setVersion("v1");
+            v.setStatus(status);
+            when(aiResourceVersionPersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1"))
+                .thenReturn(v);
+            NacosApiException ex = assertThrows(NacosApiException.class,
+                () -> manager.toggleVersionOnlineStatus(NAMESPACE_ID, meta, info, "v1", true));
+            assertEquals(NacosException.INVALID_PARAM, ex.getErrCode());
+            assertEquals(0, info.getOnlineCnt());
+        }
+        verify(aiResourceVersionPersistService, never()).updateStatus(anyString(), anyString(),
+            anyString(), anyString(), anyString());
+    }
+    
+    @Test
+    void toggleVersionOnlineStatusShouldRejectUnpublishedVersionOffline() {
+        AiResource meta = buildMeta("res");
+        ResourceVersionInfo info = new ResourceVersionInfo();
+        info.setOnlineCnt(1);
+        AiResourceVersion v = new AiResourceVersion();
+        v.setVersion("v1");
+        v.setStatus(AiResourceConstants.VERSION_STATUS_DRAFT);
+        when(aiResourceVersionPersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1"))
+            .thenReturn(v);
+        NacosApiException ex = assertThrows(NacosApiException.class,
+            () -> manager.toggleVersionOnlineStatus(NAMESPACE_ID, meta, info, "v1", false));
+        assertEquals(NacosException.INVALID_PARAM, ex.getErrCode());
+        assertEquals(1, info.getOnlineCnt());
+        verify(aiResourceVersionPersistService, never()).updateStatus(anyString(), anyString(),
+            anyString(), anyString(), anyString());
+    }
+    
     // ---- initOrUpdateMetaForDraft ----
     
     @Test

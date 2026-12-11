@@ -1195,6 +1195,14 @@ public class AiResourceManager {
         if (targetStatus.equalsIgnoreCase(v.getStatus())) {
             return null;
         }
+        String requiredStatus = online ? AiResourceConstants.VERSION_STATUS_OFFLINE
+            : AiResourceConstants.VERSION_STATUS_ONLINE;
+        if (!requiredStatus.equalsIgnoreCase(v.getStatus())) {
+            throw new NacosApiException(NacosException.INVALID_PARAM,
+                ErrorCode.PARAMETER_VALIDATE_ERROR,
+                "Only " + requiredStatus + " version can be toggled to " + targetStatus
+                    + ": " + name + "@" + version + " is " + v.getStatus());
+        }
         aiResourceVersionPersistService.updateStatus(namespaceId, name, type, version,
             targetStatus);
         updateVersionInfoCas(namespaceId, meta, info, latestInfo -> {
