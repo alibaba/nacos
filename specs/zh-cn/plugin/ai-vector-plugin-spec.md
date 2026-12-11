@@ -23,7 +23,8 @@
 ## 1. 范围与启用
 
 AI 模块在 `plugin/ai` 中定义 Vector SPI，具体实现位于标准 AI 领域模块之外。默认
-PostgreSQL 实现由 `nacos-default-ai-vector-plugin` 提供。
+PostgreSQL 实现由 `nacos-default-ai-vector-plugin` 提供。可选的 Qdrant 实现（Provider
+type 为 `qdrant`）由 `nacos-qdrant-ai-vector-plugin` 提供（见第 8 节）。
 
 向量索引是可选能力。AI 资源检索运行时未激活或者没有可用 Vector Provider 时，不能阻止
 Nacos 启动、标准 AI 资源写入或关键词检索。通过
@@ -47,7 +48,10 @@ SPI 支持按资源版本替换、添加文档、按资源删除、按资源版�
 
 - 替换和删除操作必须幂等；
 - 在单个 Provider 内替换资源版本时，对外可见的只能是完整旧版本或完整新版本，不能出现
-  部分文档集合；
+  部分文档集合。不支持多操作事务的 Provider 可以先写入完整新集合，再删除旧集合，因此
+  两个完整集合会短暂同时可见。之所以允许这样做，是因为每次关系索引重建都会先删除旧的
+  检索 document：检索服务会丢弃 document 已不存在的向量 hit，就绪检查也会把重叠状态
+  报告为未就绪；
 - 文档 identity 包含 namespace、resource type、resource name、version、model 和
   chunk identity；
 - 搜索限定在 namespace 内，并可进一步限定 resource type；
@@ -103,3 +107,22 @@ SPI 契约测试覆盖 Provider 选择、no-op fallback、幂等 replace/delete�
 生命周期清理。默认 PostgreSQL 实现还需要测试 Schema 隔离、关闭向量能力时不依赖
 pgvector、共享 Search Core 开启而 ARD 关闭时仍可供其他消费者使用、Provider 内部事务替换，
 以及模拟向量失败后的 reconciliation。
+
+## 8. Qdrant 实现
+
+`nacos-qdrant-ai-vector-plugin` 通过 REST API 将 embedding 存储在一个 Qdrant collection
+中。它适用于任意 Nacos 数据源。配置项：
+`nacos.ai.resource.search.vector.qdrant.url`（必填）、`api-key` 和 `collection`
+（默认 `nacos_ai_resource`）。
+
+首次写入时按 embedding 维度创建使用余弦距离的 collection。插件会为过滤字段补建缺失的
+payload 索引，因此开启 Qdrant strict mode 的 collection 也能使用。切换到不同维度的模型时，
+需要删除该 collection。删除前，插件一旦遇到新维度的 embedding 就会报告不可用，资源仍可通过关键词
+搜索；删除后由 reconciliation 重建向量。
+
+Point id 即关系 chunk id。每个 point 的 payload 包含 chunk 的标准 identity、embedding
+model 和替换 generation，搜索、删除和就绪检查都基于 payload 过滤。
+
+替换时先用新的 generation 写入新 point，再删除该资源版本中其他 generation 的 point，
+遵循第 3 节中的非事务规则。删除失败时，就绪检查会将该版本报告为未就绪，下一次替换会
+清理残留 point。
