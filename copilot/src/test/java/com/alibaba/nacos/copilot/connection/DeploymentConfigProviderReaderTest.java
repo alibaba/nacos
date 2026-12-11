@@ -244,13 +244,13 @@ class DeploymentConfigProviderReaderTest {
         assertEquals(2, connections.size());
         CopilotModelConnection broken = connections.stream()
             .filter(connection -> "broken".equals(connection.getName())).findFirst().orElseThrow();
-        assertFalse(broken.isAvailable());
-        assertTrue(broken.getUnavailableReason().contains("declaration"));
+        assertFalse(broken.isConfigValid());
+        assertTrue(broken.getInvalidReason().contains("declaration"));
         assertEquals(ConnectionSource.DEPLOYMENT, broken.getSource());
         CopilotModelConnection healthy = connections.stream()
             .filter(connection -> "prodqwen".equals(connection.getName())).findFirst()
             .orElseThrow();
-        assertTrue(healthy.isAvailable());
+        assertTrue(healthy.isConfigValid());
     }
     
     @ParameterizedTest
@@ -386,8 +386,8 @@ class DeploymentConfigProviderReaderTest {
         
         assertEquals(2, connections.size());
         CopilotModelConnection broken = byName(connections).get("broken");
-        assertFalse(broken.isAvailable());
-        assertTrue(broken.getUnavailableReason().contains("declaration"));
+        assertFalse(broken.isConfigValid());
+        assertTrue(broken.getInvalidReason().contains("declaration"));
         CopilotModelConnection healthy = byName(connections).get("healthy");
         assertEquals("healthy", healthy.getName());
         assertEquals("qwen-max", healthy.getModel());
@@ -449,7 +449,7 @@ class DeploymentConfigProviderReaderTest {
     }
     
     @Test
-    void testUnresolvedCredentialPlaceholderMarksOnlyBrokenConnectionUnavailable() {
+    void testUnresolvedCredentialPlaceholderMarksOnlyBrokenConnectionInvalid() {
         MockEnvironment environment = new MockEnvironment()
             .withProperty("nacos.copilot.connections.broken.providerId", "dashscope")
             .withProperty("nacos.copilot.connections.broken.model", "qwen-max")
@@ -463,8 +463,8 @@ class DeploymentConfigProviderReaderTest {
         
         assertEquals(2, connections.size());
         CopilotModelConnection broken = byName(connections).get("broken");
-        assertFalse(broken.isAvailable());
-        assertTrue(broken.getUnavailableReason().contains("declaration"));
+        assertFalse(broken.isConfigValid());
+        assertTrue(broken.getInvalidReason().contains("declaration"));
         CopilotModelConnection healthy = byName(connections).get("healthy");
         assertEquals("healthy-key", healthy.getApiKey());
     }

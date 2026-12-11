@@ -1,0 +1,208 @@
+/*
+ * Copyright 1999-2026 Alibaba Group Holding Ltd.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.alibaba.nacos.copilot.connection;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
+import io.agentscope.core.model.transport.HttpRequest;
+import io.agentscope.core.model.transport.HttpResponse;
+import io.agentscope.core.model.transport.HttpTransportException;
+import org.junit.jupiter.api.Test;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Test for CopilotHttpTransport.
+ *
+ * @author nacos
+ */
+class CopilotHttpTransportTest {
+    
+    private final CopilotHttpTransport transport = new CopilotHttpTransport(
+        new CopilotOutboundAddressPolicy(() -> "", host -> {
+            throw new IllegalStateException("unexpected resolution of " + host);
+        }));
+    
+    @Test
+    void testLegacyPrivateLiteralIsRejectedBeforeConnecting() {
+        HttpRequest request = new HttpRequest.Builder()
+            .url("https://127.1:1/")
+            .method("GET")
+            .build();
+        
+        HttpTransportException failure =
+            assertThrows(HttpTransportException.class, () -> transport.execute(request));
+        
+        assertTrue(failure.getMessage().contains("private or local"), failure.getMessage());
+    }
+    
+    @Test
+    void testPlainHttpIsRejectedBeforeConnecting() {
+        HttpRequest request = new HttpRequest.Builder()
+            .url("http://llm.example.com/")
+            .method("GET")
+            .build();
+        
+        HttpTransportException failure =
+            assertThrows(HttpTransportException.class, () -> transport.execute(request));
+        
+        assertTrue(failure.getMessage().contains("https"), failure.getMessage());
+    }
+    
+    @Test
+    void testRedirectToDisallowedLiteralIsRejectedBeforeAnyTcpConnection() throws Exception {
+        ServerSocket destination = new ServerSocket();
+        destination.setReuseAddress(true);
+        destination.bind(new InetSocketAddress("127.0.0.1", 0));
+        destination.setSoTimeout(200);
+        AtomicInteger acceptedConnections = new AtomicInteger();
+        Thread acceptor = new Thread(() -> {
+            while (!destination.isClosed()) {
+                try (Socket ignored = destination.accept()) {
+                    acceptedConnections.incrementAndGet();
+                } catch (SocketTimeoutException timeout) {
+                    // Keep waiting for a connection that must never arrive.
+                } catch (IOException closed) {
+                    return;
+                }
+            }
+        }, "redirect-destination");
+        acceptor.setDaemon(true);
+        acceptor.start();
+        
+        // "localhost" is a different, non-allowlisted host that resolves to the same loopback
+        // listener, so any pre-connect guard failure shows up as zero accepted connections.
+        String destinationUrl = "http://localhost:" + destination.getLocalPort() + "/";
+        HttpServer source = server("127.0.0.1", exchange -> {
+            exchange.getResponseHeaders().add("Location", destinationUrl);
+            respond(exchange, 302, "");
+        });
+        CopilotHttpTransport guarded = transportAllowing("127.0.0.1");
+        try {
+            HttpRequest request = new HttpRequest.Builder()
+                .url("http://127.0.0.1:" + source.getAddress().getPort() + "/redirect")
+                .method("GET")
+                .build();
+            
+            HttpTransportException failure =
+                assertThrows(HttpTransportException.class, () -> guarded.execute(request));
+            
+            assertTrue(failure.getMessage().contains("must use https"), failure.getMessage());
+        } finally {
+            source.stop(0);
+            destination.close();
+            acceptor.join(2000);
+        }
+        // The policy error must be raised before the destination is dialled at all.
+        assertEquals(0, acceptedConnections.get());
+    }
+    
+    @Test
+    void testRedirectBetweenAllowedHostsIsFollowedAndDropsCredentials() throws Exception {
+        AtomicReference<String> finalMethod = new AtomicReference<>();
+        AtomicReference<String> finalAuthorization = new AtomicReference<>("not-received");
+        AtomicReference<String> finalContentType = new AtomicReference<>("not-received");
+        HttpServer target = server("127.0.0.1", exchange -> {
+            finalMethod.set(exchange.getRequestMethod());
+            finalAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            finalContentType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
+            respond(exchange, 200, "final");
+        });
+        HttpServer source = server("127.0.0.1", exchange -> {
+            exchange.getResponseHeaders().add("Location",
+                "http://localhost:" + target.getAddress().getPort() + "/final");
+            respond(exchange, 301, "");
+        });
+        CopilotHttpTransport guarded = transportAllowing("127.0.0.1,localhost", host -> {
+            try {
+                return InetAddress.getAllByName(host);
+            } catch (UnknownHostException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        try {
+            HttpRequest request = new HttpRequest.Builder()
+                .url("http://127.0.0.1:" + source.getAddress().getPort() + "/original")
+                .method("POST")
+                .body("{}")
+                .header("Authorization", "Bearer secret")
+                .header("Content-Type", "application/json")
+                .build();
+            
+            HttpResponse response = guarded.execute(request);
+            
+            assertEquals(200, response.getStatusCode());
+            assertEquals("final", response.getBody());
+            assertEquals("GET", finalMethod.get());
+            assertNull(finalAuthorization.get());
+            assertNull(finalContentType.get());
+        } finally {
+            source.stop(0);
+            target.stop(0);
+        }
+    }
+    
+    private static CopilotHttpTransport transportAllowing(String allowlist) {
+        return transportAllowing(allowlist, host -> {
+            throw new IllegalStateException("unexpected resolution of " + host);
+        });
+    }
+    
+    private static CopilotHttpTransport transportAllowing(String allowlist,
+        Function<String, InetAddress[]> resolver) {
+        return new CopilotHttpTransport(
+            new CopilotOutboundAddressPolicy(() -> allowlist, resolver));
+    }
+    
+    private static HttpServer server(String host, HttpHandler handler) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress(host, 0), 0);
+        server.createContext("/", handler);
+        server.setExecutor(Executors.newCachedThreadPool(runnable -> {
+            Thread thread = new Thread(runnable, "copilot-transport-stub");
+            thread.setDaemon(true);
+            return thread;
+        }));
+        server.start();
+        return server;
+    }
+    
+    private static void respond(HttpExchange exchange, int status, String body) throws IOException {
+        byte[] payload = body.getBytes(StandardCharsets.UTF_8);
+        exchange.sendResponseHeaders(status, payload.length == 0 ? -1 : payload.length);
+        try (OutputStream output = exchange.getResponseBody()) {
+            output.write(payload);
+        }
+    }
+}

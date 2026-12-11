@@ -27,7 +27,7 @@ import java.util.Map;
  * One model connection managed by Nacos.
  *
  * <p>The management fields (name, providerId, displayName, enabled, source, priority,
- * availability and unavailableReason) are owned by Nacos. The creation fields (apiKey,
+ * declaration validity) are owned by Nacos. The creation fields (apiKey,
  * baseUrl, endpointPath, stream, enableThinking and options) mirror
  * {@link ModelCreationContext} and are passed through to AgentScope without translation;
  * model is combined with providerId into the model id.
@@ -51,9 +51,9 @@ public final class CopilotModelConnection {
     
     private final int priority;
     
-    private final boolean available;
+    private final boolean configValid;
     
-    private final String unavailableReason;
+    private final String invalidReason;
     
     private final String model;
     
@@ -78,8 +78,8 @@ public final class CopilotModelConnection {
         this.enabled = builder.enabled;
         this.source = builder.source;
         this.priority = builder.priority;
-        this.available = builder.available;
-        this.unavailableReason = builder.unavailableReason;
+        this.configValid = builder.configValid;
+        this.invalidReason = builder.invalidReason;
         this.model = builder.model;
         this.apiKey = builder.apiKey;
         this.credentialSource = builder.credentialSource;
@@ -101,15 +101,14 @@ public final class CopilotModelConnection {
     }
     
     /**
-     * Return a copy of this connection with the load-time validation result.
+     * Return a copy of this connection with the declaration-check result.
      *
-     * @param available         whether the connection can currently create a model
-     * @param unavailableReason diagnostic reason, or {@code null} when available
-     * @return connection copy carrying the validation result
+     * @param configValid   whether the declaration satisfies the connection contract
+     * @param invalidReason diagnostic reason, or {@code null} when the declaration is valid
+     * @return connection copy carrying the declaration-check result
      */
-    public CopilotModelConnection withAvailability(boolean available, String unavailableReason) {
-        return new Builder(this).available(available).unavailableReason(unavailableReason)
-            .build();
+    public CopilotModelConnection withConfigValidity(boolean configValid, String invalidReason) {
+        return new Builder(this).configValid(configValid).invalidReason(invalidReason).build();
     }
     
     /**
@@ -161,12 +160,23 @@ public final class CopilotModelConnection {
         return priority;
     }
     
-    public boolean isAvailable() {
-        return available;
+    /**
+     * Whether the declaration satisfies the connection contract. This says nothing about
+     * whether the remote side is reachable; availability is decided at call time.
+     *
+     * @return true when the declaration is valid
+     */
+    public boolean isConfigValid() {
+        return configValid;
     }
     
-    public String getUnavailableReason() {
-        return unavailableReason;
+    /**
+     * Diagnostic reason for an invalid declaration, or {@code null} when it is valid.
+     *
+     * @return invalid reason
+     */
+    public String getInvalidReason() {
+        return invalidReason;
     }
     
     public String getModel() {
@@ -223,9 +233,9 @@ public final class CopilotModelConnection {
         
         private int priority = 100;
         
-        private boolean available = true;
+        private boolean configValid = true;
         
-        private String unavailableReason;
+        private String invalidReason;
         
         private String model;
         
@@ -253,8 +263,8 @@ public final class CopilotModelConnection {
             this.enabled = connection.enabled;
             this.source = connection.source;
             this.priority = connection.priority;
-            this.available = connection.available;
-            this.unavailableReason = connection.unavailableReason;
+            this.configValid = connection.configValid;
+            this.invalidReason = connection.invalidReason;
             this.model = connection.model;
             this.apiKey = connection.apiKey;
             this.credentialSource = connection.credentialSource;
@@ -295,13 +305,13 @@ public final class CopilotModelConnection {
             return this;
         }
         
-        public Builder available(boolean available) {
-            this.available = available;
+        public Builder configValid(boolean configValid) {
+            this.configValid = configValid;
             return this;
         }
         
-        public Builder unavailableReason(String unavailableReason) {
-            this.unavailableReason = unavailableReason;
+        public Builder invalidReason(String invalidReason) {
+            this.invalidReason = invalidReason;
             return this;
         }
         

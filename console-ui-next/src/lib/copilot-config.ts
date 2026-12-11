@@ -11,8 +11,8 @@ export interface CopilotConnectionInfo {
   model?: string;
   source?: CopilotConnectionSource;
   enabled?: boolean;
-  available?: boolean;
-  unavailableReason?: string;
+  configValid?: boolean;
+  invalidReason?: string;
   apiKeyConfigured?: boolean;
   actualSource?: CopilotCredentialSource | null;
 }
@@ -40,10 +40,6 @@ interface CopilotConfigPayloadInput {
   connections?: CopilotConnectionInfo[];
   apiKey?: string;
   model?: string;
-}
-
-export function isConnectionUsable(connection: CopilotConnectionInfo): boolean {
-  return connection.enabled !== false && connection.available !== false;
 }
 
 export function isSelectionOverriddenByDeployment(config: CopilotConfigView): boolean {

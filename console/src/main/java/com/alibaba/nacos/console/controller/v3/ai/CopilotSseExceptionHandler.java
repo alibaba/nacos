@@ -16,6 +16,7 @@
 
 package com.alibaba.nacos.console.controller.v3.ai;
 
+import com.alibaba.nacos.copilot.connection.CopilotFailureSummary;
 import com.alibaba.nacos.copilot.model.SkillOptimizationResponse;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import org.slf4j.Logger;
@@ -74,16 +75,12 @@ public class CopilotSseExceptionHandler {
             }
         }
         
-        LOGGER.error("Exception in Copilot SSE endpoint", e);
+        LOGGER.warn("Exception in Copilot SSE endpoint: {}", CopilotFailureSummary.describe(e));
         SseEmitter emitter = new SseEmitter(1000L);
         try {
             SkillOptimizationResponse errorResponse = new SkillOptimizationResponse();
             errorResponse.setDone(true);
-            String errorMsg = e.getMessage();
-            if (errorMsg == null || errorMsg.isEmpty()) {
-                errorMsg = e.getClass().getSimpleName();
-            }
-            errorResponse.setExplanation("请求处理失败：" + errorMsg);
+            errorResponse.setExplanation(CopilotFailureSummary.userMessage(e));
             emitter.send(SseEmitter.event()
                 .data(JacksonUtils.toJson(errorResponse))
                 .name("error"));

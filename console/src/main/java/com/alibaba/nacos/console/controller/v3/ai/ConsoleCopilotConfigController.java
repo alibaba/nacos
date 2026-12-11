@@ -151,9 +151,11 @@ public class ConsoleCopilotConfigController {
      *
      * <p>The api key is three-state: absent or masked keeps the stored key, a new value
      * replaces it, and an empty value clears it. Clearing a stored key also stops the legacy
-     * connection from falling back to the process environment. The connection selection must
-     * name an existing, enabled, and available connection; an empty value clears it so routing
-     * uses the default order.
+     * connection from falling back to the process environment. A non-empty connection selection
+     * must have valid ID syntax and name an existing declared connection; a disabled,
+     * credential-less, or otherwise not runnable connection is accepted because usability is
+     * decided at call time. An empty value clears the selection so routing uses the default
+     * order.
      *
      * <p>Only the submitted fields are patched into the stored document. The save persists
      * first, then publishes the resolved snapshot, so a failed persist leaves the in-memory
@@ -232,17 +234,6 @@ public class ConsoleCopilotConfigController {
             throw new NacosApiException(HttpStatus.BAD_REQUEST.value(),
                 ErrorCode.PARAMETER_VALIDATE_ERROR,
                 "Copilot connection [" + trimmed + "] does not exist");
-        }
-        if (!connection.isEnabled()) {
-            throw new NacosApiException(HttpStatus.BAD_REQUEST.value(),
-                ErrorCode.PARAMETER_VALIDATE_ERROR,
-                "Copilot connection [" + trimmed + "] is disabled");
-        }
-        if (!connection.isAvailable()) {
-            throw new NacosApiException(HttpStatus.BAD_REQUEST.value(),
-                ErrorCode.PARAMETER_VALIDATE_ERROR,
-                "Copilot connection [" + trimmed + "] is unavailable: "
-                    + connection.getUnavailableReason());
         }
         return CopilotConnectionIdUtil.normalize(connection.getName());
     }

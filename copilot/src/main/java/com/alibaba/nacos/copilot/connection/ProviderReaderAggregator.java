@@ -120,7 +120,7 @@ public class ProviderReaderAggregator {
                 ? e.getClass().getSimpleName() : e.getMessage();
             LOGGER.warn("Failed to validate Copilot connection [{}]: {}", connection.getName(),
                 reason);
-            return connection.withAvailability(false, reason);
+            return connection.withConfigValidity(false, reason);
         }
     }
 }

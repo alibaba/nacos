@@ -22,6 +22,7 @@ import com.alibaba.nacos.copilot.connection.ConnectionTable;
 import com.alibaba.nacos.copilot.connection.CopilotConnectionInfo;
 import com.alibaba.nacos.copilot.connection.CopilotConnectionStatus;
 import com.alibaba.nacos.copilot.connection.CopilotConnectionValidator;
+import com.alibaba.nacos.copilot.connection.CopilotHttpTransport;
 import com.alibaba.nacos.copilot.connection.CopilotModelConnection;
 import com.alibaba.nacos.copilot.connection.CopilotModelResolver;
 import com.alibaba.nacos.copilot.connection.CopilotModelRouter;
@@ -36,6 +37,8 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.studio.StudioManager;
@@ -57,11 +60,22 @@ import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.mock.env.MockEnvironment;
 import reactor.core.publisher.Mono;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -78,6 +92,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -112,8 +127,10 @@ class CopilotAgentManagerTest {
     @BeforeEach
     void setUp() {
         environment = new MockEnvironment();
+        // Studio initialization runs on its own executor in production; run it inline here so
+        // the assertions observe the result deterministically.
         copilotAgentManager = new CopilotAgentManager(configStorage,
-            providerReaders, modelResolver, modelRouter, environment);
+            providerReaders, modelResolver, modelRouter, environment, Runnable::run);
     }
     
     @Test
@@ -185,7 +202,7 @@ class CopilotAgentManagerTest {
         when(configStorage.isAvailable()).thenReturn(false);
         when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
         environment.setProperty("nacos.copilot.enabled", "true");
-        when(modelRouter.route(any(), any())).thenReturn(null);
+        when(modelRouter.candidates(any(), any())).thenReturn(Collections.emptyList());
         copilotAgentManager.refreshConfig();
         
         // When
@@ -202,7 +219,8 @@ class CopilotAgentManagerTest {
         when(configStorage.isAvailable()).thenReturn(false);
         when(providerReaders.readAll(any())).thenReturn(tableOf(connection));
         environment.setProperty("nacos.copilot.enabled", "true");
-        when(modelRouter.route(any(), any())).thenReturn(connection);
+        when(modelRouter.candidates(any(), any()))
+            .thenReturn(Collections.singletonList(connection));
         when(modelResolver.resolve(connection)).thenReturn(mockModel());
         copilotAgentManager.refreshConfig();
         
@@ -215,13 +233,13 @@ class CopilotAgentManagerTest {
     }
     
     @Test
-    void testCreateAgentSkipsUnavailableConnection() {
+    void testCreateAgentSkipsInvalidDeclaration() {
         // Given
         CopilotModelConnection connection = buildConnection("test-api-key")
-            .withAvailability(false, "missing provider");
+            .withConfigValidity(false, "missing provider");
         CopilotAgentManager manager = new CopilotAgentManager(configStorage,
             providerReaders, modelResolver, new DefaultCopilotModelRouter(),
-            new MockEnvironment());
+            new MockEnvironment(), Runnable::run);
         when(configStorage.isAvailable()).thenReturn(false);
         when(providerReaders.readAll(any())).thenReturn(tableOf(connection));
         environment.setProperty("nacos.copilot.enabled", "true");
@@ -243,7 +261,8 @@ class CopilotAgentManagerTest {
         when(providerReaders.readAll(any())).thenReturn(tableOf(connection));
         environment.setProperty("nacos.copilot.enabled", "true");
         environment.setProperty("nacos.copilot.selectedConnection", "selected");
-        when(modelRouter.route(any(), eq("selected"))).thenReturn(connection);
+        when(modelRouter.candidates(any(), eq("selected")))
+            .thenReturn(Collections.singletonList(connection));
         when(modelResolver.resolve(connection)).thenReturn(mockModel());
         copilotAgentManager.refreshConfig();
         
@@ -262,7 +281,8 @@ class CopilotAgentManagerTest {
         when(configStorage.isAvailable()).thenReturn(false);
         when(providerReaders.readAll(any())).thenReturn(tableOf(connection));
         environment.setProperty("nacos.copilot.enabled", "true");
-        when(modelRouter.route(any(), any())).thenReturn(connection);
+        when(modelRouter.candidates(any(), any()))
+            .thenReturn(Collections.singletonList(connection));
         when(modelResolver.resolve(connection))
             .thenThrow(new IllegalArgumentException("no provider"));
         copilotAgentManager.refreshConfig();
@@ -272,6 +292,55 @@ class CopilotAgentManagerTest {
         
         // Then
         assertNull(agent);
+    }
+    
+    @Test
+    void testCreateAgentFallsBackToNextCandidateWhenConstructionFails() {
+        // Given
+        CopilotModelConnection failing = buildConnection("failing-key");
+        CopilotModelConnection healthy = buildConnection("healthy-key",
+            ConnectionSource.DEPLOYMENT);
+        when(configStorage.isAvailable()).thenReturn(false);
+        when(providerReaders.readAll(any())).thenReturn(
+            new ConnectionTable(Arrays.asList(failing, healthy)));
+        environment.setProperty("nacos.copilot.enabled", "true");
+        when(modelRouter.candidates(any(), any())).thenReturn(Arrays.asList(failing, healthy));
+        when(modelResolver.resolve(failing))
+            .thenThrow(new IllegalArgumentException("provider missing"));
+        when(modelResolver.resolve(healthy)).thenReturn(mockModel());
+        copilotAgentManager.refreshConfig();
+        
+        // When
+        ReActAgent agent = copilotAgentManager.createAgent("test prompt");
+        
+        // Then
+        assertNotNull(agent);
+        verify(modelResolver).resolve(failing);
+        verify(modelResolver).resolve(healthy);
+    }
+    
+    @Test
+    void testCreateAgentDoesNotLogTheCredentialWhenConstructionFails() {
+        // Given
+        CopilotModelConnection connection = buildConnection("leaky-secret");
+        when(configStorage.isAvailable()).thenReturn(false);
+        when(providerReaders.readAll(any())).thenReturn(tableOf(connection));
+        environment.setProperty("nacos.copilot.enabled", "true");
+        when(modelRouter.candidates(any(), any()))
+            .thenReturn(Collections.singletonList(connection));
+        when(modelResolver.resolve(connection))
+            .thenThrow(new IllegalArgumentException("rejected key leaky-secret"));
+        copilotAgentManager.refreshConfig();
+        
+        // When
+        List<ILoggingEvent> warnings = captureLogs(
+            () -> assertNull(copilotAgentManager.createAgent("test prompt")));
+        
+        // Then
+        assertTrue(warnings.stream().anyMatch(event -> event.getFormattedMessage()
+            .contains("rejected key ******")));
+        assertFalse(warnings.stream().anyMatch(event -> event.getFormattedMessage()
+            .contains("leaky-secret")));
     }
     
     @Test
@@ -310,8 +379,8 @@ class CopilotAgentManagerTest {
         assertEquals("qwen-plus", info.getModel());
         assertEquals(ConnectionSource.LEGACY, info.getSource());
         assertTrue(info.isEnabled());
-        assertTrue(info.isAvailable());
-        assertNull(info.getUnavailableReason());
+        assertTrue(info.isConfigValid());
+        assertNull(info.getInvalidReason());
         assertTrue(info.isApiKeyConfigured());
         assertEquals("legacy", status.getActiveConnection());
         assertFalse(JacksonUtils.toJson(status).contains("super-secret-key"));
@@ -498,12 +567,12 @@ class CopilotAgentManagerTest {
             .withProperty("COPILOT_API_KEY", "test-api-key");
         when(configStorage.isAvailable()).thenReturn(false);
         environment.setProperty("nacos.copilot.enabled", "true");
-        CopilotConnectionValidator validator = new CopilotConnectionValidator(
-            new CopilotModelResolver());
+        CopilotConnectionValidator validator = new CopilotConnectionValidator();
         ProviderReaderAggregator realReaders = new ProviderReaderAggregator(
             Collections.singletonList(new LegacyConfigProviderReader()), validator);
         CopilotAgentManager realManager = new CopilotAgentManager(configStorage,
-            realReaders, new CopilotModelResolver(), new DefaultCopilotModelRouter(), environment);
+            realReaders, new CopilotModelResolver(mock(CopilotHttpTransport.class)),
+            new DefaultCopilotModelRouter(), environment);
         realManager.refreshConfig();
         
         // When
@@ -519,8 +588,7 @@ class CopilotAgentManagerTest {
             "{\"enabled\":true,\"model\":\"qwen-max\",\"apiKey\":\"stored-key\"}");
         when(configStorage.isAvailable()).thenReturn(true);
         when(configStorage.getSnapshot()).thenReturn(stored);
-        when(modelResolver.canResolve(any())).thenReturn(true);
-        CopilotConnectionValidator validator = new CopilotConnectionValidator(modelResolver);
+        CopilotConnectionValidator validator = new CopilotConnectionValidator();
         ProviderReaderAggregator realReaders = new ProviderReaderAggregator(
             Collections.singletonList(new LegacyConfigProviderReader()), validator);
         CopilotAgentManager realManager = new CopilotAgentManager(configStorage,
@@ -641,10 +709,8 @@ class CopilotAgentManagerTest {
             .withProperty("nacos.copilot.connections.Prod-Qwen.apiKey", "secret")
             .withProperty("nacos.copilot.selectedConnection", "PROD-QWEN");
         when(configStorage.isAvailable()).thenReturn(false);
-        when(modelResolver.canResolve(any())).thenReturn(true);
-        when(modelResolver.resolve(any())).thenReturn(mock(Model.class));
         environment.setProperty("nacos.copilot.enabled", "true");
-        CopilotConnectionValidator validator = new CopilotConnectionValidator(modelResolver);
+        CopilotConnectionValidator validator = new CopilotConnectionValidator();
         ProviderReaderAggregator realReaders = new ProviderReaderAggregator(
             Arrays.asList(new DeploymentConfigProviderReader(),
                 new LegacyConfigProviderReader()),
@@ -687,8 +753,8 @@ class CopilotAgentManagerTest {
         assertNotNull(manager.createAgent("test prompt"));
         ArgumentCaptor<CopilotModelConnection> captor =
             ArgumentCaptor.forClass(CopilotModelConnection.class);
-        verify(modelResolver, times(3)).resolve(captor.capture());
-        CopilotModelConnection used = captor.getAllValues().get(2);
+        verify(modelResolver).resolve(captor.capture());
+        CopilotModelConnection used = captor.getValue();
         assertEquals("prodqwen", used.getName());
         assertEquals("qwen-max", used.getModel());
         assertEquals("prod-key", used.getApiKey());
@@ -726,8 +792,8 @@ class CopilotAgentManagerTest {
         assertNotNull(manager.createAgent("test prompt"));
         ArgumentCaptor<CopilotModelConnection> used =
             ArgumentCaptor.forClass(CopilotModelConnection.class);
-        verify(modelResolver, times(3)).resolve(used.capture());
-        assertEquals("alpha", used.getAllValues().get(2).getName());
+        verify(modelResolver).resolve(used.capture());
+        assertEquals("alpha", used.getValue().getName());
     }
     
     @ParameterizedTest
@@ -736,7 +802,6 @@ class CopilotAgentManagerTest {
         when(configStorage.isAvailable()).thenReturn(true);
         when(configStorage.getSnapshot()).thenReturn(
             snapshotOf("{\"selectedConnection\":\"  " + selection + "  \"}"));
-        when(modelResolver.resolve(any())).thenReturn(mockModel());
         CopilotAgentManager manager = managerWithRealReaders(selectionEnvironment());
         
         List<ILoggingEvent> warnings = refreshAndCaptureWarnings(manager);
@@ -787,15 +852,15 @@ class CopilotAgentManagerTest {
         assertNotNull(manager.createAgent("test prompt"));
         ArgumentCaptor<CopilotModelConnection> captor =
             ArgumentCaptor.forClass(CopilotModelConnection.class);
-        verify(modelResolver, times(2)).resolve(captor.capture());
-        assertEquals("env-key", captor.getAllValues().get(1).getApiKey());
+        verify(modelResolver).resolve(captor.capture());
+        assertEquals("env-key", captor.getValue().getApiKey());
     }
     
     @Test
-    void testRefreshWarnsWhenSelectedConnectionIsUnavailable() {
+    void testRefreshWarnsWhenSelectedConnectionHasInvalidDeclaration() {
         CopilotModelConnection connection =
             buildConnection("test-api-key", ConnectionSource.DEPLOYMENT)
-                .withAvailability(false, "missing provider");
+                .withConfigValidity(false, "missing provider");
         when(configStorage.isAvailable()).thenReturn(false);
         when(providerReaders.readAll(any())).thenReturn(tableOf(connection));
         environment.setProperty("nacos.copilot.selectedConnection", "prod-qwen");
@@ -805,6 +870,26 @@ class CopilotAgentManagerTest {
         assertEquals(1, warnings.size());
         assertTrue(warnings.get(0).getFormattedMessage().contains("prodqwen"));
         assertTrue(warnings.get(0).getFormattedMessage().contains("missing provider"));
+    }
+    
+    @Test
+    void testRefreshWarnsWhenSelectedConnectionCannotRunInTheCurrentSnapshot() {
+        CopilotModelConnection connection = CopilotModelConnection.builder()
+            .name("prod-qwen")
+            .providerId("dashscope")
+            .model("qwen-max")
+            .source(ConnectionSource.DEPLOYMENT)
+            .apiKey("")
+            .build();
+        when(configStorage.isAvailable()).thenReturn(false);
+        when(providerReaders.readAll(any())).thenReturn(tableOf(connection));
+        environment.setProperty("nacos.copilot.selectedConnection", "prod-qwen");
+        
+        List<ILoggingEvent> warnings = refreshAndCaptureWarnings();
+        
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0).getFormattedMessage().contains("prodqwen"));
+        assertTrue(warnings.get(0).getFormattedMessage().contains("can not run"));
     }
     
     @Test
@@ -979,6 +1064,164 @@ class CopilotAgentManagerTest {
     }
     
     @Test
+    void testStudioInitializationRunsOffTheRefreshThread() {
+        try (MockedStatic<StudioManager> studio = mockStatic(StudioManager.class)) {
+            StudioManager.Builder builder = mockStudio(studio);
+            when(configStorage.isAvailable()).thenReturn(false);
+            when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
+            environment.setProperty("nacos.copilot.studioUrl", "http://studio");
+            List<Runnable> queued = new ArrayList<>();
+            CopilotAgentManager manager = managerWithStudioExecutor(queued::add);
+            
+            manager.refreshConfig();
+            
+            assertEquals(1, queued.size());
+            studio.verify(StudioManager::init, never());
+            queued.get(0).run();
+            studio.verify(StudioManager::init, times(1));
+            verify(builder).initialize();
+        }
+    }
+    
+    @Test
+    void testSupersededStudioInitializationIsIgnored() {
+        try (MockedStatic<StudioManager> studio = mockStatic(StudioManager.class)) {
+            StudioManager.Builder builder = mockStudio(studio);
+            when(configStorage.isAvailable()).thenReturn(false);
+            when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
+            environment.setProperty("nacos.copilot.studioUrl", "http://studio-a");
+            List<Runnable> queued = new ArrayList<>();
+            CopilotAgentManager manager = managerWithStudioExecutor(queued::add);
+            manager.refreshConfig();
+            environment.setProperty("nacos.copilot.studioUrl", "http://studio-b");
+            manager.refreshConfig();
+            
+            assertEquals(2, queued.size());
+            queued.get(0).run();
+            studio.verify(StudioManager::init, never());
+            queued.get(1).run();
+            studio.verify(StudioManager::init, times(1));
+            verify(builder).studioUrl("http://studio-b");
+        }
+    }
+    
+    @Test
+    void testClearingStudioUrlSupersedesPendingInitialization() {
+        try (MockedStatic<StudioManager> studio = mockStatic(StudioManager.class)) {
+            when(configStorage.isAvailable()).thenReturn(false);
+            when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
+            environment.setProperty("nacos.copilot.studioUrl", "http://studio-a");
+            List<Runnable> queued = new ArrayList<>();
+            CopilotAgentManager manager = managerWithStudioExecutor(queued::add);
+            manager.refreshConfig();
+            environment.setProperty("nacos.copilot.studioUrl", "");
+            manager.refreshConfig();
+            
+            assertEquals(1, queued.size());
+            queued.get(0).run();
+            studio.verify(StudioManager::init, never());
+        }
+    }
+    
+    @Test
+    void testClearingStudioUrlShutsDownInitializedStudio() {
+        try (MockedStatic<StudioManager> studio = mockStatic(StudioManager.class)) {
+            mockStudio(studio);
+            when(configStorage.isAvailable()).thenReturn(false);
+            when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
+            environment.setProperty("nacos.copilot.studioUrl", "http://studio-a");
+            
+            copilotAgentManager.refreshConfig();
+            environment.setProperty("nacos.copilot.studioUrl", "");
+            copilotAgentManager.refreshConfig();
+            
+            studio.verify(StudioManager::shutdown, times(1));
+        }
+    }
+    
+    @Test
+    void testSlowStudioInitializationIsAbandonedAtTheDeadline() throws Exception {
+        CountDownLatch slowRequest = new CountDownLatch(1);
+        CountDownLatch releaseSlow = new CountDownLatch(1);
+        HttpServer slowStudio = studioServer(exchange -> {
+            slowRequest.countDown();
+            awaitQuietly(releaseSlow, 30000);
+            respondJson(exchange, 200);
+        });
+        ExecutorService executor = studioTestExecutor();
+        CopilotAgentManager manager = managerWithTimeout(executor, Duration.ofMillis(250));
+        Logger logger = (Logger) LoggerFactory.getLogger(CopilotAgentManager.class);
+        ListAppender<ILoggingEvent> events = new ListAppender<>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            when(configStorage.isAvailable()).thenReturn(false);
+            when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
+            environment.setProperty("nacos.copilot.studioUrl", studioUrl(slowStudio));
+            
+            manager.refreshConfig();
+            
+            assertTrue(slowRequest.await(10, TimeUnit.SECONDS),
+                "the slow Studio endpoint never received the registration request");
+            long waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (System.nanoTime() < waitUntil && events.list.stream()
+                .noneMatch(event -> event.getFormattedMessage().contains("was abandoned"))) {
+                Thread.sleep(20);
+            }
+            assertTrue(events.list.stream()
+                .anyMatch(event -> event.getFormattedMessage().contains("was abandoned")));
+            assertFalse(StudioManager.isInitialized());
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+            releaseSlow.countDown();
+            StudioManager.shutdown();
+            manager.destroy();
+            slowStudio.stop(0);
+            executor.shutdownNow();
+        }
+    }
+    
+    @Test
+    void testSupersededSlowStudioInitializationDoesNotHoldUpTheNextEndpoint() throws Exception {
+        CountDownLatch slowRequest = new CountDownLatch(1);
+        CountDownLatch releaseSlow = new CountDownLatch(1);
+        CountDownLatch fastRequest = new CountDownLatch(1);
+        HttpServer slowStudio = studioServer(exchange -> {
+            slowRequest.countDown();
+            awaitQuietly(releaseSlow, 30000);
+            respondJson(exchange, 200);
+        });
+        HttpServer fastStudio = studioServer(exchange -> {
+            fastRequest.countDown();
+            respondJson(exchange, 503);
+        });
+        ExecutorService executor = studioTestExecutor();
+        CopilotAgentManager manager = managerWithTimeout(executor, Duration.ofMillis(250));
+        try {
+            when(configStorage.isAvailable()).thenReturn(false);
+            when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
+            environment.setProperty("nacos.copilot.studioUrl", studioUrl(slowStudio));
+            manager.refreshConfig();
+            assertTrue(slowRequest.await(10, TimeUnit.SECONDS),
+                "the slow Studio endpoint never received the registration request");
+            
+            environment.setProperty("nacos.copilot.studioUrl", studioUrl(fastStudio));
+            manager.refreshConfig();
+            
+            assertTrue(fastRequest.await(5, TimeUnit.SECONDS),
+                "the latest Studio endpoint waited for the hung initialization");
+        } finally {
+            releaseSlow.countDown();
+            StudioManager.shutdown();
+            manager.destroy();
+            slowStudio.stop(0);
+            fastStudio.stop(0);
+            executor.shutdownNow();
+        }
+    }
+    
+    @Test
     void testStoredConfigurationInheritsDefaultsForAbsentFields() {
         when(configStorage.isAvailable()).thenReturn(true);
         when(configStorage.getSnapshot())
@@ -1092,16 +1335,12 @@ class CopilotAgentManagerTest {
         CopilotConnectionInfo legacy = manager.getConnectionStatus().getConnections().get(0);
         assertEquals(expectedSource, legacy.getActualSource());
         assertEquals(expectedKey != null, legacy.isApiKeyConfigured());
-        assertEquals(expectedKey != null, legacy.isAvailable());
-        if (expectedKey != null) {
-            ArgumentCaptor<CopilotModelConnection> captor =
-                ArgumentCaptor.forClass(CopilotModelConnection.class);
-            verify(modelResolver).canResolve(captor.capture());
-            assertEquals(expectedKey, captor.getValue().getApiKey());
-        } else {
+        // A missing credential is a call-time condition, not an invalid declaration.
+        assertTrue(legacy.isConfigValid());
+        if (expectedKey == null) {
             assertEquals(Boolean.TRUE, manager.getConfig().getApiKeyCleared());
-            verifyNoInteractions(modelResolver);
         }
+        verifyNoInteractions(modelResolver);
     }
     
     private static Stream<Arguments> legacyCredentialCases() {
@@ -1155,7 +1394,7 @@ class CopilotAgentManagerTest {
     @ParameterizedTest
     @MethodSource("legacyDeclarationCases")
     void testLegacyExistsOnlyForActualDeclarations(String storedJson, String deploymentModel,
-        boolean expectedLegacy) {
+        boolean expectedLegacy, boolean expectedConfigValid) {
         MockEnvironment environment = new MockEnvironment();
         if (deploymentModel != null) {
             environment.setProperty("nacos.copilot.model", deploymentModel);
@@ -1169,19 +1408,22 @@ class CopilotAgentManagerTest {
         assertEquals(expectedLegacy ? 1 : 0, manager.getConnectionStatus().getConnections().size());
         assertEquals(expectedLegacy ? 1 : 0, warnings.size());
         if (expectedLegacy) {
-            assertFalse(manager.getConnectionStatus().getConnections().get(0).isAvailable());
+            CopilotConnectionInfo legacy =
+                manager.getConnectionStatus().getConnections().get(0);
+            assertEquals(expectedConfigValid, legacy.isConfigValid());
+            assertFalse(legacy.isApiKeyConfigured());
         }
         verifyNoInteractions(modelResolver);
     }
     
     private static Stream<Arguments> legacyDeclarationCases() {
-        return Stream.of(Arguments.of("{}", null, false),
-            Arguments.of("{\"selectedConnection\":null}", null, false),
-            Arguments.of("{\"model\":\"qwen-turbo\"}", null, true),
-            Arguments.of("{}", "qwen-turbo", true),
-            Arguments.of("{\"model\":null}", null, true),
-            Arguments.of("{}", "", true),
-            Arguments.of("{\"apiKey\":null}", null, true));
+        return Stream.of(Arguments.of("{}", null, false, false),
+            Arguments.of("{\"selectedConnection\":null}", null, false, false),
+            Arguments.of("{\"model\":\"qwen-turbo\"}", null, true, true),
+            Arguments.of("{}", "qwen-turbo", true, true),
+            Arguments.of("{\"model\":null}", null, true, false),
+            Arguments.of("{}", "", true, false),
+            Arguments.of("{\"apiKey\":null}", null, true, true));
     }
     
     @Test
@@ -1201,7 +1443,8 @@ class CopilotAgentManagerTest {
         assertEquals("deployment-model", connection.getModel());
         assertNull(connection.getProviderId());
         assertFalse(connection.isApiKeyConfigured());
-        assertFalse(connection.isAvailable());
+        assertFalse(connection.isConfigValid());
+        assertTrue(connection.getInvalidReason().contains("providerId"));
         verifyNoInteractions(modelResolver);
     }
     
@@ -1271,8 +1514,8 @@ class CopilotAgentManagerTest {
         assertEquals("higher-model", alpha.getModel());
         assertEquals("dashscope", alpha.getProviderId());
         assertFalse(alpha.isApiKeyConfigured());
-        assertFalse(alpha.isAvailable());
-        assertEquals("apiKey is explicitly cleared", alpha.getUnavailableReason());
+        assertTrue(alpha.isConfigValid());
+        assertNull(alpha.getInvalidReason());
         assertNull(alpha.getActualSource());
     }
     
@@ -1366,23 +1609,86 @@ class CopilotAgentManagerTest {
         CopilotConnectionInfo connection = status.getConnections().get(0);
         assertEquals("legacy", connection.getName());
         assertEquals(ConnectionSource.DEPLOYMENT, connection.getSource());
-        assertFalse(connection.isAvailable());
-        assertTrue(connection.getUnavailableReason().contains("declaration"));
+        assertFalse(connection.isConfigValid());
+        assertTrue(connection.getInvalidReason().contains("declaration"));
         assertFalse(connection.isApiKeyConfigured());
         assertNull(connection.getActualSource());
         assertNull(status.getActiveConnection());
         verifyNoInteractions(modelResolver);
     }
     
+    private CopilotAgentManager managerWithStudioExecutor(Executor studioExecutor) {
+        return new CopilotAgentManager(configStorage, providerReaders, modelResolver, modelRouter,
+            environment, studioExecutor);
+    }
+    
+    private CopilotAgentManager managerWithTimeout(ExecutorService studioExecutor,
+        Duration timeout) {
+        return new CopilotAgentManager(configStorage, providerReaders, modelResolver, modelRouter,
+            environment, studioExecutor, timeout);
+    }
+    
+    private ExecutorService studioTestExecutor() {
+        return Executors.newCachedThreadPool(runnable -> {
+            Thread thread = new Thread(runnable, "copilot-studio-test");
+            thread.setDaemon(true);
+            return thread;
+        });
+    }
+    
+    private HttpServer studioServer(StudioHandler handler) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try {
+                handler.handle(exchange);
+            } catch (Exception ignored) {
+                // The stub is torn down together with the test; a closing exchange is expected.
+            } finally {
+                exchange.close();
+            }
+        });
+        server.setExecutor(Executors.newCachedThreadPool(runnable -> {
+            Thread thread = new Thread(runnable, "copilot-studio-stub");
+            thread.setDaemon(true);
+            return thread;
+        }));
+        server.start();
+        return server;
+    }
+    
+    private static String studioUrl(HttpServer server) {
+        return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+    
+    private static void respondJson(HttpExchange exchange, int status) throws IOException {
+        byte[] body = "{}".getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, body.length);
+        try (OutputStream output = exchange.getResponseBody()) {
+            output.write(body);
+        }
+    }
+    
+    private static void awaitQuietly(CountDownLatch latch, long millis) {
+        try {
+            latch.await(millis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+    
+    private interface StudioHandler {
+        
+        void handle(HttpExchange exchange) throws Exception;
+    }
+    
     private CopilotAgentManager managerWithRealReaders(MockEnvironment environment) {
-        CopilotConnectionValidator validator = new CopilotConnectionValidator(modelResolver);
-        // Model-only/cleared connections must fail existing validation before probing.
-        org.mockito.Mockito.lenient().when(modelResolver.canResolve(any())).thenReturn(true);
+        CopilotConnectionValidator validator = new CopilotConnectionValidator();
         ProviderReaderAggregator readers = new ProviderReaderAggregator(Arrays.asList(
             new DeploymentConfigProviderReader(),
             new LegacyConfigProviderReader()), validator);
         return new CopilotAgentManager(configStorage, readers,
-            modelResolver, new DefaultCopilotModelRouter(), environment);
+            modelResolver, new DefaultCopilotModelRouter(), environment, Runnable::run);
     }
     
     private StoredCopilotConfig snapshotOf(String json) {
@@ -1394,12 +1700,16 @@ class CopilotAgentManagerTest {
     }
     
     private List<ILoggingEvent> refreshAndCaptureWarnings(CopilotAgentManager manager) {
+        return captureLogs(manager::refreshConfig);
+    }
+    
+    private List<ILoggingEvent> captureLogs(Runnable action) {
         Logger logger = (Logger) LoggerFactory.getLogger(CopilotAgentManager.class);
         ListAppender<ILoggingEvent> events = new ListAppender<>();
         events.start();
         logger.addAppender(events);
         try {
-            manager.refreshConfig();
+            action.run();
         } finally {
             logger.detachAppender(events);
             events.stop();
