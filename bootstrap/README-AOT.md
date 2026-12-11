@@ -422,8 +422,86 @@ opt-in, release rejection for skipped/dry builds, and launcher argument handling
 that the ordinary JVM server JAR and classes are not contaminated by generated AOT/build tools.
 Logs are retained in the printed temporary directory; `--work-dir` selects a fresh directory.
 
-These build integration tests do not establish database or Native runtime compatibility. Validate
-the packaged executable separately with the HTTP/SDK suites and persistence restarts below.
+These build integration tests do not establish database or Native runtime compatibility. The
+[Native integration tests](#native-integration-tests) run the HTTP/SDK suites against the packaged
+executable. Persistence restarts are validated separately, as described below.
+
+## Native integration tests
+
+`.github/workflows/native-it.yml` builds the Server as a Native executable and runs the OpenAPI, Java SDK
+and Maintainer SDK integration suites of `.github/workflows/it-new.yml` against it. It runs on every pull
+request to `develop` and on demand. It answers the two questions that a Native build can get wrong without
+a compile error: does the executable start, and do the suites that pass on the JVM Server pass on it. A
+missing registration shows up as a failing suite, so a change of a dependency, a plugin or the metadata
+is checked without a manual Native build.
+
+The job builds one configuration: `-Pnative,release-native,!dev`, standalone, merged deployment, embedded
+H2, the ARD adaptor and the MCP registry on, and the bundled metadata as it is. It extracts the archive,
+applies the packaged-configuration changes of `it-new.yml` (authentication secrets, the ARD catalog URL,
+anonymous AI access, RAD capacities, shorter reconciliation intervals), and repeats the structural choices
+of the build, which the Server checks at startup. It starts the executable with
+`bin/startup-native.sh -m standalone` and waits for the console liveness, the ARD catalog on port 9080 and
+the MCP lifecycle marker in the log, as `it-new.yml` does. Then it runs `AuthScopeGuardITCase`, the OpenAPI
+suite, the Java SDK suite, the Maintainer SDK suite and `AuthScopeGuardITCase` again, each as a step of its
+own, so a failing suite fails the job.
+
+Where it differs from `it-new.yml`:
+
+- The Server is the executable of the archive, on embedded H2, and the whole job runs on GraalVM
+  Community 25.2, the toolchain of this document. The Logback configuration of a Native executable is
+  fixed at build time and writes to `${user.home}/nacos/logs`, so the job passes
+  `-Dnacos.logs.path=<home>/logs` in `NACOS_NATIVE_OPTS`. The readiness checks and the uploaded logs read
+  that directory.
+- The `native` profile selects neither the AI importer plugin nor the LDAP and OIDC auth plugins, so the
+  OpenAPI scenarios that need them are disabled with `-Dnacos.test.plugin.ai-importer.enabled=false`,
+  `-Dnacos.test.plugin.ldap-auth.enabled=false` and `-Dnacos.test.plugin.oidc-auth.enabled=false`. Without
+  these properties, which is the case in `it-new.yml`, every scenario runs. The convention is in the
+  [API integration test spec](../specs/en/testing/api-integration-test-spec.md#52-plugin-dependent-scenarios).
+  Nothing else is excluded and no failure is tolerated: a failing test is a defect of the Native build or
+  of the test. When a plugin joins the `native` profile, remove its property from the workflow, so that
+  its scenarios run.
+- The Jackson 3 variants of the SDK suites, which only change the JSON adapter of the client, and the check
+  that turns client authentication off and on in the running Server are not repeated.
+
+What the job does not check: the Istio adaptor, the Kubernetes sync, the DNS adaptor, Oracle, MySQL and
+PostgreSQL, a cluster, a restart of the Server on its data (so the snapshot paths described under
+[What it covers](#what-it-covers) are not reached), a build with `--exact-reachability-metadata`, and
+platforms other than Linux x86_64.
+
+### Time and memory
+
+The job takes 30 to 36 minutes on a GitHub-hosted `ubuntu-latest` runner (4 CPUs, 16 GB, GraalVM Community
+25.2.4): 1 to 2 minutes for the JVM artifacts of the test modules, 6 to 10 minutes for the Native build, and
+22 to 23 minutes for the suites (OpenAPI 10, Java SDK 12, Maintainer SDK 1). The Native compiler is the part
+that needs memory. It was measured for the configuration of the job (quick build `-Ob`, G1, the bundled
+metadata), on the same commit, with only `nacos.native.build.heap`, `nacos.native.build.parallelism` and the
+garbage collector of the builder changed:
+
+| Builder heap | Parallelism | `native-image` | Peak RSS of the builder | Used on the machine at most | Result |
+| --- | --- | --- | --- | --- | --- |
+| 10g | 4 | 5 min 15 s | 11.65 GiB | 14.2 GiB | built |
+| 8g (default) | 2 | 7 min 15 s | 9.50 GiB | 11.9 GiB | built |
+| 8g | 1 | 7 min 10 s | 9.55 GiB | 12.0 GiB | built |
+| 6g | 2 | 4 min 56 s | 7.51 GiB | 10.2 GiB | built |
+| 6g, Serial GC | 2 | 12 min 16 s | 7.30 GiB | 10.0 GiB | built |
+| 5g | 2 | | | | `OutOfMemoryError: Java heap space` in the builder |
+| 5g, Serial GC | 2 | | | | same, after 46 min |
+| 4.5g | 1, 2 | | | | same |
+| 4g | 1 | | | | same |
+
+- The heap decides the memory: the builder needs about 1.5 GiB more than its heap, and the Maven JVM and
+  the system come on top. The smallest heap that completes is 6g, so a build needs a machine with about
+  10 GiB. It does not fit a runner with 8 GB, and a limit of 7 GiB for the build (a cgroup, with the Maven
+  heap at 768 MB) ended in the same `OutOfMemoryError` for 5g and 6g.
+- The parallelism changes neither the memory nor the time that can be told from the variation between runs.
+  The `native-image` step of the default configuration took 5 min 47 s in one run and 7 min 15 s in another,
+  and the whole Native build of the job took between 5 min 39 s and 9 min 56 s in five runs.
+- Serial GC does not make the build fit a smaller machine. At 6g it saves 0.2 GiB and takes 2.5 times as
+  long, and 64 % of that time is garbage collection. At 5g it still runs out of memory.
+- The default (8g, parallelism 2) is what the job uses. The 2 GB between it and the smallest heap are
+  headroom for the metadata and the dependencies to grow before the builder fails with the error above. When
+  it does, raise `nacos.native.build.heap`.
+- The Server itself is small: it runs with `-Xmx1g`, and its resident set is about 480 MiB after the suites.
 
 ## Generate and run JVM AOT
 
@@ -570,7 +648,7 @@ The opt-in Maven packaging does not establish full API, plugin or platform certi
 | Oracle GraalVM 25.0.4 Native Server / MySQL or PostgreSQL | Selected standalone All-mode paths passed |
 | Oracle GraalVM 25.0.4 Native Server / embedded Derby without runtime class loading | Image compiles, but SQL execution fails |
 | GraalVM CE 25.4.4.1.1 Native Server / Derby with experimental runtime class loading | Selected standalone paths passed; experimental, not a stable compatibility promise |
-| Native Server / embedded H2, standalone | Measured before H2 joined the default `native` profile: smoke and restart checks pass, including the configuration and its history after a restart on the same data directory. Remaining integration failures need components that the Native profile does not select |
+| Native Server / embedded H2, standalone | The OpenAPI, Java SDK and Maintainer SDK suites pass on every pull request ([Native integration tests](#native-integration-tests)), except the scenarios that need components that the Native profile does not select. A restart on the same data directory was measured before H2 joined the default `native` profile: the configuration and its history were read back |
 | Native Console / ordinary JVM Server with Derby | Selected paths passed; Derby runs in the JVM Server |
 | Native Server / Oracle Database | Outside the scope, see [Oracle is outside the scope](#oracle-is-outside-the-scope) |
 
