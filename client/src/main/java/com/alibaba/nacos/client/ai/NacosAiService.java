@@ -448,6 +448,8 @@ public class NacosAiService implements AiService {
     
     private final class McpServiceDelegate implements McpService {
         
+        private final Object subscriptionLock = new Object();
+        
         @Override
         public McpServerDetailInfo getMcpServer(String mcpName, String version)
             throws NacosException {
@@ -547,7 +549,9 @@ public class NacosAiService implements AiService {
             }
             McpServerListenerInvoker listenerInvoker =
                 new McpServerListenerInvoker(mcpServerListener);
-            aiChangeNotifier.registerListener(mcpName, version, listenerInvoker);
+            synchronized (subscriptionLock) {
+                aiChangeNotifier.registerListener(mcpName, version, listenerInvoker);
+            }
             McpServerDetailInfo result = mcpServerCacheHolder.getMcpServer(mcpName, version);
             if (result == null) {
                 try {
@@ -558,7 +562,12 @@ public class NacosAiService implements AiService {
                         throw e;
                     }
                 }
-                mcpServerCacheHolder.addMcpServerUpdateTask(mcpName, version);
+            }
+            synchronized (subscriptionLock) {
+                // The last listener may have unsubscribed while the query was in progress.
+                if (aiChangeNotifier.isMcpServerSubscribed(mcpName, version)) {
+                    mcpServerCacheHolder.addMcpServerUpdateTask(mcpName, version);
+                }
             }
             if (null != result && !listenerInvoker.isInvoked()) {
                 listenerInvoker.invoke(new NacosMcpServerEvent(result));
@@ -580,9 +589,11 @@ public class NacosAiService implements AiService {
             }
             McpServerListenerInvoker listenerInvoker =
                 new McpServerListenerInvoker(mcpServerListener);
-            aiChangeNotifier.deregisterListener(mcpName, version, listenerInvoker);
-            if (!aiChangeNotifier.isMcpServerSubscribed(mcpName, version)) {
-                mcpServerCacheHolder.removeMcpServerUpdateTask(mcpName, version);
+            synchronized (subscriptionLock) {
+                aiChangeNotifier.deregisterListener(mcpName, version, listenerInvoker);
+                if (!aiChangeNotifier.isMcpServerSubscribed(mcpName, version)) {
+                    mcpServerCacheHolder.removeMcpServerUpdateTask(mcpName, version);
+                }
             }
         }
     }

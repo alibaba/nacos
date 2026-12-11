@@ -233,6 +233,7 @@ MCP lifecycle/application service
 6. Client API Endpoint 注册继续使用当前按 Version 划分的 Runtime Service、Cluster 和
    Instance metadata。
 7. `subscribeMcpServer` 继续轮询完整 MCP Query 投影，不直接订阅底层 Naming Service。
+   MCP 名称和版本选择器有活动监听者时持续轮询，包括重新订阅时以缓存详情作为初始结果的情况。
 
 Direct 持久 Service 是当前 MCP 数据和外部消费者契约，不是降级投影。Offline 会从
 Serving Manifest 中移除 Version，但保留内容和 Direct Service，以便后续再次 Online。

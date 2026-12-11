@@ -201,18 +201,60 @@ public class AiServiceJavaSdkITCase extends JavaSdkBaseITCase {
         assertNotNull(detail.getResourceSpec(), detail.toString());
 
         AtomicReference<McpServerDetailInfo> callback = new AtomicReference<>();
-        AbstractNacosMcpServerListener listener = new AbstractNacosMcpServerListener() {
-            @Override
-            public void onEvent(NacosMcpServerEvent event) {
-                callback.set(event.getMcpServerDetailInfo());
-            }
-        };
+        AbstractNacosMcpServerListener listener = recordMcpDetails(callback);
         addCleanup(() -> aiService.mcp().unsubscribeMcpServer(mcpName, version, listener));
         McpServerDetailInfo subscribed = aiService.subscribeMcpServer(mcpName, version, listener);
         assertEquals(mcpId, subscribed.getId(), subscribed.toString());
         waitUntil("subscribe should invoke listener with current MCP detail",
                 () -> callback.get() != null);
         assertEquals(mcpId, callback.get().getId(), callback.get().toString());
+    }
+
+    @Test
+    public void testCachedLatestMcpResubscribeReceivesEndpointUpdate() throws Exception {
+        AiService publisher = createAiService();
+        Properties observerProperties = sdkProperties();
+        observerProperties.setProperty(AiConstants.AI_MCP_SERVER_CACHE_UPDATE_INTERVAL, "1000");
+        AiService observer = createAiService(observerProperties);
+        McpMaintainerService maintainer = createMcpMaintainerService();
+        String mcpName = randomServiceName("mcp-resubscribe");
+        String version = "1.0.0";
+        String exportPath = "/mcp/resubscribe";
+        int endpointPort = randomPort();
+
+        String mcpId = publisher.releaseMcpServer(
+                buildRemoteMcpServer(mcpName, version, exportPath),
+                buildMcpToolSpecification(mcpName));
+        addCleanup(() -> maintainer.deleteMcpServer(Constants.DEFAULT_NAMESPACE_ID, mcpName,
+                null, null));
+
+        AtomicReference<McpServerDetailInfo> initialDetail = new AtomicReference<>();
+        AbstractNacosMcpServerListener firstListener = recordMcpDetails(initialDetail);
+        addCleanup(() -> observer.unsubscribeMcpServer(mcpName, firstListener));
+        assertEquals(mcpId, observer.subscribeMcpServer(mcpName, firstListener).getId());
+        waitUntil("first listener should receive the initial MCP detail",
+                () -> initialDetail.get() != null);
+        assertEquals(mcpId, initialDetail.get().getId());
+        List<McpEndpointInfo> initialEndpoints = initialDetail.get().getBackendEndpoints();
+        assertTrue(initialEndpoints == null || initialEndpoints.isEmpty(),
+                "initial MCP detail should have no backend endpoints");
+        observer.unsubscribeMcpServer(mcpName, firstListener);
+
+        AtomicReference<McpServerDetailInfo> resubscribedDetail = new AtomicReference<>();
+        AbstractNacosMcpServerListener nextListener = recordMcpDetails(resubscribedDetail);
+        addCleanup(() -> observer.unsubscribeMcpServer(mcpName, nextListener));
+        assertEquals(mcpId, observer.subscribeMcpServer(mcpName, nextListener).getId());
+        waitUntil("new listener should receive the cached MCP detail",
+                () -> resubscribedDetail.get() != null);
+        assertEquals(mcpId, resubscribedDetail.get().getId());
+
+        publisher.registerMcpServerEndpoint(mcpName, LOCALHOST, endpointPort, version);
+        addCleanup(() -> publisher.deregisterMcpServerEndpoint(mcpName, LOCALHOST, endpointPort));
+        waitUntil("registered MCP endpoint should be visible from direct query",
+                () -> containsMcpEndpoint(observer.getMcpServer(mcpName), endpointPort,
+                        exportPath, null));
+        waitUntil("new listener should receive the MCP endpoint published after resubscribe",
+                () -> containsMcpEndpoint(resubscribedDetail.get(), endpointPort, exportPath, null));
     }
 
     @Test
@@ -888,6 +930,16 @@ public class AiServiceJavaSdkITCase extends JavaSdkBaseITCase {
                 if (null != agentCard && version.equals(agentCard.getVersion())) {
                     latch.countDown();
                 }
+            }
+        };
+    }
+
+    private AbstractNacosMcpServerListener recordMcpDetails(
+            AtomicReference<McpServerDetailInfo> detail) {
+        return new AbstractNacosMcpServerListener() {
+            @Override
+            public void onEvent(NacosMcpServerEvent event) {
+                detail.set(event.getMcpServerDetailInfo());
             }
         };
     }
