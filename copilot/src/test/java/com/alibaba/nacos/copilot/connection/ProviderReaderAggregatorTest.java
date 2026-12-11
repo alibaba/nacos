@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.env.MockEnvironment;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -45,7 +46,7 @@ import static org.mockito.Mockito.when;
 class ProviderReaderAggregatorTest {
     
     private static final ProviderReadContext CONTEXT =
-        new ProviderReadContext(new CopilotProperties());
+        new ProviderReadContext(new MockEnvironment(), new CopilotProperties(), false, null);
     
     @Mock
     private CopilotConnectionValidator connectionValidator;
@@ -69,6 +70,21 @@ class ProviderReaderAggregatorTest {
         
         assertEquals(1, table.size());
         assertEquals("qwen-max", table.get("PROD-QWEN").getModel());
+    }
+    
+    @Test
+    void testUnderscoreAndDashSpellingsShareCanonicalIdentityAcrossReaders() {
+        ProviderReaderAggregator aggregator = aggregator(
+            reader(100, Collections.singletonList(
+                buildConnection("Prod_Qwen", "legacy-model", true, 100))),
+            reader(10, Collections.singletonList(
+                buildConnection("PROD-QWEN", "deployment-model", true, 10))));
+        
+        ConnectionTable table = aggregator.readAll(CONTEXT);
+        
+        assertEquals(1, table.size());
+        assertEquals("prodqwen", table.get("prod_qwen").getName());
+        assertEquals("deployment-model", table.get("prod_qwen").getModel());
     }
     
     @Test
@@ -151,8 +167,8 @@ class ProviderReaderAggregatorTest {
         
         ConnectionTable table = aggregator.readAll(CONTEXT);
         
-        assertEquals("prod-qwen", table.getAll().iterator().next().getName());
-        assertEquals("prod-qwen", table.getDefault().getName());
+        assertEquals("prodqwen", table.getAll().iterator().next().getName());
+        assertEquals("prodqwen", table.getDefault().getName());
     }
     
     @Test

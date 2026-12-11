@@ -250,6 +250,49 @@ public class ConfigHistoryAdminApiOpenApiITCase extends ConfigAdminApiBaseITCase
         assertTrue(ext.path("gray_rule").asText().contains("tagv2"));
     }
 
+    @Test
+    public void testGrayCasRecordsPreviousVersionAndRejectsStaleMd5() throws Exception {
+        String dataId = randomDataId("gray-cas");
+        String groupName = randomGroupName("gray-cas");
+        String grayName = "tagv2_cas_it";
+        String oldContent = "gray-before-cas";
+        String newContent = "gray-after-cas";
+        String oldMd5 = MD5Utils.md5Hex(oldContent, "UTF-8");
+        addCleanup(() -> deleteGrayQuietly(dataId, groupName, "", grayName));
+        Query gray = configQuery(dataId, groupName, "").addParam("grayName", grayName)
+                .addParam("grayRuleExp", "region=hz").addParam("grayVersion", "1.0.0");
+        postFormOk(ADMIN_CONFIG_GRAY_PATH, gray.addParam("content", oldContent));
+        JsonNode initialRows = getJsonOk(ADMIN_HISTORY_LIST_PATH,
+                historyQuery(dataId, groupName, "", 1, 10)).path("data").path("pageItems");
+
+        HttpPost update = new HttpPost(requestUrl(ADMIN_CONFIG_GRAY_PATH + "?"
+                + gray.addParam("content", newContent).toQueryUrl()));
+        update.setHeader("casMd5", oldMd5);
+        HttpResponse updated = executeRaw(update);
+        assertEquals(200, updated.code(), updated.body());
+        assertSuccess(JacksonUtils.toObj(updated.body()));
+
+        JsonNode rows = getJsonOk(ADMIN_HISTORY_LIST_PATH,
+                historyQuery(dataId, groupName, "", 1, 10)).path("data").path("pageItems");
+        assertEquals(initialRows.size() + 1, rows.size(), rows.toString());
+        JsonNode detail = getJsonOk(ADMIN_HISTORY_PATH, configQuery(dataId, groupName, "")
+                .addParam("nid", rows.get(0).path("id").asText())).path("data");
+        assertEquals("U", detail.path("opType").asText().trim());
+        assertEquals(grayName, detail.path("grayName").asText());
+        assertEquals(oldContent, detail.path("content").asText());
+        assertEquals(oldMd5, detail.path("md5").asText());
+
+        HttpPost rejected = new HttpPost(requestUrl(ADMIN_CONFIG_GRAY_PATH + "?"
+                + gray.addParam("content", "gray-rejected").toQueryUrl()));
+        rejected.setHeader("casMd5", oldMd5);
+        assertError(executeRaw(rejected), 500, ErrorCode.RESOURCE_CONFLICT, "Cas publish gray");
+        JsonNode current = getJsonOk(ADMIN_CONFIG_GRAY_PATH,
+                configQuery(dataId, groupName, "").addParam("grayName", grayName)).path("data");
+        assertEquals(newContent, current.path("content").asText());
+        assertEquals(rows, getJsonOk(ADMIN_HISTORY_LIST_PATH, historyQuery(dataId, groupName, "", 1, 10))
+                .path("data").path("pageItems"));
+    }
+
     private void assertCasOperationMessage(String dataId, String groupName, String oldContent)
             throws Exception {
         String path = ADMIN_CONFIG_PATH;

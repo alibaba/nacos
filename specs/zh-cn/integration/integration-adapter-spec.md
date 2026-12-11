@@ -139,23 +139,38 @@ registry、skills.sh 或其他 AI Registry 协议兼容面。
 
 当前启用方式和接口面：
 
-- 自动配置默认启用，除非设置 `nacos.copilot.enabled=false`；
+- Copilot bean 对所有非 `server` 部署类型都会加载；`nacos.copilot.enabled` 默认 `true`，
+  在运行时求值，设为 `false` 时拒绝新的请求，但配置 API 与连接表仍可用于管理；
 - 当 `nacos.deployment.type=server` 时不会加载该模块；
 - 控制台 route 位于 `/v3/console/copilot/*`；
 - 流式操作使用 server-sent events，而不是普通 JSON response wrapper；
 - LLM 访问通过 `nacos.copilot.connections.<name>.*` 配置的部署侧模型连接提供；没有可用部署侧
-  连接时回退到由 `nacos.copilot.apiKey`、`nacos.copilot.model` 与 `COPILOT_API_KEY` 映射出的
-  `legacy` 连接；
+  连接时回退到由已声明的 `nacos.copilot.apiKey`、`nacos.copilot.model`、已存旧字段或
+  `COPILOT_API_KEY` 映射出的 `legacy` 连接；没有真实的旧配置声明时，不生成虚构的 `legacy`
+  连接，也不输出废弃告警；
 - `nacos.copilot.selectedConnection` 指定控制台选中的连接；
 - AgentScope Studio 通过 `nacos.copilot.studioUrl` 和 `nacos.copilot.studioProject` 配置。
 
-生效配置按字段合并：`nacos.copilot.*` 中显式设置的字段覆盖 `copilot-config.json` 中的同名值，
-`copilot-config.json` 中的值覆盖内置默认值；部署配置未设置的字段回退到 `copilot-config.json`，
-两者都没有时使用默认值。`selectedConnection`、`enabled`、`studioUrl` 等字段遵循同一优先级，
-因此升级时已存在的旧 `copilot-config.json` 不会掩盖新部署配置中显式设置的值。连接表按连接
-来源规则独立合并（部署侧连接替换同名 `legacy` 连接）。`nacos.copilot.selectedConnection`
-的值为空或仅含空白时，视为该字段未声明：已存选择继续生效，也不按部署覆盖上报。该空值规则
-仅针对选择字段，不改变凭据字段"空值即清除"的既有语义。
+生效配置在每次刷新时各读取一次三路输入，再按字段解析：部署配置、`copilot-config.json` 与
+纯内置默认值（不能使用已绑定部署值的 properties bean）。全局字段按部署声明、已存值、默认值
+的优先级解析；部署侧声明的凭据与选择同时带出来源，控制台可以区分部署值与已存值。因此升级时
+已存在的旧 `copilot-config.json` 不会掩盖新部署配置中显式设置的值。
+
+字符串字段为三态：某来源缺失该字段时继承更低来源；声明为 `null`、空串或纯空白表示清除，
+并阻断所有更低来源。`false` 与 `0` 是实值，类型与必填校验仍然保留。全局 `enabled` 的部署
+声明必须是合法 Boolean；非法或空白值会使运行时刷新失败并保留上一快照，而不是继承更低来源。
+冷启动遇到该值时记录日志并以空快照（禁用）启动，不阻断服务启动。
+部署连接声明绑定失败时，该连接仍以不可用的部署连接发布并保留绑定诊断，从而替换同名的更低
+来源连接，而不是丢弃声明后让旧值重新出现。已存文档按原始 JSON 读取，因此"未包含该字段"
+与"显式清除该字段"可以区分；清除也不通过丢掉声明来表达，否则旧值会重新出现。已存 JSON
+`null` 清除声明在保存其他字段时仍会保留。设置、连接表及其来源一次发布到同一快照。
+
+升级影响：部署配置中的空白占位值现在表示清除，不再继承已存值；旧连接凭据优先级改为部署、
+已存、环境变量，不再是环境变量优先。升级前请检查已有占位值与凭据。
+
+`nacos.copilot.selectedConnection` 遵循同一三态规则：部署侧空值现在表示清除，路由使用
+`Automatic`，而不再像上一版本那样让已存选择继续生效。连接表按来源独立合并：部署侧连接以完整
+定义替换归一化名字相同的连接，不继承任何已存或旧配置字段。
 
 模型连接规则：
 
@@ -163,20 +178,38 @@ registry、skills.sh 或其他 AI Registry 协议兼容面。
   `apiKey`、`baseUrl`、`endpointPath`、`displayName`、`enabled`、`stream`、
   `enableThinking` 与 `options`；`<name>` 是连接名，`legacy` 是旧配置映射出的连接名，同名部署侧
   连接会替换它。
-- 连接名大小写不敏感：合并、查找与选择前会去掉首尾空白并用 `Locale.ROOT` 转为小写，因此
-  `Prod-Qwen`、`PROD-QWEN` 与 `prod-qwen` 指同一个连接，`selectedConnection` 遵循同样规则。
-  连接名是配置 key 的一个元素，可用 ASCII 字母、数字与 `-`，不含点号；key 中不允许首尾空白。
-  不符合该语法的名称会被跳过并上报，不会加载。
-- 同一连接用多种拼写声明时，存在全小写拼写则采用它，否则采用字典序最小的拼写；其余拼写
-  （包括其字段）被忽略并上报。
-- 连接按来源合并：部署侧连接替换同名的旧配置连接；部署侧同名多拼写按上一条规则去重，
-  聚合器对任一 reader 返回的重复连接仍保留第一个并告警。
+- 连接 ID 来自单个 `<name>` 段；此多连接能力尚未正式发布，不新增 ID 配置、生成标识或历史
+  别名层。接受的 ID 输入由 ASCII 字母、数字、连字符和下划线组成，至少含一个字母或数字，
+  忽略首尾空白。`CopilotConnectionIdUtil` 去首尾空白、按 `Locale.ROOT` 转小写并去掉
+  连字符和下划线；canonical ID 只含小写 ASCII 字母和数字：`Prod-Qwen`、`PROD-QWEN`、
+  `prod-qwen`、`prod_qwen` 与 `prodqwen` 都指向 `prodqwen`，不能表示不同连接。发现、去重、
+  查找、校验、路由和 Console 输入共用这套规则；不拼接路径段或删除其他字符来纠正非法输入。
+  空白选择仍表示显式清除。部署或已存的非法非空选择保留原值及其覆盖来源用于诊断，
+  告警后回退，不视为清除或可路由 ID。
+- 连接 `name`、合法选择及 Console API 接受并保存的选择使用 canonical ID，现有
+  `displayName` 仅用于展示。高优先级来源仅改变拼写时不会改变公开 ID；UI 直接提交后端返回的
+  ID，不自行实现归一化。模型、凭据、provider 名、URL、options 与展示名不参与 ID 归一化。
+- DEPLOYMENT 内 canonical ID 相同的声明属于同一个 Spring 绑定块：不同字段合并，同一字段
+  遵循 Spring 配置源优先级（JVM 系统属性高于环境变量，环境变量高于文件）。不要在同一来源
+  用不同拼写重复声明同一字段，拼写不是独立的优先级规则。`a-bc` 与 `ab-c` 都指向 `abc`；
+  需要并存的连接必须使用不同 canonical ID。修改模型或凭据无需更换 ID；改成不同 canonical
+  ID 时需要同步修改选择。
+- 推荐文件和纯环境变量配置都直接使用 `prodqwen` 等 canonical ID 作为 key 和选择，展示名放
+  在 `displayName`。Spring Boot 标准环境变量形式把点号换成下划线、去掉连字符并转大写，
+  例如 `NACOS_COPILOT_CONNECTIONS_PRODQWEN_MODEL`、
+  `NACOS_COPILOT_CONNECTIONS_PRODQWEN_APIKEY`。高优先级显式空值阻断低优先级，`false` 是
+  实值。`PROD_QWEN` 不是单个 ID `prod-qwen` 的通用编码：环境枚举把下划线视为路径分隔符
+  （`prod.qwen`），没有匹配的文件声明时无法发现该连接。已知前缀的覆盖行为不等于支持这种
+  纯环境变量声明；不承诺自动探测、路径拼接或拼写纠错。
+- 连接按来源合并：部署侧连接替换同名的旧配置连接；聚合器对任一 reader 返回的重复连接
+  保留第一个并告警。
 - 选择顺序为：`nacos.copilot.selectedConnection` 指定的连接、第一个可用部署侧连接、
   第一个可用 `legacy` 连接。连接先按优先级、再按连接名排序，因此同一来源内的并列顺序是
   确定的。
-- 加载期校验每个连接：`providerId` 与 `model` 必填；`legacy` 连接仅在 `COPILOT_API_KEY`
-  或已保存的 `apiKey` 提供非空 key 时可用，两者都清空时该连接不可用，而不是把凭据交给
-  provider 自己的环境变量兜底；先确认 classpath 上存在对应 provider
+- 加载期校验每个连接：`providerId` 与 `model` 必填；`legacy` 凭据按部署、已存、
+  `COPILOT_API_KEY` 的顺序解析。最高声明层的显式清除阻断所有更低来源；已存清除不能抹掉
+  部署凭据。清除凭据后该连接不可用，而不是把凭据交给 provider 自己的环境变量
+  兜底；先确认 classpath 上存在对应 provider
   （`canResolve`），再用 `resolve` 探测构造错误；显式设置的 `baseUrl` 必须为 https 且解析
   到公网地址，除非其 host 命中 `nacos.copilot.base-url.allowlist`。
 - 校验失败的连接只标记为不可用并保留诊断原因，不影响其他连接继续服务；上游 provider
@@ -185,16 +218,30 @@ registry、skills.sh 或其他 AI Registry 协议兼容面。
   仍保留供管理查看。
 - 连接字段只在运行时从部署配置读取；通过通用配置接口写入 `copilot-config.json` 的同名字段
   不会覆盖部署连接。
-- Copilot 不做跨节点连接同步：连接表随部署配置分发，各节点的连接配置与 classpath 上的
-  provider 依赖需由部署管线保持一致。
+- 刷新只作用于当前节点；在一个控制台保存不会隐式刷新其他控制台。各节点需要相同的连接配置与
+  provider 依赖，并对齐存储服务地址、命名空间及读写权限；共享已存配置不等于运行快照同步。
+- Console 单例初始化完成后，运行时读取已存配置复用 Console API 的 `ConfigProxy`，使用相同
+  的目标地址、上下文路径、认证及归一化的 `nacos.copilot.config.namespace`（默认 `public`）。
+  注册读取器后会刷新 manager，包括 merged 部署中从父上下文复用的 manager；接入之前仍可
+  使用存储自身初始化的 maintainer client，但该客户端不再承担 Console 运行时读取。
 
-示例：
+推荐的文件配置：
 
 ```properties
-nacos.copilot.connections.prod-qwen.providerId=dashscope
-nacos.copilot.connections.prod-qwen.model=qwen-max
-nacos.copilot.connections.prod-qwen.apiKey=<api-key>
-nacos.copilot.selectedConnection=prod-qwen
+nacos.copilot.connections.prodqwen.providerId=dashscope
+nacos.copilot.connections.prodqwen.model=qwen-max
+nacos.copilot.connections.prodqwen.apiKey=${QWEN_API_KEY}
+nacos.copilot.connections.prodqwen.displayName=Production Qwen
+nacos.copilot.selectedConnection=prodqwen
+```
+
+纯环境变量配置（无需文件声明）：
+
+```text
+NACOS_COPILOT_CONNECTIONS_PRODQWEN_PROVIDERID=dashscope
+NACOS_COPILOT_CONNECTIONS_PRODQWEN_MODEL=qwen-turbo
+NACOS_COPILOT_CONNECTIONS_PRODQWEN_APIKEY=<key>
+NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
 ```
 
 配置刷新规则：
@@ -211,10 +258,13 @@ nacos.copilot.selectedConnection=prod-qwen
 - `GET /v3/console/copilot/config` 返回可编辑的已存字段（`model`、`studioUrl`、
   `studioProject`、`selectedConnection`）、生效选择 `effectiveSelectedConnection` 及其
   来源 `selectedConnectionSource`、脱敏后的连接列表，以及路由得到的
-  `activeConnection`（Copilot 被禁用或没有可用连接时为 `null`）。每个连接只暴露 `name`、`providerId`、`displayName`、`model`、
+  `activeConnection`（Copilot 被禁用或没有可用连接时为 `null`）。Server state 中的
+  `copilot_enabled` 反映当前运行时快照的开关，而不是缓存的部署值或连接可用性；未初始化快照
+  报告禁用。每个连接只暴露 `name`、`providerId`、`displayName`、`model`、
   `source`、`enabled`、`available`、`unavailableReason`、`apiKeyConfigured` 和
-  `actualSource`；已保存的 apiKey 以掩码返回，连接元数据中既不包含凭据，也不包含
-  `actualSource` 背后的值。`legacy` 连接从 `COPILOT_API_KEY` 解析到密钥时
+  `actualSource`；已保存的 apiKey 以掩码返回。缺失的可编辑字段使用内置表单默认值，而不是
+  部署值；加载这些默认值不会将其持久化，已存的显式 null 仍表示清除。连接元数据中既不包含
+  凭据，也不包含 `actualSource` 背后的值。`legacy` 连接从 `COPILOT_API_KEY` 解析到密钥时
   `actualSource` 为 `ENVIRONMENT`，密钥由部署配置声明时为 `DEPLOYMENT`，来自控制台
   已存值时为 `CONSOLE`，连接没有凭据时为 `null`。
 - `selectedConnectionSource` 在部署配置声明了 `nacos.copilot.selectedConnection` 时为
@@ -222,27 +272,46 @@ nacos.copilot.selectedConnection=prod-qwen
   部署配置优先于已存值，因此控制台保存的选择会保留，但在部署声明存在期间不生效；
   `Automatic` 同理，它会清除已存选择，但不能覆盖部署值。API 同时返回生效选择和来源，
   让控制台可以解释该状态，而不是把已存值当作正在使用的值展示。部署值为空或仅含空白时
-  视为未声明，已存选择继续生效，来源为 `STORED`。
+  表示清除，选择变为 `Automatic`，已存选择不再生效；由于没有选中连接，生效来源仍为 `NONE`。
+  已存选择非空但生效选择为空且来源为 `NONE` 时，控制台提示已存选择当前未生效、有效偏好为
+  `Automatic`，不会修改已存选择，也不会将所有 `NONE` 状态都归因于部署配置。
 - `POST /v3/console/copilot/config` 只接受 `apiKey`、`model`、`studioUrl`、
   `studioProject` 和 `selectedConnection`，其他字段被忽略；请求中缺失的字段保留已存值。
+  只有提交的字段会写入已存文档，未提交的字段不会用部署值或默认值回填。控制台表单只提交
+  用户实际编辑过的旧版字段，未改动的表单不会把加载到的默认值或掩码占位值当作新声明保存。
+  连接选择器在加载、收到诊断或连接缺失时保留已存选择并显示提示，不会自动改成 `Automatic`；
+  只有用户实际改动选择时才提交，因此保存其他字段不会清除选择。路由回退不会写回已存选择。
 - apiKey 为三态：缺失或掩码值保留已存密钥；非空值替换密钥；空值清除已存密钥，并标记
   `legacy` 连接不再回退到 `COPILOT_API_KEY`。没有已存密钥时提交空值是无操作，避免未改动的
   旧版控制台表单开始阻断环境变量。部署配置显式设置的 `nacos.copilot.apiKey` 仍按既有优先级
-  生效。
-- `selectedConnection` 写入前会去除首尾空白；空值清除已存选择，路由回到默认顺序。非空值必须
-  指向存在、已启用且可用的连接：保存的是连接的声明名；选择不存在、被禁用或不可用时返回
-  HTTP 400，而不是保存该值。
+  生效。控制台拒绝与加载时掩码不同、但仍包含 `******` 的局部修改，提示输入完整新密钥或
+  清空字段，不能将这种修改报告为成功更换密钥。
+- `selectedConnection` 写入前会校验并归一化；空值为 `Automatic` 保存 JSON `null` 清除声明，
+  保存其他字段时仍保留。部署未声明选择时路由回到默认顺序。非空值必须符合 ID 语法，
+  并指向存在、已启用且可用的连接，保存的是其 canonical ID；语法非法或连接不存在、被禁用、
+  不可用时返回 HTTP 400，而不是保存该值。GET 返回归一化后的已存选择，但不改写文档；
+  未提交选择字段的其他补丁保留原有已存声明。
 - 选择校验读取最近一次刷新得到的连接表，校验本身不做 provider 探测或 DNS 查询。但发布触发
   的刷新仍在该请求线程上同步执行完才返回，刷新中的连接校验可能解析显式设置的 `baseUrl`，
-  因此整个保存请求并非不含可用性检查 I/O。因此 "提交新凭据并同时选择 `legacy`" 会被拒绝，
-  需要先保存凭据、待刷新把该连接标记为可用后再选择；控制台按两次请求提交。清空凭据并同时
+  因此整个保存请求并非不含可用性检查 I/O；配置了 Studio 时也会等待其初始化。因此
+  "提交新凭据并同时选择 `legacy`" 会被拒绝，需要先保存凭据、待刷新把该连接标记为可用后再选择；控制台按两次请求提交。清空凭据并同时
   提交同一选择仍是合法的配置更新，在随后一次刷新后生效。保存请求返回时已经完成由发布触发
-  的刷新，`GET` 直接反映结果表，不存在"校验中"的中间状态；把刷新移出请求线程属于异步校验
-  设计，留待后续迭代。
-- 已存的 apiKey 与 model 仅作为 `legacy` 连接的废弃路径保留可编辑：新部署应声明
-  `nacos.copilot.connections.*`，控制台只在 `legacy` 连接存在时以废弃样式展示这些字段。
-- 加载到 `legacy` 连接时，每次刷新都会输出带 `nacos.copilot.connections.*` 迁移提示的废弃
-  告警；弃用窗口内该连接继续服务。
+  的刷新，`GET` 直接反映结果表，不存在"校验中"的中间状态。异步保存/校验及 `configValid`
+  迁移仍留待 Step5；当前 API 继续使用 `available` 与 `unavailableReason`。
+- 已存文档无法读取或不是合法 JSON 对象时，读取接口返回 HTTP 503 / `SERVER_ERROR`，保存
+  请求在写入前被拒绝；不返回凭证细节或虚构默认值。JSON 后的多余内容也视为非法文档。
+- 保存依次执行：校验补丁、读取已存文档、仅持久化补丁字段，然后统一解析并原子激活新快照，
+  才返回成功。持久化前读取失败时拒绝保存，不写入；持久化失败时内存配置不变。已有文档时，
+  本地及远程保存都以其 MD5 做 compare-and-set，冲突时重新读取并应用补丁。文档缺失时，首次
+  发布采用普通创建或更新语义，不保证并发首次发布互不覆盖。持久化成功后本地读取偶发失败仍是
+  延后处理的缺口：只记录
+  日志，不做补偿，也不引入额外状态协议。运行时激活抛出异常时，API 返回 HTTP 500 /
+  `SERVER_ERROR`，明确说明 "stored but not activated" 并附脱敏原因类别（部署绑定失败、配置
+  状态非法或其他刷新失败），不返回异常原文或配置值；节点保留上一份快照，直到再次刷新。
+- 已存的 apiKey 与 model 作为废弃迁移字段保留可编辑，即使当前没有运行时 `LEGACY` 连接。
+  新部署应声明 `nacos.copilot.connections.*`。
+- 真实的 `LEGACY` 连接每次刷新都会输出带 `nacos.copilot.connections.*` 迁移提示的废弃告警，
+  弃用窗口内继续服务。纯默认值，以及仅命名为 `legacy` 的部署连接，都不会触发该告警。
 
 规则：
 

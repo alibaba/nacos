@@ -238,6 +238,8 @@ MCP lifecycle/application service
 Direct 持久 Service 是当前 MCP 数据和外部消费者契约，不是降级投影。Offline 会从
 Serving Manifest 中移除 Version，但保留内容和 Direct Service，以便后续再次 Online。
 
+Java SDK 分发变更后的 MCP 快照时，如果某个监听器的调用抛出运行时异常，SDK 会记录该异常，并继续向同一订阅的其他监听器分发同一快照。
+
 已知网关集成，包括 Higress 和基于 Istio 的网关，可能不调用 MCP 专用 Query API，
 而是直接读取该 Serving 平面。兼容流程为：
 

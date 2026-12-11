@@ -81,6 +81,12 @@ public class CopilotConnectionValidator {
      * @return connection carrying the validation result
      */
     public CopilotModelConnection validate(CopilotModelConnection connection) {
+        // A reader may publish an unusable declaration with its own diagnostic; keep it
+        // instead of replacing the reason with a generic validation failure.
+        if (!connection.isAvailable()
+            && StringUtils.isNotBlank(connection.getUnavailableReason())) {
+            return connection;
+        }
         if (StringUtils.isBlank(connection.getProviderId())) {
             return unavailable(connection, "providerId is required");
         }
@@ -92,6 +98,13 @@ public class CopilotConnectionValidator {
         if (ConnectionSource.LEGACY == connection.getSource()
             && StringUtils.isBlank(connection.getApiKey())) {
             return unavailable(connection, "apiKey is not configured");
+        }
+        // An absent deployment key may come from the provider environment, but a declared
+        // blank key is an explicit clear and must not be handed to that fallback either.
+        if (ConnectionSource.DEPLOYMENT == connection.getSource()
+            && connection.getApiKey() != null
+            && StringUtils.isBlank(connection.getApiKey())) {
+            return unavailable(connection, "apiKey is explicitly cleared");
         }
         if (StringUtils.isNotBlank(connection.getBaseUrl())) {
             String baseUrlError = validateBaseUrl(connection.getBaseUrl());

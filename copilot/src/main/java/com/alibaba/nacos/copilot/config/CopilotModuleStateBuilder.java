@@ -16,9 +16,10 @@
 
 package com.alibaba.nacos.copilot.config;
 
-import com.alibaba.nacos.sys.env.EnvUtil;
 import com.alibaba.nacos.sys.module.AbstractConsoleModuleStateBuilder;
 import com.alibaba.nacos.sys.module.ModuleState;
+import com.alibaba.nacos.sys.utils.ApplicationUtils;
+import org.springframework.context.ApplicationContext;
 
 /**
  * Copilot module state builder. Exposes {@code copilot_enabled} in the server state so that the console UI can
@@ -33,10 +34,18 @@ public class CopilotModuleStateBuilder extends AbstractConsoleModuleStateBuilder
     public static final String COPILOT_ENABLED = "copilot_enabled";
     
     @Override
+    public boolean isCacheable() {
+        return false;
+    }
+    
+    @Override
     public ModuleState build() {
         ModuleState result = new ModuleState(COPILOT_MODULE);
-        boolean enabled = EnvUtil.getProperty("nacos.copilot.enabled", Boolean.class, true);
-        result.newState(COPILOT_ENABLED, enabled);
+        ApplicationContext context = ApplicationUtils.getApplicationContext();
+        CopilotAgentManager manager = context == null ? null
+            : context.getBeanProvider(CopilotAgentManager.class).getIfAvailable();
+        CopilotProperties config = manager == null ? null : manager.getConfig();
+        result.newState(COPILOT_ENABLED, config != null && config.isEnabled());
         return result;
     }
 }

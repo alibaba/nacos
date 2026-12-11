@@ -164,6 +164,28 @@ HTTP functional, Auth API, and URI-security cases belong to
 `test/openapi-test`. A separate auth-only Maven module or workflow may exist
 during migration, but it is not part of the final standard test topology.
 
+### 5.2 Plugin-Dependent Scenarios
+
+A server under test may not carry every default plugin. The Native Image
+distribution selects neither the AI importer plugin nor the LDAP and OIDC auth
+plugins. A scenario that needs such a plugin is guarded by a capability
+property `nacos.test.plugin.<plugin>.enabled`:
+
+- a plugin counts as present unless its property is `false`. A run without the
+  property, such as the JVM integration workflow or a run from an IDE, executes
+  the scenario. The properties are declared with the default `true` in the
+  `test/openapi-test` pom and forwarded to the Failsafe JVM;
+- the guard is JUnit `@DisabledIfSystemProperty(named = ..., matches = "false")`
+  on the class or method that needs the plugin. The property names are
+  constants of `OpenApiBaseITCase`: `nacos.test.plugin.ai-importer.enabled`,
+  `nacos.test.plugin.ldap-auth.enabled`, and
+  `nacos.test.plugin.oidc-auth.enabled`;
+- a scenario that mixes checks that need the plugin with checks that do not is
+  split, so that the plugin-independent checks keep running on every server;
+- only a workflow that tests a server without the plugin sets the property to
+  `false`. The guard is for a missing plugin, not a way to hide a failing
+  scenario, so the workflow sets nothing else and any other failure fails it.
+
 ## 6. API Deletion And Deprecation
 
 When an API route is deleted, the matching IT coverage must be removed or

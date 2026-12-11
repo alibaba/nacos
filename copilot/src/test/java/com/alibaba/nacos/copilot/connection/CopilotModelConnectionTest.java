@@ -37,6 +37,29 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CopilotModelConnectionTest {
     
     @Test
+    void testConstructionCanonicalizesOnlyConnectionIdentity() {
+        CopilotModelConnection connection = CopilotModelConnection.builder()
+            .name("  Prod_Qwen-2  ")
+            .displayName("Prod_Qwen-2")
+            .providerId("Provider_ID")
+            .model("Model_Name-2.5")
+            .apiKey(" Key_Value-2 ")
+            .baseUrl("https://my-model.example.com/v1")
+            .endpointPath("/my_endpoint-v1")
+            .options(Collections.singletonMap("option_name", "Option_Value-2"))
+            .build();
+        
+        assertEquals("prodqwen2", connection.getName());
+        assertEquals("Prod_Qwen-2", connection.getDisplayName());
+        assertEquals("Provider_ID:Model_Name-2.5", connection.getModelId());
+        assertEquals(" Key_Value-2 ", connection.getApiKey());
+        assertEquals("https://my-model.example.com/v1", connection.getBaseUrl());
+        assertEquals("/my_endpoint-v1", connection.getEndpointPath());
+        assertEquals("Option_Value-2", connection.getOptions().get("option_name"));
+        assertEquals("prodqwen2", connection.withAvailability(false, "no provider").getName());
+    }
+    
+    @Test
     void testGetModelId() {
         CopilotModelConnection connection = CopilotModelConnection.builder()
             .providerId("dashscope")
@@ -121,7 +144,7 @@ class CopilotModelConnectionTest {
         
         assertFalse(unavailable.isAvailable());
         assertEquals("no key", unavailable.getUnavailableReason());
-        assertEquals("prod-qwen", unavailable.getName());
+        assertEquals("prodqwen", unavailable.getName());
         assertEquals(ConnectionSource.DEPLOYMENT, unavailable.getSource());
         assertEquals(10, unavailable.getPriority());
         assertTrue(connection.isAvailable());

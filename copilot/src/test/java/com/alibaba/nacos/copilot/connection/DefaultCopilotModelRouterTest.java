@@ -52,7 +52,7 @@ class DefaultCopilotModelRouterTest {
         
         CopilotModelConnection selected = router.route(table, "  PROD-QWEN ");
         
-        assertEquals("prod-qwen", selected.getName());
+        assertEquals("prodqwen", selected.getName());
     }
     
     @Test
@@ -63,7 +63,7 @@ class DefaultCopilotModelRouterTest {
         
         CopilotModelConnection selected = router.route(table, "legacy");
         
-        assertEquals("prod-qwen", selected.getName());
+        assertEquals("prodqwen", selected.getName());
     }
     
     @Test
@@ -74,7 +74,7 @@ class DefaultCopilotModelRouterTest {
         
         CopilotModelConnection selected = router.route(table, null);
         
-        assertEquals("prod-qwen", selected.getName());
+        assertEquals("prodqwen", selected.getName());
     }
     
     @Test
@@ -96,7 +96,7 @@ class DefaultCopilotModelRouterTest {
         
         CopilotModelConnection selected = router.route(table, "unavailable");
         
-        assertEquals("prod-qwen", selected.getName());
+        assertEquals("prodqwen", selected.getName());
     }
     
     @Test

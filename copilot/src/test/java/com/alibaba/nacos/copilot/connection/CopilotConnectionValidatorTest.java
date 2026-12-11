@@ -36,6 +36,7 @@ import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 /**
@@ -125,6 +126,41 @@ class CopilotConnectionValidatorTest {
         assertTrue(validated.isAvailable());
         assertNull(validated.getUnavailableReason());
         verify(modelResolver).resolve(connection);
+    }
+    
+    @Test
+    void testExplicitlyClearedDeploymentApiKeyIsUnavailableWithoutProbe() {
+        CopilotModelConnection connection = CopilotModelConnection.builder()
+            .name("prod-qwen")
+            .providerId("dashscope")
+            .model("qwen-max")
+            .apiKey("")
+            .source(ConnectionSource.DEPLOYMENT)
+            .build();
+        
+        CopilotModelConnection validated = validator.validate(connection);
+        
+        assertFalse(validated.isAvailable());
+        assertEquals("apiKey is explicitly cleared", validated.getUnavailableReason());
+        verifyNoInteractions(modelResolver);
+    }
+    
+    @Test
+    void testPreMarkedUnavailableConnectionKeepsItsReason() {
+        CopilotModelConnection connection = CopilotModelConnection.builder()
+            .name("broken")
+            .source(ConnectionSource.DEPLOYMENT)
+            .priority(10)
+            .available(false)
+            .unavailableReason("invalid declaration: stream must be a boolean")
+            .build();
+        
+        CopilotModelConnection validated = validator.validate(connection);
+        
+        assertFalse(validated.isAvailable());
+        assertEquals("invalid declaration: stream must be a boolean",
+            validated.getUnavailableReason());
+        verifyNoInteractions(modelResolver);
     }
     
     @Test
