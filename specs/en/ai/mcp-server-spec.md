@@ -279,6 +279,10 @@ contract, not a downgrade projection. Offline removes a Version from the
 serving Manifest but retains its content and Direct Service so it can be
 brought online again.
 
+When the Java SDK dispatches a changed MCP snapshot, it logs a runtime exception
+from an individual listener invocation and continues delivering the same snapshot
+to the remaining listeners on that subscription.
+
 Known gateway integrations, including Higress and Istio-based gateways, may
 read this serving plane without calling an MCP-specific query API. Their
 compatible flow is:
