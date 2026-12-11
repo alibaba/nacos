@@ -72,6 +72,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -518,6 +519,23 @@ class DistributedDatabaseOperateImplTest {
         
         Response response = impl.onApply(log);
         assertTrue(response.getSuccess());
+    }
+    
+    @Test
+    void testOnApplyFailedUpdateDoesNotTriggerApplyHooks() throws Exception {
+        List<ModifyRequest> sqlContext =
+            Collections.singletonList(new ModifyRequest("UPDATE t SET x=1"));
+        WriteRequest log = WriteRequest.newBuilder().setGroup("nacos_config")
+            .setData(ByteString.copyFrom(SerializeFactory.getDefault().serialize(sqlContext)))
+            .build();
+        
+        // Rolled-back batch: update() reports failure.
+        when(transactionTemplate.execute(any())).thenReturn(Boolean.FALSE);
+        
+        Response response = impl.onApply(log);
+        assertFalse(response.getSuccess());
+        persistenceExecutorMock
+            .verify(() -> PersistenceExecutor.executeEmbeddedDump(any()), never());
     }
     
     @Test

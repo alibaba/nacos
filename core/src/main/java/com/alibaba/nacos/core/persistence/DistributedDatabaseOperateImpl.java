@@ -590,15 +590,19 @@ public class DistributedDatabaseOperateImpl extends RequestProcessor4CP
             } else {
                 sqlContext.sort(Comparator.comparingInt(ModifyRequest::getExecuteNo));
                 isOk = update(transactionTemplate, jdbcTemplate, sqlContext);
-                // If there is additional information, post processing
-                // Put into the asynchronous thread pool for processing to avoid blocking the
-                // normal execution of the state machine
-                PersistenceExecutor.executeEmbeddedDump(() -> {
-                    for (EmbeddedApplyHook each : EmbeddedApplyHookHolder.getInstance()
-                        .getAllHooks()) {
-                        each.afterApply(log);
-                    }
-                });
+                if (isOk) {
+                    // If there is additional information, post processing
+                    // Put into the asynchronous thread pool for processing to avoid blocking the
+                    // normal execution of the state machine. Only a committed batch may trigger
+                    // the hooks: a rolled-back write must not publish change notifications
+                    // (e.g. a config dump) for data that was never persisted.
+                    PersistenceExecutor.executeEmbeddedDump(() -> {
+                        for (EmbeddedApplyHook each : EmbeddedApplyHookHolder.getInstance()
+                            .getAllHooks()) {
+                            each.afterApply(log);
+                        }
+                    });
+                }
             }
             
             return Response.newBuilder().setSuccess(isOk).build();
