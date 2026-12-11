@@ -787,6 +787,47 @@ JSON Schema 只校验 Version Range 字符串的粗略语法，不能替代领�
 Register 请求；剩余 Batch 为空时，Nacos Binding 按 `namespaceId`、`agentName` 和
 `protocol` 发送整份 Publication 注销。
 
+### 13.5 AG-UI HTTP/SSE 声明 Endpoint
+
+Console 的 AG-UI 预设使用 `protocol=ag-ui` 和 `transport=HTTP+SSE`。消费者可在
+Discover 过滤条件中使用 `{ "protocols": ["ag-ui"], "transports": ["HTTP+SSE"] }`
+选择该接口和传输。其 `AgentCallInterface` 定义包含：
+
+```json
+{
+  "protocol": "ag-ui",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "url": "https://agents.example.com/support/run"
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"],
+  "endpointSets": [{
+    "source": "DECLARED",
+    "endpoints": [{
+      "uri": "https://agents.example.com/support/run",
+      "transport": "HTTP+SSE"
+    }]
+  }]
+}
+```
+
+描述符和 Endpoint 都保留完整的 `/support/run` 路径。完成 Discover 后，AG-UI
+客户端可直接使用返回的 URI。`HttpAgent` 准备 `RunAgentInput`，以 HTTP POST JSON
+请求体和 `Accept: text/event-stream` 发起调用，并将响应暴露为 AG-UI 事件：
+
+```ts
+import { HttpAgent } from "@ag-ui/client";
+
+const endpoint = result.callInterfaces[0].endpointSets[0].endpoints[0];
+const agent = new HttpAgent({ url: endpoint.uri });
+agent.subscribe({
+  onEvent: ({ event }) => console.log(event.type),
+});
+await agent.runAgent({ tools: [] });
+```
+
+此示例仅覆盖 HTTP/SSE。其他 AG-UI 传输需要各自独立的 protocol 和 transport 映射。
+
 Java 绑定的统一 Agent/RAD 包、抽象字段基类和具体模型边界遵循
 [Agent API 规范 — Java 模型绑定](./agent-api-spec.md#java-模型绑定)。
 该组织方式不重命名协议/schema 概念，不改变存储或发现语义。

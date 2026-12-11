@@ -343,6 +343,36 @@ independently. When the same natural endpoint occurs more than once, the first
 descriptor occurrence determines list position while the native descriptor
 remains byte-for-byte represented by the canonical content.
 
+### 5.3 AG-UI HTTP/SSE Console Binding
+
+The Next Console provides an AG-UI preset for agents invoked through the
+standard `HttpAgent` HTTP Server-Sent Events (SSE) transport. The preset creates
+one `AgentCallInterface` with this mapping:
+
+| Agent field | AG-UI HTTP/SSE mapping |
+| --- | --- |
+| `protocol` | Canonical token `ag-ui`, also used by RAD `protocolsAny` and `protocols` filters. |
+| `protocolVersion` | Omitted; the preset does not infer an AG-UI version. |
+| `descriptorMediaType` | `application/json`. |
+| `nativeDescriptor` | `{ "url": "<complete run URL>" }`. |
+| `endpointSets[source=DECLARED].endpoints[0].uri` | The same complete run URL, including its deployment-specific path. |
+| `endpointSets[source=DECLARED].endpoints[0].transport` | Canonical token `HTTP+SSE`, also used by RAD `transports` filters. |
+
+The run URL MUST be an absolute `http` or `https` URI. Relative URLs, user-info,
+fragments, and non-HTTP schemes are invalid. The Console validates the existing
+Endpoint URI constraints and preserves the entered path when constructing both
+the descriptor and declared Endpoint. They are two projections of one input and
+MUST NOT be edited independently.
+
+This preset covers only AG-UI over HTTP POST with an SSE response. It does not
+claim support for AG-UI binary, Webhook, or WebSocket transports. An
+`HttpAgent` posts a `RunAgentInput` JSON body to this URL with
+`Accept: text/event-stream` and reads the resulting AG-UI event stream. Request
+headers, including credentials, are client configuration and MUST NOT be added
+to the descriptor or Endpoint metadata by this preset. See the
+[AG-UI architecture](https://docs.ag-ui.com/concepts/architecture) and
+[`HttpAgent` contract](https://docs.ag-ui.com/sdk/js/client/http-agent).
+
 ## 6. Management Read Models
 
 Management APIs use bounded views rather than one unbounded aggregate:

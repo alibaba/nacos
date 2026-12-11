@@ -30,7 +30,7 @@ export type AgentEditorMode = 'create' | 'metadata' | 'draft-create' | 'draft-ed
 
 export type DraftContentMode = 'direct' | 'copy';
 
-export type ProtocolEditorKind = 'a2a' | 'custom' | 'raw';
+export type ProtocolEditorKind = 'a2a' | 'ag-ui' | 'custom' | 'raw';
 
 export type StructuredProtocolEditorKind = Exclude<ProtocolEditorKind, 'raw'>;
 
@@ -45,6 +45,7 @@ export interface DeclaredEndpointEditorValue {
 
 export interface StructuredProtocolEditorValues {
   protocolEditorKind: StructuredProtocolEditorKind;
+  agUiUrl: string;
   agentCard: string;
   customProtocol: string;
   customProtocolVersion: string;
@@ -87,6 +88,7 @@ export interface AgentEditorValues {
   extensions: string;
   status: 'enable' | 'disable';
   protocolEditorKind: ProtocolEditorKind;
+  agUiUrl: string;
   agentCard: string;
   customProtocol: string;
   customProtocolVersion: string;
@@ -163,6 +165,16 @@ function endpointKey(uri: string, transport: string): string {
   return `${parsed.hostname.toLowerCase()}@@${port}@@${transport}`;
 }
 
+export function validateAgUiRunUrl(value: string): string {
+  const uri = required(value, 'AG-UI run URL');
+  endpointKey(uri, 'HTTP+SSE');
+  const protocol = new URL(uri).protocol;
+  if (protocol !== 'http:' && protocol !== 'https:') {
+    throw new Error(`Invalid AG-UI run URL: ${uri}`);
+  }
+  return uri;
+}
+
 function endpointSourceOrder(mode: EndpointSourceMode): AgentCallInterface['endpointSourceOrder'] {
   switch (mode) {
     case 'declared-runtime':
@@ -210,7 +222,11 @@ export function endpointSourceOrderLabelKey(
 }
 
 export function formatProtocolLabel(protocol: string): string {
-  return protocol.toLowerCase() === 'a2a' ? 'A2A' : protocol;
+  const normalized = protocol.toLowerCase();
+  if (normalized === 'a2a') {
+    return 'A2A';
+  }
+  return normalized === 'ag-ui' ? 'AG-UI' : protocol;
 }
 
 function normalizeA2aInterface(
@@ -383,6 +399,7 @@ function editorFromValues(values: AgentEditorValues): StructuredProtocolEditorVa
   }
   return {
     protocolEditorKind: values.protocolEditorKind,
+    agUiUrl: values.agUiUrl,
     agentCard: values.agentCard,
     customProtocol: values.customProtocol,
     customProtocolVersion: values.customProtocolVersion,
@@ -407,6 +424,16 @@ function buildStructuredCallInterface(
       nativeDescriptor: normalized.card,
       endpointSourceOrder: endpointSourceOrder(editor.endpointSourceMode),
       endpointSets: [{ source: 'DECLARED', endpoints: normalized.declaredEndpoints }],
+    };
+  }
+  if (editor.protocolEditorKind === 'ag-ui') {
+    const uri = validateAgUiRunUrl(editor.agUiUrl);
+    return {
+      protocol: 'ag-ui',
+      descriptorMediaType: 'application/json',
+      nativeDescriptor: { url: uri },
+      endpointSourceOrder: endpointSourceOrder(editor.endpointSourceMode),
+      endpointSets: [{ source: 'DECLARED', endpoints: [{ uri, transport: 'HTTP+SSE' }] }],
     };
   }
   const nativeDescriptor = parseJson(
@@ -551,7 +578,10 @@ export function createStructuredProtocolEditor(
   kind: StructuredProtocolEditorKind = 'a2a',
   agentCard = '{}',
 ): StructuredProtocolEditorValues {
-  let declaredEndpoints: DeclaredEndpointEditorValue[] = [{ uri: '', transport: 'HTTP' }];
+  let declaredEndpoints: DeclaredEndpointEditorValue[] = [{
+    uri: '',
+    transport: kind === 'ag-ui' ? 'HTTP+SSE' : 'HTTP',
+  }];
   if (kind === 'a2a') {
     try {
       declaredEndpoints = a2aDeclaredEndpointsFromAgentCard(agentCard);
@@ -561,6 +591,7 @@ export function createStructuredProtocolEditor(
   }
   return {
     protocolEditorKind: kind,
+    agUiUrl: '',
     agentCard,
     customProtocol: '',
     customProtocolVersion: '',
@@ -672,6 +703,7 @@ export function metadataToEditorValues(agent: AgentSummary): AgentEditorValues {
     extensions: agent.extensions ? JSON.stringify(agent.extensions, null, 2) : '',
     status: agent.status,
     protocolEditorKind: 'a2a',
+    agUiUrl: '',
     agentCard: '',
     customProtocol: '',
     customProtocolVersion: '',
@@ -690,6 +722,14 @@ export function callInterfacesToText(callInterfaces: AgentCallInterface[]): stri
   return JSON.stringify(callInterfaces, null, 2);
 }
 
+function agUiUrlOf(callInterface: AgentCallInterface): string {
+  if (isObject(callInterface.nativeDescriptor)
+      && typeof callInterface.nativeDescriptor.url === 'string') {
+    return callInterface.nativeDescriptor.url;
+  }
+  return declaredEndpointsOf(callInterface)[0]?.uri || '';
+}
+
 export function callInterfacesToProtocolEditors(
   callInterfaces: AgentCallInterface[],
 ): StructuredProtocolEditorValues[] {
@@ -706,6 +746,13 @@ export function callInterfacesToProtocolEditors(
         ...createStructuredProtocolEditor('a2a'),
         ...common,
         agentCard: JSON.stringify(callInterface.nativeDescriptor, null, 2),
+      };
+    }
+    if (callInterface.protocol.toLowerCase() === 'ag-ui') {
+      return {
+        ...createStructuredProtocolEditor('ag-ui'),
+        ...common,
+        agUiUrl: agUiUrlOf(callInterface),
       };
     }
     return {
@@ -733,6 +780,18 @@ export function callInterfacesToEditorValues(
     return {
       protocolEditorKind: 'a2a',
       agentCard: JSON.stringify(callInterface.nativeDescriptor, null, 2),
+      endpointSourceMode: endpointSourceMode(callInterface.endpointSourceOrder),
+      declaredEndpoints: declaredEndpointsOf(callInterface).map((endpoint) => ({
+        uri: endpoint.uri,
+        transport: endpoint.transport,
+      })),
+      callInterfaces: callInterfacesToText(callInterfaces),
+    };
+  }
+  if (callInterface.protocol.toLowerCase() === 'ag-ui') {
+    return {
+      protocolEditorKind: 'ag-ui',
+      agUiUrl: agUiUrlOf(callInterface),
       endpointSourceMode: endpointSourceMode(callInterface.endpointSourceOrder),
       declaredEndpoints: declaredEndpointsOf(callInterface).map((endpoint) => ({
         uri: endpoint.uri,

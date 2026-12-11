@@ -931,6 +931,50 @@ from its cached batch and sends the complete remaining Register request. If
 the remaining batch is empty, the Nacos binding sends a whole-publication
 deregistration for `namespaceId`, `agentName`, and `protocol`.
 
+### 13.5 AG-UI HTTP/SSE Declared Endpoint
+
+The Console AG-UI preset uses `protocol=ag-ui` and `transport=HTTP+SSE`. A
+consumer can therefore select the interface and transport with a Discover filter
+such as `{ "protocols": ["ag-ui"], "transports": ["HTTP+SSE"] }`. Its
+`AgentCallInterface` definition contains:
+
+```json
+{
+  "protocol": "ag-ui",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "url": "https://agents.example.com/support/run"
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"],
+  "endpointSets": [{
+    "source": "DECLARED",
+    "endpoints": [{
+      "uri": "https://agents.example.com/support/run",
+      "transport": "HTTP+SSE"
+    }]
+  }]
+}
+```
+
+The full `/support/run` path is preserved in both the descriptor and Endpoint.
+After Discover, an AG-UI client can use that returned URI directly. `HttpAgent`
+prepares the `RunAgentInput`, sends it as an HTTP POST JSON body with
+`Accept: text/event-stream`, and exposes the response as AG-UI events:
+
+```ts
+import { HttpAgent } from "@ag-ui/client";
+
+const endpoint = result.callInterfaces[0].endpointSets[0].endpoints[0];
+const agent = new HttpAgent({ url: endpoint.uri });
+agent.subscribe({
+  onEvent: ({ event }) => console.log(event.type),
+});
+await agent.runAgent({ tools: [] });
+```
+
+This example covers only HTTP/SSE. Other AG-UI transports require their own
+protocol and transport mapping.
+
 Java binding: the shared Agent/RAD package, abstract field bases and concrete model boundaries
 follow [Agent API Spec — Java model binding](./agent-api-spec.md#java-model-binding).
 This organization does not rename protocol/schema concepts or change storage and discovery semantics.

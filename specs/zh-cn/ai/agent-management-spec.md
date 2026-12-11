@@ -297,6 +297,31 @@ Adapter 从 `nativeDescriptor` 派生并校验 `endpointSets[source=DECLARED].en
 表达。同一自然 Endpoint 多次出现时，第一次 descriptor 出现位置决定列表位置，而 native
 descriptor 仍由 canonical content 完整表达。
 
+### 5.3 AG-UI HTTP/SSE Console 绑定
+
+Next Console 为通过标准 `HttpAgent` HTTP Server-Sent Events（SSE）传输调用的
+Agent 提供 AG-UI 预设。该预设创建一个 `AgentCallInterface`，映射如下：
+
+| Agent 字段 | AG-UI HTTP/SSE 映射 |
+| --- | --- |
+| `protocol` | 规范 token `ag-ui`，同时用于 RAD `protocolsAny` 和 `protocols` 过滤。 |
+| `protocolVersion` | 省略；预设不推断 AG-UI 版本。 |
+| `descriptorMediaType` | `application/json`。 |
+| `nativeDescriptor` | `{ "url": "<完整运行 URL>" }`。 |
+| `endpointSets[source=DECLARED].endpoints[0].uri` | 同一个完整运行 URL，包括部署相关路径。 |
+| `endpointSets[source=DECLARED].endpoints[0].transport` | 规范 token `HTTP+SSE`，同时用于 RAD `transports` 过滤。 |
+
+运行 URL 必须是绝对的 `http` 或 `https` URI。相对 URL、user-info、fragment
+和非 HTTP scheme 均无效。Console 校验现有 Endpoint URI 约束，并在构造描述符和
+声明 Endpoint 时保留输入路径。二者是同一输入的两个投影，不得独立编辑。
+
+此预设仅覆盖使用 HTTP POST 和 SSE 响应的 AG-UI，不声明支持 AG-UI binary、
+Webhook 或 WebSocket 传输。`HttpAgent` 向此 URL 发送 `RunAgentInput` JSON 请求体，
+携带 `Accept: text/event-stream` 并读取 AG-UI 事件流。包括凭据在内的请求头属于
+客户端配置，此预设不得将其加入描述符或 Endpoint metadata。参见
+[AG-UI 架构](https://docs.ag-ui.com/concepts/architecture)和
+[`HttpAgent` 契约](https://docs.ag-ui.com/sdk/js/client/http-agent)。
+
 ## 6. 管控面读取模型
 
 管控 API 使用有界视图，而不是一个无界聚合对象：
