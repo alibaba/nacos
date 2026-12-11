@@ -37,6 +37,8 @@ import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
 import io.agentscope.core.ReActAgent;
 import io.agentscope.core.model.Model;
 import io.agentscope.core.studio.StudioManager;
@@ -58,13 +60,22 @@ import org.springframework.core.env.SystemEnvironmentPropertySource;
 import org.springframework.mock.env.MockEnvironment;
 import reactor.core.publisher.Mono;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -1129,6 +1140,88 @@ class CopilotAgentManagerTest {
     }
     
     @Test
+    void testSlowStudioInitializationIsAbandonedAtTheDeadline() throws Exception {
+        CountDownLatch slowRequest = new CountDownLatch(1);
+        CountDownLatch releaseSlow = new CountDownLatch(1);
+        HttpServer slowStudio = studioServer(exchange -> {
+            slowRequest.countDown();
+            awaitQuietly(releaseSlow, 30000);
+            respondJson(exchange, 200);
+        });
+        ExecutorService executor = studioTestExecutor();
+        CopilotAgentManager manager = managerWithTimeout(executor, Duration.ofMillis(250));
+        Logger logger = (Logger) LoggerFactory.getLogger(CopilotAgentManager.class);
+        ListAppender<ILoggingEvent> events = new ListAppender<>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            when(configStorage.isAvailable()).thenReturn(false);
+            when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
+            environment.setProperty("nacos.copilot.studioUrl", studioUrl(slowStudio));
+            
+            manager.refreshConfig();
+            
+            assertTrue(slowRequest.await(10, TimeUnit.SECONDS),
+                "the slow Studio endpoint never received the registration request");
+            long waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (System.nanoTime() < waitUntil && events.list.stream()
+                .noneMatch(event -> event.getFormattedMessage().contains("was abandoned"))) {
+                Thread.sleep(20);
+            }
+            assertTrue(events.list.stream()
+                .anyMatch(event -> event.getFormattedMessage().contains("was abandoned")));
+            assertFalse(StudioManager.isInitialized());
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+            releaseSlow.countDown();
+            StudioManager.shutdown();
+            manager.destroy();
+            slowStudio.stop(0);
+            executor.shutdownNow();
+        }
+    }
+    
+    @Test
+    void testSupersededSlowStudioInitializationDoesNotHoldUpTheNextEndpoint() throws Exception {
+        CountDownLatch slowRequest = new CountDownLatch(1);
+        CountDownLatch releaseSlow = new CountDownLatch(1);
+        CountDownLatch fastRequest = new CountDownLatch(1);
+        HttpServer slowStudio = studioServer(exchange -> {
+            slowRequest.countDown();
+            awaitQuietly(releaseSlow, 30000);
+            respondJson(exchange, 200);
+        });
+        HttpServer fastStudio = studioServer(exchange -> {
+            fastRequest.countDown();
+            respondJson(exchange, 503);
+        });
+        ExecutorService executor = studioTestExecutor();
+        CopilotAgentManager manager = managerWithTimeout(executor, Duration.ofMillis(250));
+        try {
+            when(configStorage.isAvailable()).thenReturn(false);
+            when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
+            environment.setProperty("nacos.copilot.studioUrl", studioUrl(slowStudio));
+            manager.refreshConfig();
+            assertTrue(slowRequest.await(10, TimeUnit.SECONDS),
+                "the slow Studio endpoint never received the registration request");
+            
+            environment.setProperty("nacos.copilot.studioUrl", studioUrl(fastStudio));
+            manager.refreshConfig();
+            
+            assertTrue(fastRequest.await(5, TimeUnit.SECONDS),
+                "the latest Studio endpoint waited for the hung initialization");
+        } finally {
+            releaseSlow.countDown();
+            StudioManager.shutdown();
+            manager.destroy();
+            slowStudio.stop(0);
+            fastStudio.stop(0);
+            executor.shutdownNow();
+        }
+    }
+    
+    @Test
     void testStoredConfigurationInheritsDefaultsForAbsentFields() {
         when(configStorage.isAvailable()).thenReturn(true);
         when(configStorage.getSnapshot())
@@ -1527,6 +1620,66 @@ class CopilotAgentManagerTest {
     private CopilotAgentManager managerWithStudioExecutor(Executor studioExecutor) {
         return new CopilotAgentManager(configStorage, providerReaders, modelResolver, modelRouter,
             environment, studioExecutor);
+    }
+    
+    private CopilotAgentManager managerWithTimeout(ExecutorService studioExecutor,
+        Duration timeout) {
+        return new CopilotAgentManager(configStorage, providerReaders, modelResolver, modelRouter,
+            environment, studioExecutor, timeout);
+    }
+    
+    private ExecutorService studioTestExecutor() {
+        return Executors.newCachedThreadPool(runnable -> {
+            Thread thread = new Thread(runnable, "copilot-studio-test");
+            thread.setDaemon(true);
+            return thread;
+        });
+    }
+    
+    private HttpServer studioServer(StudioHandler handler) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try {
+                handler.handle(exchange);
+            } catch (Exception ignored) {
+                // The stub is torn down together with the test; a closing exchange is expected.
+            } finally {
+                exchange.close();
+            }
+        });
+        server.setExecutor(Executors.newCachedThreadPool(runnable -> {
+            Thread thread = new Thread(runnable, "copilot-studio-stub");
+            thread.setDaemon(true);
+            return thread;
+        }));
+        server.start();
+        return server;
+    }
+    
+    private static String studioUrl(HttpServer server) {
+        return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+    
+    private static void respondJson(HttpExchange exchange, int status) throws IOException {
+        byte[] body = "{}".getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, body.length);
+        try (OutputStream output = exchange.getResponseBody()) {
+            output.write(body);
+        }
+    }
+    
+    private static void awaitQuietly(CountDownLatch latch, long millis) {
+        try {
+            latch.await(millis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+    
+    private interface StudioHandler {
+        
+        void handle(HttpExchange exchange) throws Exception;
     }
     
     private CopilotAgentManager managerWithRealReaders(MockEnvironment environment) {

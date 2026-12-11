@@ -25,6 +25,7 @@ import io.agentscope.core.model.transport.OkHttpTransport;
 import okhttp3.HttpUrl;
 import okhttp3.Interceptor;
 import okhttp3.OkHttpClient;
+import okhttp3.Request;
 import okhttp3.Response;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Flux;
@@ -41,14 +42,19 @@ import java.util.concurrent.TimeUnit;
  * AgentScope HTTP transport that enforces the outbound address restriction on every request.
  *
  * <p>Model providers take this transport from the model creation context, so the check also
- * covers provider defaults, environment endpoints and redirects. The guarded DNS rejects a host
- * that resolves to a private address, which also covers DNS changes after the declaration was
- * saved.
+ * covers provider defaults and environment endpoints. The guarded DNS rejects a host that
+ * resolves to a private address, which also covers DNS changes after the declaration was saved.
+ *
+ * <p>Automatic redirects are disabled: each redirect target is validated before the next
+ * connection is opened, so a disallowed hop never receives a TCP connection. Credentials are
+ * dropped when a redirect changes the host.
  *
  * @author nacos
  */
 @Component
 public class CopilotHttpTransport implements HttpTransport {
+    
+    private static final int MAX_REDIRECTS = 5;
     
     private final CopilotOutboundAddressPolicy addressPolicy;
     
@@ -71,20 +77,74 @@ public class CopilotHttpTransport implements HttpTransport {
             // A proxy would resolve the target itself and hide it from the guarded resolver.
             .proxy(Proxy.NO_PROXY)
             .dns(this::resolveGuarded)
-            // Reject before connecting; the network interceptor re-checks redirect targets.
-            .addInterceptor(this::guardTarget)
-            .addNetworkInterceptor(this::guardTarget)
+            // Redirects are followed here so every hop passes the guard before connecting.
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .addInterceptor(this::guardAndFollowRedirects)
+            .addNetworkInterceptor(this::guardConnectedTarget)
             .build();
         this.delegate = new OkHttpTransport(client, defaults);
     }
     
-    private Response guardTarget(Interceptor.Chain chain) throws IOException {
-        HttpUrl url = chain.request().url();
+    private Response guardAndFollowRedirects(Interceptor.Chain chain) throws IOException {
+        Request request = chain.request();
+        for (int redirects = 0;; redirects++) {
+            guardTarget(request.url());
+            Response response = chain.proceed(request);
+            HttpUrl redirect = redirectTarget(request, response);
+            if (redirect == null) {
+                return response;
+            }
+            int statusCode = response.code();
+            response.close();
+            if (redirects >= MAX_REDIRECTS) {
+                throw new IOException("request target redirected more than " + MAX_REDIRECTS
+                    + " times");
+            }
+            request = redirectRequest(request, statusCode, redirect);
+        }
+    }
+    
+    /**
+     * Re-check the target at the connection level. The application interceptor already validated
+     * the hop, so this only guards against a mismatch between the request URL and the connection.
+     */
+    private Response guardConnectedTarget(Interceptor.Chain chain) throws IOException {
+        guardTarget(chain.request().url());
+        return chain.proceed(chain.request());
+    }
+    
+    private void guardTarget(HttpUrl url) throws IOException {
         String violation = addressPolicy.checkTarget(url.scheme(), url.host());
         if (violation != null) {
             throw new IOException(violation);
         }
-        return chain.proceed(chain.request());
+    }
+    
+    private static HttpUrl redirectTarget(Request request, Response response) {
+        int statusCode = response.code();
+        if (statusCode != 301 && statusCode != 302 && statusCode != 303 && statusCode != 307
+            && statusCode != 308) {
+            return null;
+        }
+        String location = response.header("Location");
+        return location == null ? null : request.url().resolve(location);
+    }
+    
+    private static Request redirectRequest(Request request, int statusCode, HttpUrl target) {
+        Request.Builder builder = request.newBuilder().url(target);
+        if (!request.url().host().equalsIgnoreCase(target.host())) {
+            builder.removeHeader("Authorization").removeHeader("Proxy-Authorization");
+        }
+        boolean switchToGet = (statusCode == 301 || statusCode == 302 || statusCode == 303)
+            && !"GET".equals(request.method()) && !"HEAD".equals(request.method());
+        if (switchToGet) {
+            builder.method("GET", null)
+                .removeHeader("Transfer-Encoding")
+                .removeHeader("Content-Length")
+                .removeHeader("Content-Type");
+        }
+        return builder.build();
     }
     
     private List<InetAddress> resolveGuarded(String host) throws UnknownHostException {

@@ -50,6 +50,9 @@ import java.util.List;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.function.Consumer;
@@ -78,7 +81,13 @@ public class CopilotAgentManager {
     
     private final Executor studioExecutor;
     
+    private final Duration studioInitTimeout;
+    
+    private final ScheduledExecutorService studioDeadlineExecutor;
+    
     private final AtomicLong studioGeneration = new AtomicLong();
+    
+    private volatile StudioInitAttempt studioAttempt;
     
     private volatile RuntimeSnapshot snapshot = RuntimeSnapshot.empty();
     private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
@@ -98,17 +107,36 @@ public class CopilotAgentManager {
         ProviderReaderAggregator providerReaders, CopilotModelResolver modelResolver,
         CopilotModelRouter modelRouter, ConfigurableEnvironment environment,
         Executor studioExecutor) {
+        this(configStorage, providerReaders, modelResolver, modelRouter, environment,
+            studioExecutor, STUDIO_INIT_TIMEOUT);
+    }
+    
+    CopilotAgentManager(CopilotConfigStorage configStorage,
+        ProviderReaderAggregator providerReaders, CopilotModelResolver modelResolver,
+        CopilotModelRouter modelRouter, ConfigurableEnvironment environment,
+        Executor studioExecutor, Duration studioInitTimeout) {
         this.configStorage = configStorage;
         this.providerReaders = providerReaders;
         this.modelResolver = modelResolver;
         this.modelRouter = modelRouter;
         this.environment = environment;
         this.studioExecutor = studioExecutor;
+        this.studioInitTimeout = studioInitTimeout;
+        this.studioDeadlineExecutor = studioExecutor instanceof ExecutorService
+            ? newStudioDeadlineExecutor() : null;
     }
     
     private static Executor newStudioExecutor() {
-        return Executors.newSingleThreadExecutor(runnable -> {
+        return Executors.newCachedThreadPool(runnable -> {
             Thread thread = new Thread(runnable, "nacos-copilot-studio-init");
+            thread.setDaemon(true);
+            return thread;
+        });
+    }
+    
+    private static ScheduledExecutorService newStudioDeadlineExecutor() {
+        return Executors.newSingleThreadScheduledExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "nacos-copilot-studio-deadline");
             thread.setDaemon(true);
             return thread;
         });
@@ -121,11 +149,13 @@ public class CopilotAgentManager {
      * <p>Initialization runs on its own thread with a deadline, so a slow or failing Studio does
      * not block saving or model calls. Each refresh supersedes earlier work: a task that is still
      * pending, or one that finishes after the configuration changed, must not record the
-     * superseded endpoint.
+     * superseded endpoint. A hung attempt is abandoned instead of occupying the worker for the
+     * next endpoint.
      */
     private void initStudio() {
         CopilotProperties config = snapshot.getConfig();
         long generation = studioGeneration.incrementAndGet();
+        cancelStudioAttempt();
         if (config == null) {
             releaseStudioIfNoLongerDesired();
             return;
@@ -138,7 +168,75 @@ public class CopilotAgentManager {
         }
         String studioProject = StringUtils.isBlank(config.getStudioProject())
             ? STUDIO_DEFAULT_PROJECT : config.getStudioProject();
-        studioExecutor.execute(() -> initializeStudio(generation, studioUrl, studioProject));
+        StudioInitAttempt attempt = new StudioInitAttempt(generation);
+        studioAttempt = attempt;
+        Runnable task = () -> initializeStudio(attempt, studioUrl, studioProject);
+        if (studioExecutor instanceof ExecutorService) {
+            attempt.task = ((ExecutorService) studioExecutor).submit(task);
+            scheduleStudioDeadline(attempt);
+        } else {
+            studioExecutor.execute(task);
+        }
+    }
+    
+    /**
+     * Abandon an initialization that has not finished. The underlying SDK call can not be
+     * cancelled through its public API, so it may keep running until its own read timeout; it is
+     * detached from the manager, can not publish the endpoint, and does not occupy the worker used
+     * by the latest configuration.
+     */
+    private void cancelStudioAttempt() {
+        StudioInitAttempt previous = studioAttempt;
+        if (previous == null || previous.finished) {
+            return;
+        }
+        previous.abandoned = true;
+        Future<?> task = previous.task;
+        if (task != null) {
+            task.cancel(true);
+        }
+    }
+    
+    private void scheduleStudioDeadline(StudioInitAttempt attempt) {
+        if (studioDeadlineExecutor == null) {
+            return;
+        }
+        try {
+            studioDeadlineExecutor.schedule(() -> abandonStudioAttempt(attempt),
+                studioInitTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Failed to schedule the AgentScope Studio initialization deadline: {}",
+                sanitizedReason(e, null));
+        }
+    }
+    
+    private void abandonStudioAttempt(StudioInitAttempt attempt) {
+        if (attempt.finished || attempt.abandoned
+            || attempt.generation != studioGeneration.get()) {
+            return;
+        }
+        attempt.abandoned = true;
+        Future<?> task = attempt.task;
+        if (task != null) {
+            task.cancel(true);
+        }
+        activeStudioUrl = null;
+        activeStudioProject = null;
+        LOGGER.warn("AgentScope Studio initialization did not finish within {} ms and was "
+            + "abandoned; the SDK call may keep running until its own timeout",
+            studioInitTimeout.toMillis());
+        shutDownStudio("expired");
+    }
+    
+    private void shutDownStudio(String reason) {
+        try {
+            // StudioManager.shutdown() does not unregister the global StudioMessageHook, so a
+            // late SDK completion can still leave that hook behind.
+            StudioManager.shutdown();
+        } catch (RuntimeException e) {
+            LOGGER.warn("Failed to shut down the {} AgentScope Studio: {}", reason,
+                sanitizedReason(e, null));
+        }
     }
     
     /**
@@ -166,15 +264,17 @@ public class CopilotAgentManager {
         }
     }
     
-    private void initializeStudio(long generation, String studioUrl, String studioProject) {
-        if (generation != studioGeneration.get()) {
+    private void initializeStudio(StudioInitAttempt attempt, String studioUrl,
+        String studioProject) {
+        long generation = attempt.generation;
+        if (attempt.abandoned || generation != studioGeneration.get()) {
             LOGGER.debug("Skipping superseded AgentScope Studio initialization for {}", studioUrl);
-            releaseStudioIfNoLongerDesired();
             return;
         }
         if (studioUrl.equals(activeStudioUrl) && studioProject.equals(activeStudioProject)
             && StudioManager.isInitialized()) {
             LOGGER.debug("AgentScope Studio is already initialized for {}", studioUrl);
+            attempt.finished = true;
             return;
         }
         try {
@@ -185,19 +285,20 @@ public class CopilotAgentManager {
                 .project(studioProject)
                 .runName("nacos_copilot_" + System.currentTimeMillis())
                 .initialize()
-                .block(STUDIO_INIT_TIMEOUT);
-            if (generation != studioGeneration.get()) {
-                LOGGER.info("Ignoring AgentScope Studio result for a superseded configuration");
-                releaseStudioIfNoLongerDesired();
+                .block(studioInitTimeout);
+            if (attempt.abandoned || generation != studioGeneration.get()) {
+                LOGGER.info("Ignoring AgentScope Studio result for a superseded or expired "
+                    + "configuration");
+                releaseLateStudio(attempt, generation);
                 return;
             }
             activeStudioUrl = studioUrl;
             activeStudioProject = studioProject;
             LOGGER.info("AgentScope Studio initialized successfully");
         } catch (Exception e) {
-            if (generation != studioGeneration.get()) {
-                LOGGER.info("Ignoring AgentScope Studio failure for a superseded configuration");
-                releaseStudioIfNoLongerDesired();
+            if (attempt.abandoned || generation != studioGeneration.get()) {
+                LOGGER.info("Ignoring AgentScope Studio failure for a superseded or expired "
+                    + "configuration");
                 return;
             }
             // AgentScope shuts Studio down when initialization fails, so the cached
@@ -205,6 +306,21 @@ public class CopilotAgentManager {
             activeStudioUrl = null;
             activeStudioProject = null;
             LOGGER.warn("Failed to initialize AgentScope Studio: {}", sanitizedReason(e, null));
+            // The block deadline can interrupt the wait while the SDK call is still running,
+            // so the SDK error cleanup may not have run; detach the client here.
+            shutDownStudio("failed");
+        } finally {
+            attempt.finished = true;
+        }
+    }
+    
+    /**
+     * A late completion of an expired attempt can still publish SDK state. Detach it, but only
+     * when no newer attempt owns the Studio, so a successor is never shut down.
+     */
+    private void releaseLateStudio(StudioInitAttempt attempt, long generation) {
+        if (attempt.abandoned && generation == studioGeneration.get()) {
+            shutDownStudio("late");
         }
     }
     
@@ -588,11 +704,34 @@ public class CopilotAgentManager {
     @PreDestroy
     public void destroy() {
         studioGeneration.incrementAndGet();
+        cancelStudioAttempt();
+        if (studioDeadlineExecutor != null) {
+            studioDeadlineExecutor.shutdownNow();
+        }
         if (studioExecutor instanceof ExecutorService) {
             ((ExecutorService) studioExecutor).shutdownNow();
         }
         if (StudioManager.isInitialized()) {
             StudioManager.shutdown();
+        }
+    }
+    
+    /**
+     * One Studio initialization attempt. An attempt that exceeds the deadline or is superseded is
+     * abandoned: it may not publish its endpoint even if it completes later.
+     */
+    private static final class StudioInitAttempt {
+        
+        private final long generation;
+        
+        private volatile Future<?> task;
+        
+        private volatile boolean abandoned;
+        
+        private volatile boolean finished;
+        
+        private StudioInitAttempt(long generation) {
+            this.generation = generation;
         }
     }
     

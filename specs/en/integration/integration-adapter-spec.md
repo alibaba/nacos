@@ -308,16 +308,24 @@ Model connection rules:
 - Outbound address restriction is enforced in the call path: the final request
   target, including a provider default or environment endpoint, redirects, and
   DNS changes, must use https and resolve to a public address unless its host
-  matches `nacos.copilot.base-url.allowlist`. The target is checked before the
-  connection is opened and again for redirect hops; numeric and legacy IPv4
-  literal forms count as addresses, not names. Outbound requests do not use an
-  HTTP proxy, so the guarded resolution is authoritative. The provider boundary
-  is described in the implementation change.
-- Call failures log the connection name, stage, and a sanitized reason. Logs,
-  traces, diagnostics, and stream payloads never contain credentials or raw
-  upstream responses; the console reports only "unavailable" or "request
-  failed". This iteration adds only basic protection so external calls cannot
-  block the service; finer concurrency and stability work is out of scope.
+  matches `nacos.copilot.base-url.allowlist`. Automatic redirects are disabled.
+  The first target is checked before its connection is opened, and every
+  redirect target is checked before the next connection is opened, so a
+  disallowed hop never receives a TCP connection. Redirects between allowed
+  hosts are still followed (at most five hops); 301/302/303 rewrite non-GET,
+  non-HEAD methods to GET, 307/308 preserve method and body, and `Authorization`/
+  `Proxy-Authorization` are dropped when the host changes. Numeric and legacy
+  IPv4 literal forms count as addresses, not names. Outbound requests do not use
+  an HTTP proxy, so the guarded resolution is authoritative. The provider
+  boundary is described in the implementation change.
+- Call failures log the connection name, stage, and a sanitized reason. Nacos
+  logs, traces, diagnostics, and stream payloads never contain credentials or
+  raw upstream responses; the console reports only "unavailable" or "request
+  failed". The sanitization covers Nacos output only: the AgentScope transport
+  in the pinned SDK versions logs the raw upstream body at ERROR level before it
+  propagates the failure, until that SDK log is fixed. This iteration adds only
+  basic protection so external calls cannot block the service; finer
+  concurrency and stability work is out of scope.
 - When the effective `enabled` flag is false, Copilot rejects new requests, so
   routing reports no active connection while the connection table stays
   available for management.
@@ -467,11 +475,19 @@ Console configuration API rules:
   sanitized reason category (deployment binding failure, invalid configuration
   state, or other refresh failure), never the raw exception message or configured
   values; the node keeps the previous snapshot until another refresh.
-- AgentScope Studio initialization is independent and asynchronous; a deadline
-  covers its actual I/O. A slow or failing Studio does not block saving or model
-  calls. After the configuration is replaced or cleared, a late initialization
-  must not activate the superseded configuration or leave reporting behavior
-  tied to it.
+- AgentScope Studio initialization is independent and asynchronous. Each attempt
+  runs on its own worker and a deadline watchdog abandons an attempt that does
+  not finish in time, so a hung Studio does not block saving, model calls, or
+  the initialization of a newer endpoint. An expired or superseded attempt can
+  never publish its endpoint, and a late completion is detached from the
+  manager. The SDK gives no way to cancel the synchronous call it performs while
+  subscribing, so an abandoned attempt may keep its worker until the SDK's own
+  timeout; that worker is never reused for the latest configuration.
+  `StudioManager.shutdown()` also does not unregister the SDK's global
+  `StudioMessageHook`, so a late completion can leave that hook registered after
+  the endpoint is cleared; Nacos shutdown still releases the client and
+  WebSocket resources. After the configuration is replaced or cleared, a late
+  initialization must not activate the superseded configuration.
 - The stored api key and model remain editable as deprecated migration fields,
   including when no runtime `LEGACY` connection exists. New deployments should
   declare `nacos.copilot.connections.*`.

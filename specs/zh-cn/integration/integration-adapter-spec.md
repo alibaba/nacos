@@ -223,12 +223,17 @@ registry、skills.sh 或其他 AI Registry 协议兼容面。
   调用时进行，因此保存不会等待 provider。
 - 出站地址限制在实际调用路径执行：最终请求目标（包括 provider 默认端点或环境变量端点）、
   重定向及 DNS 变化都必须使用 https 且解析到公网地址，除非其 host 命中
-  `nacos.copilot.base-url.allowlist`。目标在建立连接之前检查，并对重定向跳转再次检查；
+  `nacos.copilot.base-url.allowlist`。自动重定向被关闭：首个目标在建立连接之前检查，
+  每次重定向的下一个目标也在下一次连接之前检查，因此被拒绝的跳转不会收到任何 TCP 连接。
+  允许 host 之间的重定向仍会跟随（最多 5 跳）；301/302/303 将非 GET、非 HEAD 方法改写为 GET，
+  307/308 保留方法与 body，host 变化时丢弃 `Authorization`/`Proxy-Authorization`。
   数字及旧式 IPv4 字面量按地址而非域名处理。出站请求不使用 HTTP 代理，因此由受控解析
   结果负责。provider 边界在实现变更中说明。
-- 调用失败日志记录连接名、阶段与脱敏原因。日志、trace、诊断及流式 payload 不包含凭据或
-  上游原始响应；页面只提示"不可用"或"请求失败"。本轮只做基本防护，避免外部调用阻塞服务；
-  更细的并发与稳定性工作不在本轮范围。
+- 调用失败日志记录连接名、阶段与脱敏原因。Nacos 的日志、trace、诊断及流式 payload 不包含
+  凭据或上游原始响应；页面只提示"不可用"或"请求失败"。脱敏仅覆盖 Nacos 自身的输出：
+  固定版本 SDK 的 AgentScope transport 在向上传递失败之前会以 ERROR 级别记录上游原始
+  body，直到该 SDK 日志被修复。本轮只做基本防护，避免外部调用阻塞服务；更细的并发与
+  稳定性工作不在本轮范围。
 - 生效的 `enabled` 为 false 时 Copilot 拒绝新请求，因此路由不返回活动连接，但连接表
   仍保留供管理查看。
 - 连接字段只在运行时从部署配置读取；通过通用配置接口写入 `copilot-config.json` 的同名字段
@@ -324,8 +329,13 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
   日志，不做补偿，也不引入额外状态协议。运行时激活抛出异常时，API 返回 HTTP 500 /
   `SERVER_ERROR`，明确说明 "stored but not activated" 并附脱敏原因类别（部署绑定失败、配置
   状态非法或其他刷新失败），不返回异常原文或配置值；节点保留上一份快照，直到再次刷新。
-- AgentScope Studio 初始化独立且异步，时限覆盖其真实 I/O。Studio 慢或失败不影响保存与模型
-  调用。配置被替换或清空后，迟到的初始化不得激活已被替换的配置，也不得残留旧的上报行为。
+- AgentScope Studio 初始化独立且异步。每次尝试运行在独立 worker 上，由时限 watchdog
+  放弃超时未完成的尝试，因此挂起的 Studio 不会阻塞保存、模型调用或新端点的初始化。过期或
+  被替换的尝试永远不会激活其端点，迟到的完成结果也会与 manager 解耦。SDK 不提供取消订阅时
+  同步调用的接口，被放弃的尝试可能占用其 worker 直到 SDK 自身超时；该 worker 不会复用于
+  最新配置。`StudioManager.shutdown()` 也不会注销 SDK 全局的 `StudioMessageHook`，因此
+  端点清空后迟到的完成可能仍残留该 hook；Nacos 关闭仍会释放 client 与 WebSocket 资源。
+  配置被替换或清空后，迟到的初始化不得激活已被替换的配置。
 - 已存的 apiKey 与 model 作为废弃迁移字段保留可编辑，即使当前没有运行时 `LEGACY` 连接。
   新部署应声明 `nacos.copilot.connections.*`。
 - 真实的 `LEGACY` 连接每次刷新都会输出带 `nacos.copilot.connections.*` 迁移提示的废弃告警，
