@@ -55,24 +55,18 @@ public class ConfigFilterChainManager implements IConfigFilterChain {
     public synchronized ConfigFilterChainManager addFilter(IConfigFilter filter) {
         // init
         filter.init(this.initProperty);
+        // skip filters with the same name
+        for (IConfigFilter currentValue : this.filters) {
+            if (currentValue.getFilterName().equals(filter.getFilterName())) {
+                return this;
+            }
+        }
         // ordered by order value
         int i = 0;
-        while (i < this.filters.size()) {
-            IConfigFilter currentValue = this.filters.get(i);
-            if (currentValue.getFilterName().equals(filter.getFilterName())) {
-                break;
-            }
-            if (filter.getOrder() >= currentValue.getOrder() && i < this.filters.size()) {
-                i++;
-            } else {
-                this.filters.add(i, filter);
-                break;
-            }
+        while (i < this.filters.size() && filter.getOrder() >= this.filters.get(i).getOrder()) {
+            i++;
         }
-        
-        if (i == this.filters.size()) {
-            this.filters.add(i, filter);
-        }
+        this.filters.add(i, filter);
         return this;
     }
     
