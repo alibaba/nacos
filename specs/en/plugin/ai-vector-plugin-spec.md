@@ -25,7 +25,9 @@ identity, lifecycle, visibility, or authorization.
 
 The AI module owns the vector SPI under `plugin/ai`. Implementations live
 outside the canonical AI domain module. The default PostgreSQL implementation
-is provided by `nacos-default-ai-vector-plugin`.
+is provided by `nacos-default-ai-vector-plugin`. An optional Qdrant
+implementation, provider type `qdrant`, is provided by
+`nacos-qdrant-ai-vector-plugin` (see section 8).
 
 Vector indexing is optional. An inactive AI resource search runtime or no
 available vector provider must not prevent Nacos startup, canonical AI
@@ -58,7 +60,12 @@ search. The following rules apply:
 - replacement and deletion operations are idempotent;
 - replacing a resource version leaves either the previous complete version or
   the new complete version visible within one provider, never a partial
-  document set;
+  document set. A provider without multi-operation transactions may instead
+  write the new complete set before removing the previous one, so both complete
+  sets are briefly visible. This is allowed only because each relational
+  re-index removes the previous search document first: the search service then
+  drops vector hits whose document no longer exists, and readiness checks
+  report the overlap as not ready;
 - document identity includes namespace, resource type, resource name, version,
   model, and chunk identity;
 - search is namespace-scoped and may restrict resource types;
@@ -131,3 +138,27 @@ implementation additionally tests schema isolation, operation without
 pgvector when disabled, availability to non-ARD consumers when the shared
 Search Core is enabled and ARD is disabled, transactional replacement inside
 the provider, and reconciliation after simulated vector failures.
+
+## 8. Qdrant Implementation
+
+`nacos-qdrant-ai-vector-plugin` stores embeddings in one Qdrant collection
+through the REST API. It works with any Nacos datasource. Settings:
+`nacos.ai.resource.search.vector.qdrant.url` (required), `api-key`, and
+`collection` (default `nacos_ai_resource`).
+
+The collection is created with cosine distance on the first write, sized to
+the embedding dimension. The plugin creates any missing payload indexes for the
+filtered fields, so collections in Qdrant strict mode work. Changing to a model
+with another dimension requires dropping the collection. Until then the
+provider reports itself unavailable once it sees embeddings of the new size,
+so resources stay searchable by keyword; afterwards reconciliation rebuilds
+the vectors.
+
+The point id is the relational chunk id. Each point carries the chunk's
+canonical identity, embedding model, and a replacement generation as payload,
+and search, deletion, and readiness filter on that payload.
+
+Replacement writes the new points under a fresh generation, then deletes that
+resource version's points from other generations, following the
+non-transactional rule in section 3. If the delete fails, readiness reports
+the version as not ready and the next replacement removes the leftovers.
