@@ -274,6 +274,15 @@ deterministic publish pipeline that can create those states. Service tests also
 verify that a terminal result marked `historical=true` remains an idempotent
 `reviewing` submit because it belongs to a previous review cycle.
 
+Skill, Prompt, and AgentSpec Admin and Console scenarios also assert that
+version-level `/online` and `/offline` reject `draft` versions with HTTP 400
+and `PARAMETER_VALIDATE_ERROR` without mutating version status. Rejecting
+`reviewing` and `reviewed` versions, rejecting null/unknown statuses, and
+verifying that rejected Skill toggles do not write `SkillIndexManifest` remain
+covered by focused service tests (`AiResourceManagerTest` and
+`SkillOperationServiceImplTest`) because the standalone suite does not install a
+deterministic publish pipeline to seed those intermediate states.
+
 AI Agent, AgentSpec, Prompt, and Skill deletion success and post-delete absence
 remain covered by the existing Admin and Console rows. Storage-provider failure,
 multi-file partial failure, persisted-provider routing, and deletion of more

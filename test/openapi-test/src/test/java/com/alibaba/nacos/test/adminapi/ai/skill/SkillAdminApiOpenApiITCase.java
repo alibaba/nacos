@@ -44,8 +44,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *     and positive pagination validation follows the controller forms;
  *     draft forking and draft deletion are covered explicitly.</li>
  *     <li>Exception/error handling: absent skills and versions return controlled RESOURCE_NOT_FOUND bodies, direct
- *     publish from draft and redraft from online return validation errors instead of HTTP 500, and invalid search
- *     or scope parameters return HTTP 400.</li>
+ *     publish or version-level online/offline from draft and redraft from online return validation errors instead of
+ *     HTTP 500, and invalid search or scope parameters return HTTP 400.</li>
  * </ul>
  *
  * @author xiweng.yy
@@ -72,6 +72,11 @@ public class SkillAdminApiOpenApiITCase extends AiAdminApiBaseITCase {
 
         assertError(postRaw(ADMIN_SKILL_PATH + "/publish", queryFrom(skillPublishForm(skillName, "1.0.0"))),
                 400, ErrorCode.PARAMETER_VALIDATE_ERROR, "Only reviewing version can be published");
+        assertError(postRaw(ADMIN_SKILL_PATH + "/online", queryFrom(skillOnlineForm(skillName, "1.0.0", null))),
+                400, ErrorCode.PARAMETER_VALIDATE_ERROR, "Only offline version can be switched to online");
+        assertError(postRaw(ADMIN_SKILL_PATH + "/offline", queryFrom(skillOnlineForm(skillName, "1.0.0", null))),
+                400, ErrorCode.PARAMETER_VALIDATE_ERROR, "Only online version can be switched to offline");
+        assertSkillVersionStatus(skillName, "1.0.0", "draft");
         JsonNode published = postFormOk(ADMIN_SKILL_PATH + "/force-publish",
                 withUpdateLatestLabel(skillPublishForm(skillName, "1.0.0")));
         assertEquals("ok", published.get("data").asText(), published.toString());

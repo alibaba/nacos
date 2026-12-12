@@ -43,8 +43,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *     Runtime-only legacy endpoints are intentionally not covered because they are not exposed by the console
  *     controller.</li>
  *     <li>Exception/error handling: absent prompts and versions return controlled RESOURCE_NOT_FOUND bodies, direct
- *     publish from draft and redraft from online return validation errors instead of HTTP 500, and invalid search
- *     returns HTTP 400.</li>
+ *     publish or version-level online/offline from draft and redraft from online return validation errors instead of
+ *     HTTP 500, and invalid search returns HTTP 400.</li>
  * </ul>
  *
  * <p>The auth-enabled migration profile runs this functional workflow as the global administrator.
@@ -73,6 +73,12 @@ public class PromptConsoleApiOpenApiITCase extends AiConsoleApiBaseITCase {
 
         assertError(postRaw(CONSOLE_PROMPT_PATH + "/publish", queryFrom(promptPublishForm(promptKey, "1.0.0"))),
                 400, ErrorCode.PARAMETER_VALIDATE_ERROR, "Only reviewing version can be published");
+        assertError(postRaw(CONSOLE_PROMPT_PATH + "/online", queryFrom(promptPublishForm(promptKey, "1.0.0"))),
+                400, ErrorCode.PARAMETER_VALIDATE_ERROR, "Only offline version can be switched to online");
+        assertError(postRaw(CONSOLE_PROMPT_PATH + "/offline", queryFrom(promptPublishForm(promptKey, "1.0.0"))),
+                400, ErrorCode.PARAMETER_VALIDATE_ERROR, "Only online version can be switched to offline");
+        assertPromptVersion(getJsonOk(CONSOLE_PROMPT_VERSION_PATH, promptVersionQuery(promptKey, "1.0.0"))
+                .get("data"), promptKey, "1.0.0", "draft", updatedTemplate);
         JsonNode published = postFormOk(CONSOLE_PROMPT_PATH + "/force-publish",
                 withUpdateLatestLabel(promptPublishForm(promptKey, "1.0.0")));
         assertEquals("ok", published.get("data").asText(), published.toString());
