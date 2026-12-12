@@ -31,6 +31,7 @@ import com.alibaba.nacos.ai.service.repository.AiResourcePersistService;
 import com.alibaba.nacos.ai.service.repository.AiResourceVersionPersistService;
 import com.alibaba.nacos.ai.service.repository.QueryCondition;
 import com.alibaba.nacos.ai.service.resource.AiResourceManager;
+import com.alibaba.nacos.ai.service.search.AiResourceIndexMaintenanceService;
 import com.alibaba.nacos.api.ai.model.prompt.PromptMetaInfo;
 import com.alibaba.nacos.api.ai.model.prompt.PromptMetaSummary;
 import com.alibaba.nacos.api.ai.model.prompt.PromptVersionInfo;
@@ -38,6 +39,7 @@ import com.alibaba.nacos.api.ai.model.prompt.PromptVersionSummary;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
 import com.alibaba.nacos.api.model.Page;
+import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.common.notify.NotifyCenter;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.config.server.service.ConfigOperationService;
@@ -799,6 +801,38 @@ class PromptOperationServiceImplTest {
         
         assertThrows(NacosApiException.class,
             () -> service.changeOnlineStatus(NS, PROMPT_KEY, "0.0.1", false));
+    }
+    
+    @Test
+    void testChangeOnlineStatusShouldRejectDraftVersionWithoutSideEffects() throws NacosException {
+        AiResourceIndexMaintenanceService indexMaintenanceService =
+            mock(AiResourceIndexMaintenanceService.class);
+        service.setAiResourceIndexMaintenanceService(indexMaintenanceService);
+        
+        AiResource meta = createMeta(PROMPT_KEY, 1L,
+            "{\"editingVersion\":\"0.0.1\",\"labels\":{},\"onlineCnt\":1}");
+        when(aiResourcePersistService.find(NS, PROMPT_KEY, PROMPT_TYPE)).thenReturn(meta);
+        when(aiResourceVersionPersistService.find(NS, PROMPT_KEY, PROMPT_TYPE, "0.0.1"))
+            .thenReturn(createVersionRow("0.0.1", "draft"));
+        
+        NacosApiException onlineEx = assertThrows(NacosApiException.class,
+            () -> service.changeOnlineStatus(NS, PROMPT_KEY, "0.0.1", true));
+        assertEquals(NacosException.INVALID_PARAM, onlineEx.getErrCode());
+        assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), onlineEx.getDetailErrCode());
+        
+        NacosApiException offlineEx = assertThrows(NacosApiException.class,
+            () -> service.changeOnlineStatus(NS, PROMPT_KEY, "0.0.1", false));
+        assertEquals(NacosException.INVALID_PARAM, offlineEx.getErrCode());
+        assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), offlineEx.getDetailErrCode());
+        
+        verify(aiResourceVersionPersistService, never()).updateStatus(anyString(), anyString(),
+            anyString(), anyString(), anyString());
+        verify(aiResourcePersistService, never()).updateMetaCas(anyString(), anyString(),
+            anyString(), anyLong(), any());
+        verify(configOperationService, never()).publishConfig(any(), any(), any());
+        verify(configOperationService, never()).deleteConfig(any(), any(), any(), any(), any(),
+            any(), any());
+        verify(indexMaintenanceService, never()).schedule(anyString(), anyString(), anyString());
     }
     
     // ========== updateLabels ==========

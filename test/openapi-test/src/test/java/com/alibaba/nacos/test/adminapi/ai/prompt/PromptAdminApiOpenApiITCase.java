@@ -43,8 +43,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *     and description are required where controller forms require them;
  *     legacy version format is validated.</li>
  *     <li>Exception/error handling: absent prompts and versions return controlled RESOURCE_NOT_FOUND bodies, direct
- *     publish from draft and redraft from online return validation errors instead of HTTP 500, and invalid search
- *     returns HTTP 400.</li>
+ *     publish or version-level online/offline from draft and redraft from online return validation errors instead of
+ *     HTTP 500, and invalid search returns HTTP 400.</li>
  * </ul>
  *
  * <p>The auth-enabled migration profile runs this functional workflow as the global administrator.
@@ -73,6 +73,12 @@ public class PromptAdminApiOpenApiITCase extends AiAdminApiBaseITCase {
 
         assertError(postRaw(ADMIN_PROMPT_PATH + "/publish", queryFrom(promptPublishForm(promptKey, "1.0.0"))),
                 400, ErrorCode.PARAMETER_VALIDATE_ERROR, "Only reviewing version can be published");
+        assertError(postRaw(ADMIN_PROMPT_PATH + "/online", queryFrom(promptPublishForm(promptKey, "1.0.0"))),
+                400, ErrorCode.PARAMETER_VALIDATE_ERROR, "Only offline version can be switched to online");
+        assertError(postRaw(ADMIN_PROMPT_PATH + "/offline", queryFrom(promptPublishForm(promptKey, "1.0.0"))),
+                400, ErrorCode.PARAMETER_VALIDATE_ERROR, "Only online version can be switched to offline");
+        assertPromptVersion(getJsonOk(ADMIN_PROMPT_VERSION_PATH, promptVersionQuery(promptKey, "1.0.0"))
+                .get("data"), promptKey, "1.0.0", "draft", updatedTemplate);
         JsonNode published = postFormOk(ADMIN_PROMPT_PATH + "/force-publish",
                 withUpdateLatestLabel(promptPublishForm(promptKey, "1.0.0")));
         assertEquals("ok", published.get("data").asText(), published.toString());

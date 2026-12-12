@@ -42,8 +42,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *     and positive pagination validation follows the controller forms;
  *     draft forking, auto-create-by-update, and draft deletion are covered.</li>
  *     <li>Exception/error handling: absent AgentSpecs and versions return controlled RESOURCE_NOT_FOUND bodies,
- *     direct publish from draft and redraft from online return validation errors instead of HTTP 500, and invalid
- *     search or scope parameters return HTTP 400.</li>
+ *     direct publish or version-level online/offline from draft and redraft from online return validation errors
+ *     instead of HTTP 500, and invalid search or scope parameters return HTTP 400.</li>
  * </ul>
  *
  * @author xiweng.yy
@@ -71,6 +71,13 @@ public class AgentSpecConsoleApiOpenApiITCase extends AiConsoleApiBaseITCase {
         assertError(postRaw(CONSOLE_AGENT_SPEC_PATH + "/publish",
                 queryFrom(agentSpecPublishForm(agentSpecName, "1.0.0"))), 400,
                 ErrorCode.PARAMETER_VALIDATE_ERROR, "Only reviewing version can be published");
+        assertError(postRaw(CONSOLE_AGENT_SPEC_PATH + "/online",
+                queryFrom(agentSpecOnlineForm(agentSpecName, "1.0.0", null))), 400,
+                ErrorCode.PARAMETER_VALIDATE_ERROR, "Only offline version can be switched to online");
+        assertError(postRaw(CONSOLE_AGENT_SPEC_PATH + "/offline",
+                queryFrom(agentSpecOnlineForm(agentSpecName, "1.0.0", null))), 400,
+                ErrorCode.PARAMETER_VALIDATE_ERROR, "Only online version can be switched to offline");
+        assertAgentSpecVersionStatus(agentSpecName, "1.0.0", "draft");
         assertEquals("ok", postFormOk(CONSOLE_AGENT_SPEC_PATH + "/force-publish",
                 withUpdateLatestLabel(agentSpecPublishForm(agentSpecName, "1.0.0"))).get("data")
                 .asText());

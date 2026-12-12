@@ -30,6 +30,7 @@ import com.alibaba.nacos.ai.service.repository.QueryCondition;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
 import com.alibaba.nacos.api.model.Page;
+import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.plugin.ai.pipeline.model.ResourceFilesPipelineContext;
 import com.alibaba.nacos.plugin.visibility.constant.VisibilityConstants;
@@ -2776,6 +2777,89 @@ class AiResourceManagerTest {
         verify(aiResourceVersionPersistService, never()).updateStatus(anyString(), anyString(),
             anyString(),
             anyString(), anyString());
+    }
+    
+    @Test
+    void toggleVersionOnlineStatusShouldReturnNullWhenAlreadyOffline()
+        throws NacosException {
+        AiResource meta = buildMeta("res");
+        ResourceVersionInfo info = new ResourceVersionInfo();
+        info.setOnlineCnt(0);
+        AiResourceVersion v = new AiResourceVersion();
+        v.setVersion("v1");
+        v.setStatus(AiResourceConstants.VERSION_STATUS_OFFLINE);
+        when(aiResourceVersionPersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1"))
+            .thenReturn(v);
+        AiResourceVersion result =
+            manager.toggleVersionOnlineStatus(NAMESPACE_ID, meta, info, "v1", false);
+        assertNull(result);
+        verify(aiResourceVersionPersistService, never()).updateStatus(anyString(), anyString(),
+            anyString(),
+            anyString(), anyString());
+    }
+    
+    @Test
+    void toggleVersionOnlineStatusShouldRejectNonOfflineStatusWhenGoingOnline() {
+        List<String> disallowedStatuses = new ArrayList<>();
+        disallowedStatuses.add(AiResourceConstants.VERSION_STATUS_DRAFT);
+        disallowedStatuses.add(AiResourceConstants.VERSION_STATUS_REVIEWING);
+        disallowedStatuses.add(AiResourceConstants.VERSION_STATUS_REVIEWED);
+        disallowedStatuses.add(null);
+        disallowedStatuses.add("");
+        disallowedStatuses.add("unknown");
+        for (String status : disallowedStatuses) {
+            AiResource meta = buildMeta("res");
+            ResourceVersionInfo info = new ResourceVersionInfo();
+            info.setOnlineCnt(0);
+            info.setEditingVersion("v1");
+            AiResourceVersion v = new AiResourceVersion();
+            v.setVersion("v1");
+            v.setStatus(status);
+            when(aiResourceVersionPersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1"))
+                .thenReturn(v);
+            NacosApiException ex = assertThrows(NacosApiException.class,
+                () -> manager.toggleVersionOnlineStatus(NAMESPACE_ID, meta, info, "v1", true));
+            assertEquals(NacosException.INVALID_PARAM, ex.getErrCode());
+            assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), ex.getDetailErrCode());
+            assertEquals(0, info.getOnlineCnt());
+            assertEquals("v1", info.getEditingVersion());
+        }
+        verify(aiResourceVersionPersistService, never()).updateStatus(anyString(), anyString(),
+            anyString(), anyString(), anyString());
+        verify(aiResourcePersistService, never()).updateMetaCas(anyString(), anyString(),
+            anyString(), anyLong(), any());
+    }
+    
+    @Test
+    void toggleVersionOnlineStatusShouldRejectNonOnlineStatusWhenGoingOffline() {
+        List<String> disallowedStatuses = new ArrayList<>();
+        disallowedStatuses.add(AiResourceConstants.VERSION_STATUS_DRAFT);
+        disallowedStatuses.add(AiResourceConstants.VERSION_STATUS_REVIEWING);
+        disallowedStatuses.add(AiResourceConstants.VERSION_STATUS_REVIEWED);
+        disallowedStatuses.add(null);
+        disallowedStatuses.add("");
+        disallowedStatuses.add("unknown");
+        for (String status : disallowedStatuses) {
+            AiResource meta = buildMeta("res");
+            ResourceVersionInfo info = new ResourceVersionInfo();
+            info.setOnlineCnt(1);
+            info.setEditingVersion("v2");
+            AiResourceVersion v = new AiResourceVersion();
+            v.setVersion("v2");
+            v.setStatus(status);
+            when(aiResourceVersionPersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE, "v2"))
+                .thenReturn(v);
+            NacosApiException ex = assertThrows(NacosApiException.class,
+                () -> manager.toggleVersionOnlineStatus(NAMESPACE_ID, meta, info, "v2", false));
+            assertEquals(NacosException.INVALID_PARAM, ex.getErrCode());
+            assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), ex.getDetailErrCode());
+            assertEquals(1, info.getOnlineCnt());
+            assertEquals("v2", info.getEditingVersion());
+        }
+        verify(aiResourceVersionPersistService, never()).updateStatus(anyString(), anyString(),
+            anyString(), anyString(), anyString());
+        verify(aiResourcePersistService, never()).updateMetaCas(anyString(), anyString(),
+            anyString(), anyLong(), any());
     }
     
     @Test
