@@ -27,7 +27,9 @@ import org.springframework.test.context.junit.jupiter.SpringExtension;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 
 @ExtendWith(SpringExtension.class)
 class HistoryConfigCleanerConfigTest {
@@ -63,8 +65,54 @@ class HistoryConfigCleanerConfigTest {
         assertEquals("custom", historyConfigCleanerConfig.getActiveHistoryConfigCleaner());
     }
     
+    @Test
+    public void testHistoryConfigClearIntervalFromEnv() {
+        HistoryConfigCleanerConfig historyConfigCleanerConfig =
+            HistoryConfigCleanerConfig.getInstance();
+        envUtilMockedStatic.when(
+            () -> EnvUtil.getProperty(eq("nacos.config.history.clear.interval"), eq(Long.class),
+                anyLong()))
+            .thenReturn(30L);
+        historyConfigCleanerConfig.getConfigFromEnv();
+        assertEquals(30L, historyConfigCleanerConfig.getHistoryConfigClearInterval());
+        
+        envUtilMockedStatic.when(
+            () -> EnvUtil.getProperty(eq("nacos.config.history.clear.interval"), eq(Long.class),
+                anyLong()))
+            .thenReturn(0L);
+        historyConfigCleanerConfig.getConfigFromEnv();
+        assertEquals(10L, historyConfigCleanerConfig.getHistoryConfigClearInterval());
+        
+        envUtilMockedStatic.when(
+            () -> EnvUtil.getProperty(eq("nacos.config.history.clear.interval"), eq(Long.class),
+                anyLong()))
+            .thenReturn(-5L);
+        historyConfigCleanerConfig.getConfigFromEnv();
+        assertEquals(10L, historyConfigCleanerConfig.getHistoryConfigClearInterval());
+        
+        envUtilMockedStatic.when(
+            () -> EnvUtil.getProperty(eq("nacos.config.history.clear.interval"), eq(Long.class),
+                anyLong()))
+            .thenReturn(null);
+        historyConfigCleanerConfig.getConfigFromEnv();
+        assertEquals(10L, historyConfigCleanerConfig.getHistoryConfigClearInterval());
+    }
+    
+    @Test
+    public void testSetHistoryConfigClearInterval() {
+        HistoryConfigCleanerConfig historyConfigCleanerConfig =
+            HistoryConfigCleanerConfig.getInstance();
+        
+        historyConfigCleanerConfig.setHistoryConfigClearInterval(25L);
+        assertEquals(25L, historyConfigCleanerConfig.getHistoryConfigClearInterval());
+        
+        historyConfigCleanerConfig.setHistoryConfigClearInterval(0L);
+        assertEquals(10L, historyConfigCleanerConfig.getHistoryConfigClearInterval());
+    }
+    
     @AfterEach
     public void after() {
+        HistoryConfigCleanerConfig.getInstance().setHistoryConfigClearInterval(10L);
         envUtilMockedStatic.close();
     }
     
