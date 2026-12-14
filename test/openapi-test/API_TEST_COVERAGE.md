@@ -23,6 +23,10 @@ the affected operations, parser/Controller fields, defaults, binding boundaries,
 clone source READ / target WRITE checks, and compatibility scope. These scenarios
 strengthen existing surface rows; classifications and coverage totals are unchanged.
 
+`ConfigConsoleApiOpenApiITCase` verifies that namespace list and detail count
+only configurations in the exact namespace after publication and deletion,
+including when two namespace IDs differ only by an underscore and a hyphen.
+
 This registry records which Nacos HTTP APIs are covered by
 `test/openapi-test` integration tests and where to find the scenario matrix for
 each API surface. It is meant for maintainers and agents to quickly locate
