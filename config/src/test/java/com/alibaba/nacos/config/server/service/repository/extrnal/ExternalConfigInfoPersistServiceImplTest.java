@@ -1390,24 +1390,14 @@ class ExternalConfigInfoPersistServiceImplTest {
     
     @Test
     void testConfigInfoCountByTenant() {
+        String tenant = "a_b";
+        String sql = "SELECT COUNT(*) FROM config_info WHERE tenant_id = ?";
+        when(jdbcTemplate.queryForObject(eq(sql), eq(new Object[] {tenant}), eq(Integer.class)))
+            .thenReturn(2).thenReturn(null);
         
-        String tenant = "tenant124";
-        //mock total count
-        when(jdbcTemplate.queryForObject(anyString(), eq(new Object[] {tenant}), eq(Integer.class)))
-            .thenReturn(
-                new Integer(90));
-        int count = externalConfigInfoPersistService.configInfoCount(tenant);
-        assertEquals(90, count);
-        
-        when(jdbcTemplate.queryForObject(anyString(), eq(new Object[] {tenant}), eq(Integer.class)))
-            .thenReturn(null);
-        try {
-            externalConfigInfoPersistService.configInfoCount(tenant);
-            assertTrue(false);
-        } catch (Exception e) {
-            assertTrue(e instanceof IllegalArgumentException);
-        }
-        
+        assertEquals(2, externalConfigInfoPersistService.configInfoCount(tenant));
+        assertThrows(IllegalArgumentException.class,
+            () -> externalConfigInfoPersistService.configInfoCount(tenant));
     }
     
     @Test

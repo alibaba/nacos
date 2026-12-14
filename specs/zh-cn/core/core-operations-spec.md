@@ -59,6 +59,8 @@ namespaceId -> namespaceName, namespaceDesc, namespaceType
 - 删除 namespace 只移除 namespace metadata。除非资源所属领域明确规定，否则不得把它
   视为对 Config、Naming、AI Registry、Auth 或插件领域数据的级联删除；
 - 请求过滤使用的 namespace 存在性校验是读侧保护，不得创建或修改 namespace metadata；
+- 命名空间列表和详情中的 `configCount` 只统计命名空间 ID 完全匹配的配置，ID 中的
+  下划线按普通字符处理。
 - namespace detail 注入可以丰富返回视图，但不得改变标准 namespace identity。
 
 Namespace 校验、请求过滤和运行时上下文规则由
