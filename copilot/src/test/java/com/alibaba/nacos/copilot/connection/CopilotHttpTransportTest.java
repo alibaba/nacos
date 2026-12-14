@@ -22,6 +22,10 @@ import com.sun.net.httpserver.HttpServer;
 import io.agentscope.core.model.transport.HttpRequest;
 import io.agentscope.core.model.transport.HttpResponse;
 import io.agentscope.core.model.transport.HttpTransportException;
+import okhttp3.HttpUrl;
+import okhttp3.MediaType;
+import okhttp3.Request;
+import okhttp3.RequestBody;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -172,6 +176,46 @@ class CopilotHttpTransportTest {
             source.stop(0);
             target.stop(0);
         }
+    }
+    
+    @Test
+    void testRedirectRequestDropsCredentialsWhenPortChanges() {
+        Request redirected = CopilotHttpTransport.redirectRequest(credentialedRequest(
+            "http://127.0.0.1:8080/original"), 307,
+            HttpUrl.get("http://127.0.0.1:9090/final"));
+        
+        assertNull(redirected.header("Authorization"));
+        assertNull(redirected.header("Proxy-Authorization"));
+    }
+    
+    @Test
+    void testRedirectRequestDropsCredentialsWhenSchemeChanges() {
+        Request redirected = CopilotHttpTransport.redirectRequest(credentialedRequest(
+            "http://127.0.0.1:8443/original"), 308,
+            HttpUrl.get("https://127.0.0.1:8443/final"));
+        
+        assertNull(redirected.header("Authorization"));
+        assertNull(redirected.header("Proxy-Authorization"));
+    }
+    
+    @Test
+    void testRedirectRequestKeepsCredentialsWithinTheSameOrigin() {
+        Request redirected = CopilotHttpTransport.redirectRequest(credentialedRequest(
+            "http://127.0.0.1:8080/original"), 307,
+            HttpUrl.get("http://127.0.0.1:8080/final"));
+        
+        assertEquals("Bearer secret", redirected.header("Authorization"));
+        assertEquals("Basic proxy", redirected.header("Proxy-Authorization"));
+        assertEquals("POST", redirected.method());
+    }
+    
+    private static Request credentialedRequest(String url) {
+        return new Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer secret")
+            .header("Proxy-Authorization", "Basic proxy")
+            .post(RequestBody.create("{}", MediaType.get("application/json")))
+            .build();
     }
     
     private static CopilotHttpTransport transportAllowing(String allowlist) {

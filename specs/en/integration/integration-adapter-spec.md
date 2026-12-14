@@ -314,7 +314,8 @@ Model connection rules:
   disallowed hop never receives a TCP connection. Redirects between allowed
   hosts are still followed (at most five hops); 301/302/303 rewrite non-GET,
   non-HEAD methods to GET, 307/308 preserve method and body, and `Authorization`/
-  `Proxy-Authorization` are dropped when the host changes. Numeric and legacy
+  `Proxy-Authorization` are dropped when the scheme, host, or port changes.
+  Numeric and legacy
   IPv4 literal forms count as addresses, not names. Outbound requests do not use
   an HTTP proxy, so the guarded resolution is authoritative. The provider
   boundary is described in the implementation change.

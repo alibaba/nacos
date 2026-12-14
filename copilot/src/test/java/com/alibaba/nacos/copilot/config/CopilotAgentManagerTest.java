@@ -62,6 +62,9 @@ import reactor.core.publisher.Mono;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -75,8 +78,13 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -85,9 +93,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -1149,7 +1159,15 @@ class CopilotAgentManagerTest {
             respondJson(exchange, 200);
         });
         ExecutorService executor = studioTestExecutor();
-        CopilotAgentManager manager = managerWithTimeout(executor, Duration.ofMillis(250));
+        AtomicReference<Runnable> deadline = new AtomicReference<>();
+        ScheduledExecutorService deadlines = mock(ScheduledExecutorService.class);
+        when(deadlines.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class)))
+            .thenAnswer(invocation -> {
+                deadline.set(invocation.getArgument(0));
+                return null;
+            });
+        CopilotAgentManager manager = managerWithDeadline(executor, Duration.ofMinutes(5),
+            deadlines);
         Logger logger = (Logger) LoggerFactory.getLogger(CopilotAgentManager.class);
         ListAppender<ILoggingEvent> events = new ListAppender<>();
         events.start();
@@ -1163,11 +1181,10 @@ class CopilotAgentManagerTest {
             
             assertTrue(slowRequest.await(10, TimeUnit.SECONDS),
                 "the slow Studio endpoint never received the registration request");
-            long waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (System.nanoTime() < waitUntil && events.list.stream()
-                .noneMatch(event -> event.getFormattedMessage().contains("was abandoned"))) {
-                Thread.sleep(20);
-            }
+            assertNotNull(deadline.get(), "the Studio deadline was never scheduled");
+            
+            deadline.get().run();
+            
             assertTrue(events.list.stream()
                 .anyMatch(event -> event.getFormattedMessage().contains("was abandoned")));
             assertFalse(StudioManager.isInitialized());
@@ -1179,6 +1196,63 @@ class CopilotAgentManagerTest {
             manager.destroy();
             slowStudio.stop(0);
             executor.shutdownNow();
+        }
+    }
+    
+    @Test
+    void testExpiredAttemptDoesNotClearSuccessorStateWhenDeadlineResumesLate() throws Exception {
+        CopilotAgentManager manager = new CopilotAgentManager(configStorage, providerReaders,
+            modelResolver, modelRouter, environment, Runnable::run);
+        CountDownLatch cancelPaused = new CountDownLatch(1);
+        CountDownLatch resumeCancel = new CountDownLatch(1);
+        FutureTask<Object> blockingCancel = new FutureTask<>(() -> null) {
+            
+            @Override
+            public boolean cancel(boolean mayInterruptIfRunning) {
+                cancelPaused.countDown();
+                awaitQuietly(resumeCancel, 30000);
+                return true;
+            }
+        };
+        Class<?> attemptType = Class.forName(
+            "com.alibaba.nacos.copilot.config.CopilotAgentManager$StudioInitAttempt");
+        Object expiredAttempt = newAttempt(attemptType, 1L, blockingCancel);
+        setField(manager, "studioAttempt", expiredAttempt);
+        ((AtomicLong) getField(manager, "studioGeneration")).set(1L);
+        setField(manager, "activeStudioUrl", "http://studio-successor");
+        setField(manager, "activeStudioProject", "project");
+        
+        Method abandon = CopilotAgentManager.class.getDeclaredMethod("abandonStudioAttempt",
+            attemptType);
+        abandon.setAccessible(true);
+        Thread watchdog = new Thread(() -> {
+            try {
+                abandon.invoke(manager, expiredAttempt);
+            } catch (ReflectiveOperationException e) {
+                throw new IllegalStateException(e);
+            }
+        }, "studio-deadline");
+        try {
+            // The deadline passes its checks and cancels the expired attempt, then pauses
+            // before it clears the active state. A successor takes over in the meantime.
+            watchdog.start();
+            assertTrue(cancelPaused.await(10, TimeUnit.SECONDS),
+                "the deadline never reached the expired attempt's cancellation");
+            Object successorAttempt = newAttempt(attemptType, 2L, new FutureTask<>(() -> null));
+            ((AtomicLong) getField(manager, "studioGeneration")).set(2L);
+            setField(manager, "studioAttempt", successorAttempt);
+            
+            resumeCancel.countDown();
+            watchdog.join(TimeUnit.SECONDS.toMillis(10));
+            
+            assertFalse(watchdog.isAlive(), "the expired attempt never finished abandoning");
+            assertEquals("http://studio-successor", getField(manager, "activeStudioUrl"));
+            assertEquals("project", getField(manager, "activeStudioProject"));
+            assertSame(successorAttempt, getField(manager, "studioAttempt"));
+        } finally {
+            resumeCancel.countDown();
+            setField(getField(manager, "studioAttempt"), "finished", true);
+            manager.destroy();
         }
     }
     
@@ -1626,6 +1700,33 @@ class CopilotAgentManagerTest {
         Duration timeout) {
         return new CopilotAgentManager(configStorage, providerReaders, modelResolver, modelRouter,
             environment, studioExecutor, timeout);
+    }
+    
+    private CopilotAgentManager managerWithDeadline(ExecutorService studioExecutor,
+        Duration timeout, ScheduledExecutorService studioDeadlineExecutor) {
+        return new CopilotAgentManager(configStorage, providerReaders, modelResolver, modelRouter,
+            environment, studioExecutor, timeout, studioDeadlineExecutor);
+    }
+    
+    private static Object newAttempt(Class<?> attemptType, long generation, Future<?> task)
+        throws Exception {
+        Constructor<?> constructor = attemptType.getDeclaredConstructor(long.class);
+        constructor.setAccessible(true);
+        Object attempt = constructor.newInstance(generation);
+        setField(attempt, "task", task);
+        return attempt;
+    }
+    
+    private static void setField(Object target, String name, Object value) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(target, value);
+    }
+    
+    private static Object getField(Object target, String name) throws Exception {
+        Field field = target.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(target);
     }
     
     private ExecutorService studioTestExecutor() {

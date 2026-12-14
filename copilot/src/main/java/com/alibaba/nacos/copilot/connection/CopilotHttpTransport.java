@@ -131,9 +131,12 @@ public class CopilotHttpTransport implements HttpTransport {
         return location == null ? null : request.url().resolve(location);
     }
     
-    private static Request redirectRequest(Request request, int statusCode, HttpUrl target) {
+    static Request redirectRequest(Request request, int statusCode, HttpUrl target) {
         Request.Builder builder = request.newBuilder().url(target);
-        if (!request.url().host().equalsIgnoreCase(target.host())) {
+        HttpUrl source = request.url();
+        if (!source.scheme().equalsIgnoreCase(target.scheme())
+            || !source.host().equalsIgnoreCase(target.host())
+            || source.port() != target.port()) {
             builder.removeHeader("Authorization").removeHeader("Proxy-Authorization");
         }
         boolean switchToGet = (statusCode == 301 || statusCode == 302 || statusCode == 303)

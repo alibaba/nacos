@@ -226,7 +226,7 @@ registry、skills.sh 或其他 AI Registry 协议兼容面。
   `nacos.copilot.base-url.allowlist`。自动重定向被关闭：首个目标在建立连接之前检查，
   每次重定向的下一个目标也在下一次连接之前检查，因此被拒绝的跳转不会收到任何 TCP 连接。
   允许 host 之间的重定向仍会跟随（最多 5 跳）；301/302/303 将非 GET、非 HEAD 方法改写为 GET，
-  307/308 保留方法与 body，host 变化时丢弃 `Authorization`/`Proxy-Authorization`。
+  307/308 保留方法与 body，scheme、host 或端口变化时丢弃 `Authorization`/`Proxy-Authorization`。
   数字及旧式 IPv4 字面量按地址而非域名处理。出站请求不使用 HTTP 代理，因此由受控解析
   结果负责。provider 边界在实现变更中说明。
 - 调用失败日志记录连接名、阶段与脱敏原因。Nacos 的日志、trace、诊断及流式 payload 不包含

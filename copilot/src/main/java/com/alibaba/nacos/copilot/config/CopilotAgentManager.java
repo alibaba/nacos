@@ -95,6 +95,8 @@ public class CopilotAgentManager {
     private volatile String activeStudioUrl;
     private volatile String activeStudioProject;
     
+    private final Object studioStateLock = new Object();
+    
     @Autowired
     public CopilotAgentManager(CopilotConfigStorage configStorage,
         ProviderReaderAggregator providerReaders, CopilotModelResolver modelResolver,
@@ -115,6 +117,16 @@ public class CopilotAgentManager {
         ProviderReaderAggregator providerReaders, CopilotModelResolver modelResolver,
         CopilotModelRouter modelRouter, ConfigurableEnvironment environment,
         Executor studioExecutor, Duration studioInitTimeout) {
+        this(configStorage, providerReaders, modelResolver, modelRouter, environment,
+            studioExecutor, studioInitTimeout, studioExecutor instanceof ExecutorService
+                ? newStudioDeadlineExecutor() : null);
+    }
+    
+    CopilotAgentManager(CopilotConfigStorage configStorage,
+        ProviderReaderAggregator providerReaders, CopilotModelResolver modelResolver,
+        CopilotModelRouter modelRouter, ConfigurableEnvironment environment,
+        Executor studioExecutor, Duration studioInitTimeout,
+        ScheduledExecutorService studioDeadlineExecutor) {
         this.configStorage = configStorage;
         this.providerReaders = providerReaders;
         this.modelResolver = modelResolver;
@@ -122,8 +134,7 @@ public class CopilotAgentManager {
         this.environment = environment;
         this.studioExecutor = studioExecutor;
         this.studioInitTimeout = studioInitTimeout;
-        this.studioDeadlineExecutor = studioExecutor instanceof ExecutorService
-            ? newStudioDeadlineExecutor() : null;
+        this.studioDeadlineExecutor = studioDeadlineExecutor;
     }
     
     private static Executor newStudioExecutor() {
@@ -154,22 +165,26 @@ public class CopilotAgentManager {
      */
     private void initStudio() {
         CopilotProperties config = snapshot.getConfig();
-        long generation = studioGeneration.incrementAndGet();
-        cancelStudioAttempt();
-        if (config == null) {
-            releaseStudioIfNoLongerDesired();
-            return;
+        String studioUrl = config == null ? null : config.getStudioUrl();
+        String studioProject;
+        StudioInitAttempt attempt;
+        synchronized (studioStateLock) {
+            long generation = studioGeneration.incrementAndGet();
+            cancelStudioAttempt();
+            if (config == null) {
+                releaseStudioIfNoLongerDesired();
+                return;
+            }
+            if (StringUtils.isBlank(studioUrl)) {
+                LOGGER.debug("Studio URL is not configured, skipping Studio initialization");
+                releaseStudioIfNoLongerDesired();
+                return;
+            }
+            studioProject = StringUtils.isBlank(config.getStudioProject())
+                ? STUDIO_DEFAULT_PROJECT : config.getStudioProject();
+            attempt = new StudioInitAttempt(generation);
+            studioAttempt = attempt;
         }
-        String studioUrl = config.getStudioUrl();
-        if (StringUtils.isBlank(studioUrl)) {
-            LOGGER.debug("Studio URL is not configured, skipping Studio initialization");
-            releaseStudioIfNoLongerDesired();
-            return;
-        }
-        String studioProject = StringUtils.isBlank(config.getStudioProject())
-            ? STUDIO_DEFAULT_PROJECT : config.getStudioProject();
-        StudioInitAttempt attempt = new StudioInitAttempt(generation);
-        studioAttempt = attempt;
         Runnable task = () -> initializeStudio(attempt, studioUrl, studioProject);
         if (studioExecutor instanceof ExecutorService) {
             attempt.task = ((ExecutorService) studioExecutor).submit(task);
@@ -187,7 +202,7 @@ public class CopilotAgentManager {
      */
     private void cancelStudioAttempt() {
         StudioInitAttempt previous = studioAttempt;
-        if (previous == null || previous.finished) {
+        if (previous == null || previous.finished || previous.abandoned) {
             return;
         }
         previous.abandoned = true;
@@ -211,21 +226,27 @@ public class CopilotAgentManager {
     }
     
     private void abandonStudioAttempt(StudioInitAttempt attempt) {
-        if (attempt.finished || attempt.abandoned
-            || attempt.generation != studioGeneration.get()) {
+        if (attempt.finished || attempt.abandoned) {
             return;
         }
+        // Mark and cancel before deciding ownership: a successor may take over while the SDK
+        // call is cancelled, and the stale attempt must not tear down that successor.
         attempt.abandoned = true;
         Future<?> task = attempt.task;
         if (task != null) {
             task.cancel(true);
         }
-        activeStudioUrl = null;
-        activeStudioProject = null;
-        LOGGER.warn("AgentScope Studio initialization did not finish within {} ms and was "
-            + "abandoned; the SDK call may keep running until its own timeout",
-            studioInitTimeout.toMillis());
-        shutDownStudio("expired");
+        synchronized (studioStateLock) {
+            if (studioAttempt != attempt || attempt.generation != studioGeneration.get()) {
+                return;
+            }
+            activeStudioUrl = null;
+            activeStudioProject = null;
+            LOGGER.warn("AgentScope Studio initialization did not finish within {} ms and was "
+                + "abandoned; the SDK call may keep running until its own timeout",
+                studioInitTimeout.toMillis());
+            shutDownStudio("expired");
+        }
     }
     
     private void shutDownStudio(String reason) {
@@ -267,15 +288,19 @@ public class CopilotAgentManager {
     private void initializeStudio(StudioInitAttempt attempt, String studioUrl,
         String studioProject) {
         long generation = attempt.generation;
-        if (attempt.abandoned || generation != studioGeneration.get()) {
-            LOGGER.debug("Skipping superseded AgentScope Studio initialization for {}", studioUrl);
-            return;
-        }
-        if (studioUrl.equals(activeStudioUrl) && studioProject.equals(activeStudioProject)
-            && StudioManager.isInitialized()) {
-            LOGGER.debug("AgentScope Studio is already initialized for {}", studioUrl);
-            attempt.finished = true;
-            return;
+        synchronized (studioStateLock) {
+            if (studioAttempt != attempt || attempt.abandoned
+                || generation != studioGeneration.get()) {
+                LOGGER.debug("Skipping superseded AgentScope Studio initialization for {}",
+                    studioUrl);
+                return;
+            }
+            if (studioUrl.equals(activeStudioUrl) && studioProject.equals(activeStudioProject)
+                && StudioManager.isInitialized()) {
+                LOGGER.debug("AgentScope Studio is already initialized for {}", studioUrl);
+                attempt.finished = true;
+                return;
+            }
         }
         try {
             LOGGER.info("Initializing AgentScope Studio with URL: {}, Project: {}", studioUrl,
@@ -286,29 +311,40 @@ public class CopilotAgentManager {
                 .runName("nacos_copilot_" + System.currentTimeMillis())
                 .initialize()
                 .block(studioInitTimeout);
-            if (attempt.abandoned || generation != studioGeneration.get()) {
+            boolean current;
+            synchronized (studioStateLock) {
+                current = studioAttempt == attempt && !attempt.abandoned
+                    && generation == studioGeneration.get();
+                if (current) {
+                    activeStudioUrl = studioUrl;
+                    activeStudioProject = studioProject;
+                }
+            }
+            if (!current) {
                 LOGGER.info("Ignoring AgentScope Studio result for a superseded or expired "
                     + "configuration");
                 releaseLateStudio(attempt, generation);
                 return;
             }
-            activeStudioUrl = studioUrl;
-            activeStudioProject = studioProject;
             LOGGER.info("AgentScope Studio initialized successfully");
         } catch (Exception e) {
-            if (attempt.abandoned || generation != studioGeneration.get()) {
-                LOGGER.info("Ignoring AgentScope Studio failure for a superseded or expired "
-                    + "configuration");
-                return;
+            synchronized (studioStateLock) {
+                if (studioAttempt != attempt || attempt.abandoned
+                    || generation != studioGeneration.get()) {
+                    LOGGER.info("Ignoring AgentScope Studio failure for a superseded or expired "
+                        + "configuration");
+                    return;
+                }
+                // AgentScope shuts Studio down when initialization fails, so the cached
+                // configuration no longer describes an active Studio and must not be reused.
+                activeStudioUrl = null;
+                activeStudioProject = null;
+                LOGGER.warn("Failed to initialize AgentScope Studio: {}",
+                    sanitizedReason(e, null));
+                // The block deadline can interrupt the wait while the SDK call is still running,
+                // so the SDK error cleanup may not have run; detach the client here.
+                shutDownStudio("failed");
             }
-            // AgentScope shuts Studio down when initialization fails, so the cached
-            // configuration no longer describes an active Studio and must not be reused.
-            activeStudioUrl = null;
-            activeStudioProject = null;
-            LOGGER.warn("Failed to initialize AgentScope Studio: {}", sanitizedReason(e, null));
-            // The block deadline can interrupt the wait while the SDK call is still running,
-            // so the SDK error cleanup may not have run; detach the client here.
-            shutDownStudio("failed");
         } finally {
             attempt.finished = true;
         }
@@ -319,8 +355,10 @@ public class CopilotAgentManager {
      * when no newer attempt owns the Studio, so a successor is never shut down.
      */
     private void releaseLateStudio(StudioInitAttempt attempt, long generation) {
-        if (attempt.abandoned && generation == studioGeneration.get()) {
-            shutDownStudio("late");
+        synchronized (studioStateLock) {
+            if (attempt.abandoned && generation == studioGeneration.get()) {
+                shutDownStudio("late");
+            }
         }
     }
     
@@ -703,8 +741,10 @@ public class CopilotAgentManager {
      */
     @PreDestroy
     public void destroy() {
-        studioGeneration.incrementAndGet();
-        cancelStudioAttempt();
+        synchronized (studioStateLock) {
+            studioGeneration.incrementAndGet();
+            cancelStudioAttempt();
+        }
         if (studioDeadlineExecutor != null) {
             studioDeadlineExecutor.shutdownNow();
         }
