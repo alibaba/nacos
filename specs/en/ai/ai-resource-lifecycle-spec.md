@@ -111,6 +111,15 @@ operation. It accepts only `draft`, `reviewing`, and `reviewed` versions;
   map.
 - Force publish applies the same successful state transition as publish while
   skipping pipeline approval checks.
+- Version-level `online` and `offline` toggles apply only to already-published
+  versions: `online` transitions `offline` to `online`, `offline` transitions
+  `online` to `offline`, and calling either operation on an unpublished or
+  unknown status (`draft`, `reviewing`, `reviewed`, etc.) must return
+  `INVALID_PARAM` without mutating version status, `onlineCnt`, working
+  pointers, or serving indexes. For Prompt, Skill, and AgentSpec, calling
+  `online` on an already-`online` version or `offline` on an already-`offline`
+  version leaves version status and `onlineCnt` unchanged; other resource types
+  define repeat-state handling in their type specs.
 - Unless a type spec defines a deterministic refinement, a successful publish
   or online operation makes the target version `latest`. When the current
   latest version is deleted or taken offline, the default replacement is the

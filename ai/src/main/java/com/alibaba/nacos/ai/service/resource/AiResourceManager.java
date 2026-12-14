@@ -1169,6 +1169,11 @@ public class AiResourceManager {
      * Toggle a single version's online/offline status, adjust meta onlineCnt and maintain
      * service-managed labels.
      *
+     * <p>Only {@code offline -> online} and {@code online -> offline} transitions are permitted.
+     * Calling this method when the version is already in the target status is an idempotent no-op
+     * returning {@code null}; unpublished or unknown statuses are rejected with
+     * {@link NacosException#INVALID_PARAM}.</p>
+     *
      * @return the version row if a status change occurred, or {@code null} if already in the target status
      */
     public AiResourceVersion toggleVersionOnlineStatus(String namespaceId, AiResource meta,
@@ -1177,7 +1182,12 @@ public class AiResourceManager {
     }
     
     /**
-     * Toggle a version and retain its supplied description in the lifecycle CAS when no online or working version remains.
+     * Toggle a version between {@code online} and {@code offline}, retaining its supplied
+     * description in the lifecycle CAS when no online or working version remains.
+     *
+     * <p>Returns {@code null} when already in the target status, and throws
+     * {@link NacosApiException} with {@link NacosException#INVALID_PARAM} for unpublished or
+     * unknown statuses.</p>
      */
     public AiResourceVersion toggleVersionOnlineStatus(String namespaceId, AiResource meta,
         ResourceVersionInfo info, String version, boolean online, String lastOfflineDescription)
@@ -1194,6 +1204,14 @@ public class AiResourceManager {
             : AiResourceConstants.VERSION_STATUS_OFFLINE;
         if (targetStatus.equalsIgnoreCase(v.getStatus())) {
             return null;
+        }
+        String expectedStatus = online ? AiResourceConstants.VERSION_STATUS_OFFLINE
+            : AiResourceConstants.VERSION_STATUS_ONLINE;
+        if (!expectedStatus.equalsIgnoreCase(v.getStatus())) {
+            throw new NacosApiException(NacosException.INVALID_PARAM,
+                ErrorCode.PARAMETER_VALIDATE_ERROR,
+                "Only " + expectedStatus + " version can be switched to " + targetStatus + ": "
+                    + version + ", current status: " + v.getStatus());
         }
         aiResourceVersionPersistService.updateStatus(namespaceId, name, type, version,
             targetStatus);

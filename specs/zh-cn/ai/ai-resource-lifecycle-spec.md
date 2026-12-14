@@ -94,6 +94,12 @@ create/upload draft
   最新版本。标签更新 API 必须忽略客户端传入的 `latest` label key，并把当前服务端维护的
   `latest` 值合并回最终 labels map。
 - Force publish 会在跳过流水线通过校验的同时，执行与 publish 成功时一致的状态转换。
+- 版本级 `online` 和 `offline` 切换仅适用于已发布版本：`online` 将 `offline` 切换为
+  `online`，`offline` 将 `online` 切换为 `offline`；对 `draft`、`reviewing`、
+  `reviewed` 等未发布或未知状态调用 `online` / `offline` 必须返回 `INVALID_PARAM`，
+  且不得修改版本状态、`onlineCnt`、working 指针或 Serving 索引。对于 Prompt、Skill 和
+  AgentSpec，对已处于 `online` 的版本调用 `online` 或对已处于 `offline` 的版本调用
+  `offline` 时，保持版本状态和 `onlineCnt` 不变；其他资源类型的重复状态处理由各自类型规范定义。
 - 除非类型规范给出确定性细化，成功的 publish 或 online 操作会使目标版本成为 `latest`。
   当前 latest 被删除或下线时，默认选择剩余 online Version 中最大的一个；不存在 online
   Version 时删除 `latest`。类型细化仍必须保证 `latest` 由服务端管理、只指向 online Version，

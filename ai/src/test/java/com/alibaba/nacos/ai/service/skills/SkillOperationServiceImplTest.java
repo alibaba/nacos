@@ -43,6 +43,7 @@ import com.alibaba.nacos.api.ai.model.skills.SkillUploadPrecheckResult;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
 import com.alibaba.nacos.api.model.Page;
+import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.core.context.RequestContext;
 import com.alibaba.nacos.core.context.RequestContextHolder;
@@ -2631,6 +2632,57 @@ class SkillOperationServiceImplTest {
             anyString(), anyString());
         verify(aiResourcePersistService, never()).updateMetaCas(anyString(), anyString(),
             anyString(), anyLong(), any());
+    }
+    
+    @Test
+    void testChangeOnlineStatusShouldRejectDraftVersionAndNotMutateManifest()
+        throws NacosException {
+        AiResourceIndexMaintenanceService indexMaintenanceService =
+            mock(AiResourceIndexMaintenanceService.class);
+        skillOperationService.setAiResourceIndexMaintenanceService(indexMaintenanceService);
+        
+        String namespaceId = "test-ns";
+        String skillName = "my-skill";
+        String version = "v1";
+        
+        AiResource meta = new AiResource();
+        meta.setName(skillName);
+        meta.setType("skill");
+        meta.setNamespaceId(namespaceId);
+        meta.setStatus("enable");
+        meta.setMetaVersion(1L);
+        meta.setVersionInfo("{\"editingVersion\":\"v1\",\"labels\":{},\"onlineCnt\":1}");
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(meta);
+        
+        com.alibaba.nacos.ai.model.AiResourceVersion v =
+            new com.alibaba.nacos.ai.model.AiResourceVersion();
+        v.setVersion(version);
+        v.setStatus("draft");
+        v.setStorage("{\"provider\":\"nacos_config\",\"scope\":\"test-ns:my-skill:v1\","
+            + "\"files\":[\"SKILL.md\"]}");
+        when(aiResourceVersionPersistService.find(eq(namespaceId), eq(skillName), anyString(),
+            eq(version)))
+            .thenReturn(v);
+        
+        NacosApiException onlineEx = assertThrows(NacosApiException.class,
+            () -> skillOperationService.changeOnlineStatus(namespaceId, skillName, "version",
+                version, true));
+        assertEquals(NacosException.INVALID_PARAM, onlineEx.getErrCode());
+        assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), onlineEx.getDetailErrCode());
+        
+        NacosApiException offlineEx = assertThrows(NacosApiException.class,
+            () -> skillOperationService.changeOnlineStatus(namespaceId, skillName, "version",
+                version, false));
+        assertEquals(NacosException.INVALID_PARAM, offlineEx.getErrCode());
+        assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), offlineEx.getDetailErrCode());
+        
+        verify(aiResourceVersionPersistService, never()).updateStatus(anyString(), anyString(),
+            anyString(), anyString(), anyString());
+        verify(aiResourcePersistService, never()).updateMetaCas(anyString(), anyString(),
+            anyString(), anyLong(), any());
+        verify(manifestService, never()).write(anyString(), anyString(), any());
+        verify(indexMaintenanceService, never()).schedule(anyString(), anyString(), anyString());
     }
     
     // ========== Coverage gap tests ==========
