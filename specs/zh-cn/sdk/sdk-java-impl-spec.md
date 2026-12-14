@@ -99,6 +99,11 @@ Java Client SDK 扩展点运行在应用进程内。它们从客户端 classpath
 | 配置 filter | `IConfigFilter` 和 `ConfigService#addConfigFilter` | 按稳定顺序拦截配置发布请求和查询响应。 |
 | 配置加密 | `ConfigEncryptionFilter` 加 `EncryptionPluginService` | 当算法插件存在时，在发布前加密 `cipher-{algorithm}-` 配置，并在查询后解密匹配配置。 |
 
+配置 filter 按 `IConfigFilter#getOrder()` 升序执行；order 相同时保持注册顺序。
+filter 名称决定链成员身份：注册同名 filter 时，链中保留首次注册的实例，新实例被忽略。
+`ConfigService#addConfigFilter` 在忽略重复实例前仍会调用 `IConfigFilter#init`，因此初始化
+副作用保持不变，只跳过链成员添加。
+
 客户端扩展不得重新定义 Nacos 资源身份，也不得扩大 Client SDK 的能力面。扩展如果需要管理
 访问，应使用 Maintainer SDK 或 Admin API，而不是向运行时客户端增加高权限操作。
 
@@ -134,7 +139,7 @@ context，而不是修改请求 payload 或让无关 SDK 调用失败。默认 N
 | 监听 | `addListener`, `removeListener` | 添加或移除监听器。回调应优先使用 listener 提供的 executor。 |
 | 发布 | `publishConfig`, `publishConfigCas` | 用于创建或更新配置的兼容写入面。CAS 发布必须比较上一次 md5。 |
 | 删除 | `removeConfig` | 用于删除配置的兼容写入面。用户文档定义删除不存在的配置也视为成功。 |
-| Filter | `addConfigFilter` | 添加客户端侧配置 filter。 |
+| Filter | `addConfigFilter` | 添加客户端侧配置 filter。同名 filter 以首次注册为准；后续同名注册仍会初始化，但不会加入链。 |
 | 模糊订阅 | `fuzzyWatch`, `fuzzyWatchWithGroupKeys`, `cancelFuzzyWatch` | 按 group 或 dataId pattern 订阅配置 key，接收 key 变更事件。 |
 | 状态/生命周期 | `getServerStatus`, `shutDown` | 查询状态并释放资源。 |
 
