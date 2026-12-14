@@ -306,7 +306,7 @@ Legacy 或基于 ID 的写路径。
 
 - Admin AI Prompt 生命周期：代码增加 `/governance`、`/version`、`/draft`、
   `/submit`、`/publish`、`/force-publish`、`/online`、`/offline`、`/labels`、
-  `/description` 和 `/biz-tags`；文档主要覆盖旧的 `/detail`、`/label`、
+  `/description`、`/biz-tags` 和 `/scope`；文档主要覆盖旧的 `/detail`、`/label`、
   `/metadata`，以及 list 和 versions。
 - Console AI Prompt 生命周期：控制台代码在 `/v3/console/ai/prompt` 下镜像
   Admin 生命周期；文档主要覆盖旧的 `/detail`、`/label` 和 `/metadata`。

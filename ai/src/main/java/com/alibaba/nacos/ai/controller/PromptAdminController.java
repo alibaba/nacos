@@ -32,6 +32,7 @@ import com.alibaba.nacos.ai.form.prompt.PromptMetadataForm;
 import com.alibaba.nacos.ai.form.prompt.PromptOnlineForm;
 import com.alibaba.nacos.ai.form.prompt.PromptPublishForm;
 import com.alibaba.nacos.ai.form.prompt.PromptQueryForm;
+import com.alibaba.nacos.ai.form.prompt.PromptScopeForm;
 import com.alibaba.nacos.ai.form.prompt.PromptSubmitForm;
 import com.alibaba.nacos.ai.form.prompt.PromptVersionPublishForm;
 import com.alibaba.nacos.ai.param.PromptHttpParamExtractor;
@@ -336,6 +337,19 @@ public class PromptAdminController {
         form.validate();
         promptOperationService.updateBizTags(form.getNamespaceId(), form.getPromptKey(),
             form.getBizTags());
+        return Result.success("ok");
+    }
+    
+    /**
+     * Update prompt visibility scope without changing version status.
+     */
+    @Since("3.3.2")
+    @PutMapping("/scope")
+    @Secured(action = ActionTypes.WRITE, signType = SignType.AI, apiType = ApiType.ADMIN_API)
+    public Result<String> updateScope(PromptScopeForm form) throws NacosException {
+        form.validate();
+        promptOperationService.updateScope(form.getNamespaceId(), form.getPromptKey(),
+            form.getScope());
         return Result.success("ok");
     }
     

@@ -439,6 +439,13 @@ public class PromptOperationServiceImpl implements PromptOperationService {
     }
     
     @Override
+    public void updateScope(String namespaceId, String promptKey, String scope)
+        throws NacosException {
+        resourceManager.doUpdateScope(namespaceId, promptKey, RESOURCE_TYPE_PROMPT, scope);
+        schedulePromptIndexMaintenance(namespaceId, promptKey);
+    }
+    
+    @Override
     public void deletePrompt(String namespaceId, String promptKey) throws NacosException {
         if (StringUtils.isBlank(promptKey)) {
             throw new NacosApiException(NacosException.INVALID_PARAM, ErrorCode.PARAMETER_MISSING,
@@ -508,6 +515,8 @@ public class PromptOperationServiceImpl implements PromptOperationService {
         detail.setBizTags(parseBizTagsList(meta.getBizTags()));
         detail.setBizTagsStr(meta.getBizTags());
         detail.setDownloadCount(meta.getDownloadCount());
+        detail.setScope(meta.getScope());
+        detail.setWritable(VisibilityHelper.canWriteResource(meta));
         
         // Load version list
         List<AiResourceVersion> allVersions = loadAllVersionRows(namespaceId, promptKey);
@@ -613,6 +622,8 @@ public class PromptOperationServiceImpl implements PromptOperationService {
                 summary.setBizTags(parseBizTagsList(resource.getBizTags()));
                 summary.setBizTagsStr(resource.getBizTags());
                 summary.setDownloadCount(resource.getDownloadCount());
+                summary.setScope(resource.getScope());
+                summary.setWritable(VisibilityHelper.canWriteResource(resource));
                 items.add(summary);
             }
         }

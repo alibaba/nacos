@@ -22,6 +22,7 @@ import com.alibaba.nacos.api.ai.model.prompt.PromptVersionInfo;
 import com.alibaba.nacos.api.ai.model.prompt.PromptVersionSummary;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.model.Page;
+import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.api.model.v2.Result;
 import com.alibaba.nacos.api.utils.json.JsonUtils;
 import com.alibaba.nacos.api.utils.json.NacosTypeReference;
@@ -350,6 +351,26 @@ final class PromptMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
                 .setPath(Constants.AdminApiPath.AI_PROMPT_BIZ_TAGS_ADMIN_PATH)
                 .setParamValue(params).build();
         executeSyncHttpRequest(httpRequest);
+    }
+    
+    @Override
+    public boolean updateScope(String namespaceId, String promptKey, String scope)
+        throws NacosException {
+        namespaceId = resolveNamespace(namespaceId);
+        Map<String, String> params = new HashMap<>(4);
+        params.put("namespaceId", namespaceId);
+        params.put("promptKey", promptKey);
+        params.put("scope", scope);
+        HttpRequest httpRequest =
+            buildHttpRequestBuilder(buildRequestResource(namespaceId, promptKey))
+                .setHttpMethod(HttpMethod.PUT)
+                .setPath(Constants.AdminApiPath.AI_PROMPT_SCOPE_ADMIN_PATH)
+                .setParamValue(params).build();
+        HttpRestResult<String> restResult = executeSyncHttpRequest(httpRequest);
+        Result<String> result =
+            JsonUtils.toObj(restResult.getData(), new NacosTypeReference<Result<String>>() {
+            });
+        return ErrorCode.SUCCESS.getCode().equals(result.getCode());
     }
     
     // ========== Legacy compatibility implementations (deprecated) ==========

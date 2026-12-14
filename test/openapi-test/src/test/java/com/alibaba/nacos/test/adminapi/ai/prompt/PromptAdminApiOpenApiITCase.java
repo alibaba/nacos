@@ -24,6 +24,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -263,6 +264,76 @@ public class PromptAdminApiOpenApiITCase extends AiAdminApiBaseITCase {
     }
 
     @Test
+    public void testPromptScopeRoundTripIsolationAndValidation() throws Exception {
+        String promptKey = randomPromptKey("prompt-scope");
+        postFormOk(ADMIN_PROMPT_PATH + "/draft",
+                promptDraftForm(promptKey, "1.0.0", "Scope {{name}} template", "scope desc",
+                        "scope"));
+        addCleanup(() -> deletePromptQuietly(promptKey));
+        postFormOk(ADMIN_PROMPT_PATH + "/force-publish",
+                withUpdateLatestLabel(promptPublishForm(promptKey, "1.0.0")));
+
+        assertPromptScope(promptKey, "PRIVATE");
+        String clientPath = nacosPath("/v3/client/ai/prompt");
+        assertEquals("ok", putFormOk(ADMIN_PROMPT_PATH + "/scope",
+                promptScopeForm(promptKey, "PUBLIC")).get("data").asText());
+        assertPromptScope(promptKey, "PUBLIC");
+        JsonNode publicRuntime = getJsonOk(clientPath, promptVersionQuery(promptKey, "1.0.0"),
+                AuthIdentity.CLIENT_READ_WRITE).get("data");
+        assertEquals(promptKey, publicRuntime.get("promptKey").asText(), publicRuntime.toString());
+
+        assertEquals("ok", putFormOk(ADMIN_PROMPT_PATH + "/scope",
+                promptScopeForm(promptKey, "PRIVATE")).get("data").asText());
+        assertPromptScope(promptKey, "PRIVATE");
+        assertEquals(404, getRaw(clientPath, promptVersionQuery(promptKey, "1.0.0"),
+                AuthIdentity.CLIENT_READ_WRITE).code());
+        JsonNode privateRuntime = getJsonOk(clientPath, promptVersionQuery(promptKey, "1.0.0"),
+                AuthIdentity.ADMIN).get("data");
+        assertEquals(promptKey, privateRuntime.get("promptKey").asText(), privateRuntime.toString());
+
+        assertEquals("ok", putFormOk(ADMIN_PROMPT_PATH + "/scope",
+                promptScopeForm(promptKey, "PUBLIC")).get("data").asText());
+        assertPromptScope(promptKey, "PUBLIC");
+
+        String otherNamespace = "openapi_it_prompt_" + UUID.randomUUID();
+        String namespacePath = nacosPath("/v3/admin/core/namespace");
+        postFormOk(namespacePath, Map.of("namespaceId", otherNamespace,
+                "namespaceName", otherNamespace));
+        addCleanup(() -> deleteQuietly(namespacePath,
+                Query.newInstance().addParam("namespaceId", otherNamespace)));
+        Map<String, String> otherDraft = promptDraftForm(promptKey, "1.0.0",
+                "Other namespace {{name}} template", "other desc", "scope");
+        otherDraft.put("namespaceId", otherNamespace);
+        postFormOk(ADMIN_PROMPT_PATH + "/draft", otherDraft);
+        Map<String, String> otherPublish = promptPublishForm(promptKey, "1.0.0");
+        otherPublish.put("namespaceId", otherNamespace);
+        otherPublish.put("updateLatestLabel", "true");
+        postFormOk(ADMIN_PROMPT_PATH + "/force-publish", otherPublish);
+        addCleanup(() -> deleteQuietly(ADMIN_PROMPT_PATH, Query.newInstance()
+                .addParam("namespaceId", otherNamespace).addParam("promptKey", promptKey)));
+        Map<String, String> otherScope = promptScopeForm(promptKey, "PRIVATE");
+        otherScope.put("namespaceId", otherNamespace);
+        putFormOk(ADMIN_PROMPT_PATH + "/scope", otherScope);
+        assertEquals("PRIVATE", getJsonOk(ADMIN_PROMPT_GOVERNANCE_PATH,
+                Query.newInstance().addParam("namespaceId", otherNamespace)
+                        .addParam("promptKey", promptKey)).get("data").get("scope").asText());
+        assertPromptScope(promptKey, "PUBLIC");
+
+        assertError(putRaw(ADMIN_PROMPT_PATH + "/scope",
+                queryFrom(promptScopeForm(randomPromptKey("absent-scope"), "PUBLIC"))), 404,
+                ErrorCode.RESOURCE_NOT_FOUND, "not found");
+        assertError(putRaw(ADMIN_PROMPT_PATH + "/scope", promptQuery(promptKey)), 400,
+                ErrorCode.PARAMETER_MISSING, "scope");
+        assertError(putRaw(ADMIN_PROMPT_PATH + "/scope",
+                queryFrom(promptScopeForm(promptKey, "TEAM_EDIT"))), 400,
+                ErrorCode.PARAMETER_VALIDATE_ERROR, "scope");
+        assertError(putRaw(ADMIN_PROMPT_PATH + "/scope",
+                Query.newInstance().addParam("namespaceId", DEFAULT_NAMESPACE)
+                        .addParam("scope", "PUBLIC")), 400, ErrorCode.PARAMETER_MISSING,
+                "promptKey");
+    }
+
+    @Test
     public void testPromptValidationAndNotFoundErrors() throws Exception {
         assertError(getRaw(ADMIN_PROMPT_GOVERNANCE_PATH,
                 Query.newInstance().addParam("namespaceId", DEFAULT_NAMESPACE)), 400,
@@ -316,6 +387,17 @@ public class PromptAdminApiOpenApiITCase extends AiAdminApiBaseITCase {
             }
         }
         throw new AssertionError("Version " + version + " not found in " + page);
+    }
+
+    private void assertPromptScope(String promptKey, String scope) throws Exception {
+        JsonNode governance = getJsonOk(ADMIN_PROMPT_GOVERNANCE_PATH, promptQuery(promptKey))
+                .get("data");
+        assertEquals(scope, governance.get("scope").asText(), governance.toString());
+        JsonNode listPage = getJsonOk(ADMIN_PROMPT_LIST_PATH, promptQuery(promptKey)
+                .addParam("search", "accurate").addParam("pageNo", "1")
+                .addParam("pageSize", "10")).get("data");
+        JsonNode item = findByName(listPage, "promptKey", promptKey);
+        assertEquals(scope, item.get("scope").asText(), item.toString());
     }
 
     private void assertPromptListContains(Query query, String promptKey) throws Exception {

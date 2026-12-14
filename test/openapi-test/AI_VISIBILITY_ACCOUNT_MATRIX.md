@@ -30,8 +30,10 @@ HTTP and SDK boundary tests remain part of the normal integration suites.
 The [2026-10-28 execution report](AI_VISIBILITY_ACCOUNT_MATRIX_RESULTS.md) retains all 70
 matrix combinations, per-check failures, fixture limitations and independent rerun outcomes.
 The user-authorized, one-off database fixture experiment subsequently passed all seven
-PUBLIC Prompt combinations (43 checks). The ordinary HTTP IT still skips those combinations;
-the experiment does not add a scope-management API or an automatic SQL mutation to this test.
+PUBLIC Prompt combinations (43 checks). The Prompt scope HTTP API now provides the ordinary
+preparation path, so the matrix creates and transitions PRIVATE/PUBLIC Prompt resources
+without database mutation. The historical fixture result remains recorded as an earlier
+diagnostic run.
 
 ## Preconditions
 
@@ -75,6 +77,7 @@ to reject anonymous callers even when the anonymous AI switch is enabled.
 | List/count/pages | Exact-name filtering, visible total and first/second page contents; forbidden resources do not contribute to totals. Anonymous callers use filtered ARD listing or the opted-in AgentSpec Admin list. |
 | Search | Resource-specific Client Search for authenticated users and ARD Search for anonymous users; bounded waiting for asynchronous projection. AgentSpec Search is not opted in for anonymous access and must reject it. |
 | Label write | A distinct label persists for allowed writers; denied writes return 403 and leave labels unchanged, verified by an administrator. |
+| Scope write | Owner and `rw` grantees update PUBLIC/PRIVATE; `r` grantees are denied and the stored scope remains unchanged. |
 | Delete | Each identity uses an independent resource copy with equivalent scope/grants. Allowed deletion is observed through an administrator; denied deletion preserves the resource. |
 | B02/B03 | Non-opt-in entry denial plus explicit blank/invalid credential rejection, including PUBLIC resources. |
 | B04/B05 | Revoke and `rw` to `r` downgrade converge while the permission cache stays enabled; read and write are checked separately. |
@@ -82,7 +85,7 @@ to reject anonymous callers even when the anonymous AI switch is enabled.
 | B07 | A grant for one resource does not allow reading or writing an adjacent private resource, the same name under another resource type, or the same name/type in another namespace. |
 | B08 | A read/write grantee cannot grant or revoke another user's resource access. |
 | B09 | A visibility `rw` grant without ordinary API permission cannot bypass the front-door RBAC gate. |
-| B10 | Mix caller-owned PRIVATE, granted PRIVATE, foreign PUBLIC and hidden PRIVATE resources. Traverse pages of size one, assert visible totals, no duplicates and an empty final page, then check name filtering and the intersection of owner/scope filters with visibility where supported. Prompt lacks PUBLIC fixtures; Prompt and MCP list contracts do not expose owner/scope filters. |
+| B10 | Mix caller-owned PRIVATE, granted PRIVATE, foreign PUBLIC and hidden PRIVATE resources. Traverse pages of size one, assert visible totals, no duplicates and an empty final page, then check name filtering and the intersection of owner/scope filters with visibility where supported. Prompt and MCP list contracts do not expose owner/scope filters. |
 
 Every failed check is retained while independent checks continue. JUnit still fails the
 scenario if any check fails; failures are not converted into skips or passing assertions.
@@ -91,15 +94,13 @@ per-check and per-account-row results. Do not enable parallel execution against 
 
 ## Coverage Limits
 
-- The current Prompt HTTP contract has no scope creation/update field or scope-update route.
-  With the default plugin it creates PRIVATE resources, so PUBLIC Prompt combinations are
-  explicitly blocked rather than fabricated through SQL or a replacement plugin. Prompt
-  management responses also do not expose owner/scope; owner-only grant management exercises
-  the creator identity. The proposed matrix therefore has a public-fixture gap.
-- The account matrix directly checks labels and deletion as write paths. It does not claim
-  exhaustive account-by-account coverage of draft editing, reviewed publication, forced
-  publication, online/offline transitions, runtime endpoint ownership or every Console route.
-  Those operations retain their independent lifecycle and API-permission contracts.
+- The Prompt scope API creates and transitions PRIVATE/PUBLIC fixtures through the ordinary
+  HTTP contract. Prompt management responses expose scope and owner after the visibility
+  change; owner-only grant management exercises the creator identity.
+- The account matrix directly checks labels, scope transitions and deletion as write paths. It
+  does not claim exhaustive account-by-account coverage of draft editing, reviewed publication,
+  forced publication, online/offline transitions, runtime endpoint ownership or every Console
+  route. Those operations retain their independent lifecycle and API-permission contracts.
 - Search projection failures must be reported separately from successful detail/label checks.
   Existing disabled search tests are not evidence that this matrix passes.
 - Anonymous read permission is exercised through an endpoint that actually opts in: ARD

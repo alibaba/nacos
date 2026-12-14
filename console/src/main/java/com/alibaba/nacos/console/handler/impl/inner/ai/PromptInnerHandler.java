@@ -168,4 +168,10 @@ public class PromptInnerHandler implements PromptHandler {
         throws NacosException {
         promptOperationService.updateBizTags(namespaceId, promptKey, bizTags);
     }
+    
+    @Override
+    public void updateScope(String namespaceId, String promptKey, String scope)
+        throws NacosException {
+        promptOperationService.updateScope(namespaceId, promptKey, scope);
+    }
 }

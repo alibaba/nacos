@@ -993,6 +993,10 @@
     "editDraft": "Редактировать черновик",
     "createPromptDesc": "Создайте новый черновик Prompt с шаблоном и переменными.",
     "createDraftFromDesc": "Создать новый черновик на основе версии {{version}}",
+    "scopePublic": "Публичный",
+    "scopePrivate": "Приватный",
+    "scopeUpdateSuccess": "Область видимости обновлена",
+    "scopeUpdateFailed": "Не удалось обновить область видимости",
     "status": "Статус"
   },
   "namespace": {

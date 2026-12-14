@@ -993,6 +993,10 @@
     "editDraft": "Edit Draft",
     "createPromptDesc": "Create a new Prompt draft with template and variables.",
     "createDraftFromDesc": "Create a new draft based on version {{version}}",
+    "scopePublic": "Public",
+    "scopePrivate": "Private",
+    "scopeUpdateSuccess": "Visibility scope updated",
+    "scopeUpdateFailed": "Failed to update visibility scope",
     "status": "Status"
   },
   "namespace": {

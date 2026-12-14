@@ -255,6 +255,15 @@ class AiMaintainerServiceMaintainerSdkITCase extends MaintainerSdkBaseITCase {
         assertEquals("Maintainer SDK IT prompt template updated", draftDetail.getTemplate());
         
         maintainerService.prompt().forcePublish(NAMESPACE_ID, promptKey, VERSION, true);
+        assertTrue(maintainerService.prompt().updateScope(NAMESPACE_ID, promptKey, "PUBLIC"));
+        assertEquals("PUBLIC", maintainerService.prompt()
+                .getPromptGovernanceDetail(NAMESPACE_ID, promptKey).getScope());
+        assertContainsPageItem(maintainerService.prompt().listPrompts(NAMESPACE_ID, promptKey,
+                "accurate", null, 1, 10),
+                each -> "PUBLIC".equals(each.getScope()));
+        assertTrue(maintainerService.prompt().updateScope(NAMESPACE_ID, promptKey, "PRIVATE"));
+        assertEquals("PRIVATE", maintainerService.prompt()
+                .getPromptGovernanceDetail(NAMESPACE_ID, promptKey).getScope());
         maintainerService.prompt().updateLabels(NAMESPACE_ID, promptKey,
                 "{\"latest\":\"" + VERSION + "\",\"stable\":\"" + VERSION + "\"}");
         maintainerService.prompt().updateDescription(NAMESPACE_ID, promptKey,

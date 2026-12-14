@@ -26,12 +26,14 @@ import com.alibaba.nacos.api.model.Page;
 import com.alibaba.nacos.api.model.v2.Result;
 import com.alibaba.nacos.common.http.HttpRestResult;
 import com.alibaba.nacos.common.utils.JacksonUtils;
+import com.alibaba.nacos.maintainer.client.constants.Constants;
 import com.alibaba.nacos.maintainer.client.model.HttpRequest;
 import com.alibaba.nacos.maintainer.client.remote.ClientHttpProxy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -474,5 +476,25 @@ class PromptMaintainerServiceImplTest {
         boolean actual =
             promptService.updatePromptMetadata("public", "testPrompt", "description", "bizTags");
         assertTrue(actual);
+    }
+    
+    @Test
+    @DisplayName("updateScope should send the scope update request and return success")
+    void testUpdateScope() throws NacosException {
+        HttpRestResult<String> mockRestResult = new HttpRestResult<>();
+        mockRestResult.setData(JacksonUtils.toJson(Result.success("ok")));
+        when(clientHttpProxy.executeSyncHttpRequest(any(HttpRequest.class)))
+            .thenReturn(mockRestResult);
+        
+        assertTrue(promptService.updateScope("public", "testPrompt", "PRIVATE"));
+        
+        ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(clientHttpProxy).executeSyncHttpRequest(captor.capture());
+        HttpRequest request = captor.getValue();
+        assertEquals("PUT", request.getHttpMethod());
+        assertEquals(Constants.AdminApiPath.AI_PROMPT_SCOPE_ADMIN_PATH, request.getPath());
+        assertEquals("public", request.getParamValues().get("namespaceId"));
+        assertEquals("testPrompt", request.getParamValues().get("promptKey"));
+        assertEquals("PRIVATE", request.getParamValues().get("scope"));
     }
 }

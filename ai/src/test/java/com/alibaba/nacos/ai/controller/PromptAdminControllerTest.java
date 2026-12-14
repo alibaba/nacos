@@ -30,6 +30,7 @@ import com.alibaba.nacos.ai.form.prompt.PromptMetadataForm;
 import com.alibaba.nacos.ai.form.prompt.PromptOnlineForm;
 import com.alibaba.nacos.ai.form.prompt.PromptPublishForm;
 import com.alibaba.nacos.ai.form.prompt.PromptQueryForm;
+import com.alibaba.nacos.ai.form.prompt.PromptScopeForm;
 import com.alibaba.nacos.ai.form.prompt.PromptSubmitForm;
 import com.alibaba.nacos.ai.form.prompt.PromptVersionPublishForm;
 import com.alibaba.nacos.ai.service.prompt.PromptOperationService;
@@ -156,6 +157,15 @@ class PromptAdminControllerTest {
         verify(promptOperationService).updateDescription("public", "prompt-a", "new desc");
         verify(promptOperationService).updateBizTags("public", "prompt-a", "[\"tag\"]");
         verify(promptOperationService).deletePrompt("public", "prompt-a");
+    }
+    
+    @Test
+    void updateScopeShouldDelegateToService() throws NacosException {
+        PromptScopeForm form = new PromptScopeForm();
+        form.setPromptKey("prompt-a");
+        form.setScope("PUBLIC");
+        assertEquals("ok", controller.updateScope(form).getData());
+        verify(promptOperationService).updateScope("public", "prompt-a", "PUBLIC");
     }
     
     @Test

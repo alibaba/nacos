@@ -28,6 +28,7 @@ import com.alibaba.nacos.ai.form.prompt.PromptLabelsUpdateForm;
 import com.alibaba.nacos.ai.form.prompt.PromptListForm;
 import com.alibaba.nacos.ai.form.prompt.PromptOnlineForm;
 import com.alibaba.nacos.ai.form.prompt.PromptQueryForm;
+import com.alibaba.nacos.ai.form.prompt.PromptScopeForm;
 import com.alibaba.nacos.ai.form.prompt.PromptSubmitForm;
 import com.alibaba.nacos.ai.form.prompt.PromptVersionPublishForm;
 import com.alibaba.nacos.ai.param.PromptHttpParamExtractor;
@@ -326,6 +327,18 @@ public class ConsolePromptController {
     public Result<String> updateBizTags(PromptBizTagsUpdateForm form) throws NacosException {
         form.validate();
         promptProxy.updateBizTags(form.getNamespaceId(), form.getPromptKey(), form.getBizTags());
+        return Result.success("ok");
+    }
+    
+    /**
+     * Update prompt visibility scope.
+     */
+    @Since("3.3.2")
+    @PutMapping("/scope")
+    @Secured(action = ActionTypes.WRITE, signType = SignType.AI, apiType = ApiType.CONSOLE_API)
+    public Result<String> updateScope(PromptScopeForm form) throws NacosException {
+        form.validate();
+        promptProxy.updateScope(form.getNamespaceId(), form.getPromptKey(), form.getScope());
         return Result.success("ok");
     }
     
