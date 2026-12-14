@@ -47,7 +47,7 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>Automatic redirects are disabled: each redirect target is validated before the next
  * connection is opened, so a disallowed hop never receives a TCP connection. Credentials are
- * dropped when a redirect changes the host.
+ * dropped when a redirect changes the scheme, host, or effective port.
  *
  * @author nacos
  */
@@ -106,8 +106,9 @@ public class CopilotHttpTransport implements HttpTransport {
     }
     
     /**
-     * Re-check the target at the connection level. The application interceptor already validated
-     * the hop, so this only guards against a mismatch between the request URL and the connection.
+     * Re-check the target immediately before each connection is opened. The application
+     * interceptor already validated the hop; this is a second line of defense in case the URL is
+     * rewritten between the two layers.
      */
     private Response guardConnectedTarget(Interceptor.Chain chain) throws IOException {
         guardTarget(chain.request().url());

@@ -447,7 +447,9 @@ Console configuration API rules:
   not declared is rejected with HTTP 400. A disabled, unusable, or
   credential-less connection is accepted; its usage consequence is reported at
   call time. Adding a credential and selecting `legacy` in the same request is a
-  valid update and takes effect on the snapshot published by that save. GET
+  valid update when `legacy` already exists in the last applied connection
+  table, and takes effect on the snapshot published by that save; a connection
+  first declared by that request can only be selected after the next refresh. GET
   canonicalizes the stored selection for its response without rewriting the
   document; unrelated patches preserve the original stored declaration.
 - Selection validation reads the connection table of the last applied refresh; it

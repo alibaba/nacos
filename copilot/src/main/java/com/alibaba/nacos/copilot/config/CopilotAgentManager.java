@@ -163,21 +163,26 @@ public class CopilotAgentManager {
      * superseded endpoint. A hung attempt is abandoned instead of occupying the worker for the
      * next endpoint.
      */
-    private void initStudio() {
-        CopilotProperties config = snapshot.getConfig();
+    private void initStudio(CopilotProperties config, long generation) {
         String studioUrl = config == null ? null : config.getStudioUrl();
         String studioProject;
         StudioInitAttempt attempt;
         synchronized (studioStateLock) {
-            long generation = studioGeneration.incrementAndGet();
+            // The generation is assigned when the snapshot is published. A refresh that is
+            // delayed between publication and this call is already superseded and must not
+            // cancel the newer endpoint or restore a cleared one.
+            if (generation != studioGeneration.get()) {
+                LOGGER.debug("Skipping superseded AgentScope Studio refresh");
+                return;
+            }
             cancelStudioAttempt();
             if (config == null) {
-                releaseStudioIfNoLongerDesired();
+                releaseStudioIfNoLongerDesired(null);
                 return;
             }
             if (StringUtils.isBlank(studioUrl)) {
                 LOGGER.debug("Studio URL is not configured, skipping Studio initialization");
-                releaseStudioIfNoLongerDesired();
+                releaseStudioIfNoLongerDesired(null);
                 return;
             }
             studioProject = StringUtils.isBlank(config.getStudioProject())
@@ -237,7 +242,8 @@ public class CopilotAgentManager {
             task.cancel(true);
         }
         synchronized (studioStateLock) {
-            if (studioAttempt != attempt || attempt.generation != studioGeneration.get()) {
+            if (attempt.finished || studioAttempt != attempt
+                || attempt.generation != studioGeneration.get()) {
                 return;
             }
             activeStudioUrl = null;
@@ -265,9 +271,7 @@ public class CopilotAgentManager {
      * Clearing the endpoint must not leave a late initialization or the previous endpoint
      * active; a newer endpoint is initialized by its own scheduled task.
      */
-    private void releaseStudioIfNoLongerDesired() {
-        CopilotProperties current = snapshot.getConfig();
-        String desiredUrl = current == null ? null : current.getStudioUrl();
+    private void releaseStudioIfNoLongerDesired(String desiredUrl) {
         if (activeStudioUrl != null && activeStudioUrl.equals(desiredUrl)) {
             return;
         }
@@ -318,6 +322,9 @@ public class CopilotAgentManager {
                 if (current) {
                     activeStudioUrl = studioUrl;
                     activeStudioProject = studioProject;
+                    // Publish the endpoint and its "finished" state together, so a deadline
+                    // that fires after this publish can not mistake the attempt for a timeout.
+                    attempt.finished = true;
                 }
             }
             if (!current) {
@@ -429,6 +436,7 @@ public class CopilotAgentManager {
     public void refreshConfig() {
         CopilotProperties config;
         ConnectionTable connectionTable;
+        long studioGenerationForRefresh;
         lock.writeLock().lock();
         try {
             ConfigurableEnvironment deployment = ProviderReadContext.captureDeployment(environment);
@@ -438,6 +446,9 @@ public class CopilotAgentManager {
                 effective.legacyDeclared, effective.credentialSource));
             snapshot = new RuntimeSnapshot(config, connectionTable,
                 resolveSelectionSource(config, effective.overrides.selectedConnection));
+            // Bump the Studio generation together with the snapshot, so a refresh that is
+            // delayed before initStudio can not supersede a newer one.
+            studioGenerationForRefresh = studioGeneration.incrementAndGet();
         } finally {
             lock.writeLock().unlock();
         }
@@ -445,7 +456,7 @@ public class CopilotAgentManager {
         warnOnLegacyConnection(connectionTable);
         LOGGER.info("Copilot configuration refreshed");
         // Re-initialize Studio if URL changed (outside lock to avoid blocking)
-        initStudio();
+        initStudio(config, studioGenerationForRefresh);
     }
     
     private void warnOnIgnoredSelection(CopilotProperties config,

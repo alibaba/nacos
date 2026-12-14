@@ -86,7 +86,7 @@ class CopilotHttpTransportTest {
     }
     
     @Test
-    void testRedirectToDisallowedLiteralIsRejectedBeforeAnyTcpConnection() throws Exception {
+    void testRedirectRejectedBeforeAnyTcpConnection() throws Exception {
         ServerSocket destination = new ServerSocket();
         destination.setReuseAddress(true);
         destination.bind(new InetSocketAddress("127.0.0.1", 0));
@@ -108,28 +108,46 @@ class CopilotHttpTransportTest {
         
         // "localhost" is a different, non-allowlisted host that resolves to the same loopback
         // listener, so any pre-connect guard failure shows up as zero accepted connections.
-        String destinationUrl = "http://localhost:" + destination.getLocalPort() + "/";
+        int destinationPort = destination.getLocalPort();
         HttpServer source = server("127.0.0.1", exchange -> {
-            exchange.getResponseHeaders().add("Location", destinationUrl);
+            boolean plainHttp = "/scheme".equals(exchange.getRequestURI().getPath());
+            exchange.getResponseHeaders().add("Location", (plainHttp ? "http://" : "https://")
+                + "localhost:" + destinationPort + "/");
             respond(exchange, 302, "");
         });
-        CopilotHttpTransport guarded = transportAllowing("127.0.0.1");
+        CopilotHttpTransport guarded = transportAllowing("127.0.0.1", host -> {
+            try {
+                return InetAddress.getAllByName(host);
+            } catch (UnknownHostException e) {
+                throw new IllegalStateException(e);
+            }
+        });
         try {
-            HttpRequest request = new HttpRequest.Builder()
-                .url("http://127.0.0.1:" + source.getAddress().getPort() + "/redirect")
-                .method("GET")
-                .build();
+            String sourceUrl = "http://127.0.0.1:" + source.getAddress().getPort();
             
-            HttpTransportException failure =
-                assertThrows(HttpTransportException.class, () -> guarded.execute(request));
+            HttpTransportException schemeFailure = assertThrows(HttpTransportException.class,
+                () -> guarded.execute(new HttpRequest.Builder()
+                    .url(sourceUrl + "/scheme")
+                    .method("GET")
+                    .build()));
+            assertTrue(schemeFailure.getMessage().contains("must use https"),
+                schemeFailure.getMessage());
             
-            assertTrue(failure.getMessage().contains("must use https"), failure.getMessage());
+            // The https hop passes the scheme check, so this asserts that the guarded resolver
+            // rejects the loopback address before any connection is opened.
+            HttpTransportException addressFailure = assertThrows(HttpTransportException.class,
+                () -> guarded.execute(new HttpRequest.Builder()
+                    .url(sourceUrl + "/address")
+                    .method("GET")
+                    .build()));
+            assertTrue(addressFailure.getMessage().contains("private or local"),
+                addressFailure.getMessage());
         } finally {
             source.stop(0);
             destination.close();
             acceptor.join(2000);
         }
-        // The policy error must be raised before the destination is dialled at all.
+        // Both policy errors must be raised before the destination is dialled at all.
         assertEquals(0, acceptedConnections.get());
     }
     
@@ -216,12 +234,6 @@ class CopilotHttpTransportTest {
             .header("Proxy-Authorization", "Basic proxy")
             .post(RequestBody.create("{}", MediaType.get("application/json")))
             .build();
-    }
-    
-    private static CopilotHttpTransport transportAllowing(String allowlist) {
-        return transportAllowing(allowlist, host -> {
-            throw new IllegalStateException("unexpected resolution of " + host);
-        });
     }
     
     private static CopilotHttpTransport transportAllowing(String allowlist,

@@ -74,6 +74,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -1271,7 +1272,11 @@ class CopilotAgentManagerTest {
             respondJson(exchange, 503);
         });
         ExecutorService executor = studioTestExecutor();
-        CopilotAgentManager manager = managerWithTimeout(executor, Duration.ofMillis(250));
+        // The deadline is injected as a no-op: this case only asserts that the latest endpoint
+        // does not queue behind the hung one, so it must not depend on wall-clock timing.
+        ScheduledExecutorService deadlines = mock(ScheduledExecutorService.class);
+        CopilotAgentManager manager = managerWithDeadline(executor, Duration.ofMinutes(5),
+            deadlines);
         try {
             when(configStorage.isAvailable()).thenReturn(false);
             when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
@@ -1292,6 +1297,70 @@ class CopilotAgentManagerTest {
             slowStudio.stop(0);
             fastStudio.stop(0);
             executor.shutdownNow();
+        }
+    }
+    
+    @Test
+    void testDeadlineAfterSuccessfulInitializationDoesNotTearDownStudio() throws Exception {
+        try (MockedStatic<StudioManager> studio = mockStatic(StudioManager.class)) {
+            mockStudio(studio);
+            // Static mocks are thread-local, so the initialization task must run inline.
+            ExecutorService executor = inlineExecutorService();
+            AtomicReference<Runnable> deadline = new AtomicReference<>();
+            ScheduledExecutorService deadlines = mock(ScheduledExecutorService.class);
+            when(deadlines.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class)))
+                .thenAnswer(invocation -> {
+                    deadline.set(invocation.getArgument(0));
+                    return null;
+                });
+            CopilotAgentManager manager = managerWithDeadline(executor, Duration.ofMinutes(5),
+                deadlines);
+            try {
+                when(configStorage.isAvailable()).thenReturn(false);
+                when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
+                environment.setProperty("nacos.copilot.studioUrl", "http://studio-a");
+                manager.refreshConfig();
+                assertEquals("http://studio-a", getField(manager, "activeStudioUrl"));
+                assertNotNull(deadline.get(), "the Studio deadline was never scheduled");
+                
+                // The deadline fires after the endpoint was published. It must recognize the
+                // attempt as finished instead of clearing the active endpoint and shutting down.
+                deadline.get().run();
+                
+                assertEquals("http://studio-a", getField(manager, "activeStudioUrl"));
+                studio.verify(StudioManager::shutdown, never());
+            } finally {
+                manager.destroy();
+            }
+        }
+    }
+    
+    @Test
+    void testSupersededRefreshDoesNotReinitializeStudio() throws Exception {
+        try (MockedStatic<StudioManager> studio = mockStatic(StudioManager.class)) {
+            mockStudio(studio);
+            when(configStorage.isAvailable()).thenReturn(false);
+            when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
+            environment.setProperty("nacos.copilot.studioUrl", "http://studio-a");
+            copilotAgentManager.refreshConfig();
+            CopilotProperties staleConfig = copilotAgentManager.getConfig();
+            studio.verify(StudioManager::init, times(1));
+            
+            environment.setProperty("nacos.copilot.studioUrl", "");
+            copilotAgentManager.refreshConfig();
+            studio.verify(StudioManager::shutdown, times(1));
+            
+            long staleGeneration =
+                ((AtomicLong) getField(copilotAgentManager, "studioGeneration")).get() - 1;
+            Method initStudio = CopilotAgentManager.class.getDeclaredMethod("initStudio",
+                CopilotProperties.class, long.class);
+            initStudio.setAccessible(true);
+            initStudio.invoke(copilotAgentManager, staleConfig, staleGeneration);
+            
+            // A refresh published before the current snapshot must not restore a cleared
+            // endpoint, even when it reaches initStudio after the newer refresh finished.
+            studio.verify(StudioManager::init, times(1));
+            assertNull(getField(copilotAgentManager, "activeStudioUrl"));
         }
     }
     
@@ -1696,12 +1765,6 @@ class CopilotAgentManagerTest {
             environment, studioExecutor);
     }
     
-    private CopilotAgentManager managerWithTimeout(ExecutorService studioExecutor,
-        Duration timeout) {
-        return new CopilotAgentManager(configStorage, providerReaders, modelResolver, modelRouter,
-            environment, studioExecutor, timeout);
-    }
-    
     private CopilotAgentManager managerWithDeadline(ExecutorService studioExecutor,
         Duration timeout, ScheduledExecutorService studioDeadlineExecutor) {
         return new CopilotAgentManager(configStorage, providerReaders, modelResolver, modelRouter,
@@ -1759,6 +1822,44 @@ class CopilotAgentManagerTest {
     
     private static String studioUrl(HttpServer server) {
         return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+    
+    private static ExecutorService inlineExecutorService() {
+        return new AbstractExecutorService() {
+            
+            private volatile boolean shutdown;
+            
+            @Override
+            public void shutdown() {
+                shutdown = true;
+            }
+            
+            @Override
+            public List<Runnable> shutdownNow() {
+                shutdown = true;
+                return Collections.emptyList();
+            }
+            
+            @Override
+            public boolean isShutdown() {
+                return shutdown;
+            }
+            
+            @Override
+            public boolean isTerminated() {
+                return shutdown;
+            }
+            
+            @Override
+            public boolean awaitTermination(long timeout, TimeUnit unit) {
+                return true;
+            }
+            
+            @Override
+            public void execute(Runnable command) {
+                command.run();
+            }
+        };
     }
     
     private static void respondJson(HttpExchange exchange, int status) throws IOException {
