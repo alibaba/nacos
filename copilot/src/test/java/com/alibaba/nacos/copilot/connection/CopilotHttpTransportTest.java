@@ -16,9 +16,12 @@
 
 package com.alibaba.nacos.copilot.connection;
 
+import com.alibaba.nacos.sys.env.EnvUtil;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.mock.env.MockEnvironment;
 import io.agentscope.core.model.transport.HttpRequest;
 import io.agentscope.core.model.transport.HttpResponse;
 import io.agentscope.core.model.transport.HttpTransportException;
@@ -43,6 +46,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -83,6 +87,131 @@ class CopilotHttpTransportTest {
             assertThrows(HttpTransportException.class, () -> transport.execute(request));
         
         assertTrue(failure.getMessage().contains("https"), failure.getMessage());
+    }
+    
+    @Test
+    void testDefaultConstructorRejectsPlainHttpBeforeConnecting() {
+        ConfigurableEnvironment previous = EnvUtil.getEnvironment();
+        EnvUtil.setEnvironment(new MockEnvironment());
+        CopilotHttpTransport defaultTransport = new CopilotHttpTransport();
+        try {
+            HttpRequest request = new HttpRequest.Builder()
+                .url("http://llm.example.com/")
+                .method("GET")
+                .build();
+            
+            HttpTransportException failure =
+                assertThrows(HttpTransportException.class, () -> defaultTransport.execute(request));
+            
+            assertTrue(failure.getMessage().contains("https"), failure.getMessage());
+        } finally {
+            defaultTransport.close();
+            EnvUtil.setEnvironment(previous);
+        }
+    }
+    
+    @Test
+    void testRedirectLoopStopsAfterMaximumRedirects() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer source = server("127.0.0.1", exchange -> {
+            requests.incrementAndGet();
+            exchange.getResponseHeaders().add("Location", "/loop");
+            respond(exchange, 302, "");
+        });
+        CopilotHttpTransport guarded = transportAllowing("127.0.0.1", host -> {
+            try {
+                return InetAddress.getAllByName(host);
+            } catch (UnknownHostException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        try {
+            HttpTransportException failure = assertThrows(HttpTransportException.class,
+                () -> guarded.execute(new HttpRequest.Builder()
+                    .url("http://127.0.0.1:" + source.getAddress().getPort() + "/loop")
+                    .method("GET")
+                    .build()));
+            
+            assertTrue(failure.getMessage().contains("redirected more than 5"),
+                failure.getMessage());
+            assertEquals(6, requests.get());
+        } finally {
+            source.stop(0);
+        }
+    }
+    
+    @Test
+    void testRedirectWithoutLocationIsReturnedToTheCaller() throws Exception {
+        HttpServer source = server("127.0.0.1", exchange -> respond(exchange, 302, ""));
+        CopilotHttpTransport guarded = transportAllowing("127.0.0.1", host -> {
+            try {
+                return InetAddress.getAllByName(host);
+            } catch (UnknownHostException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        try {
+            HttpResponse response = guarded.execute(new HttpRequest.Builder()
+                .url("http://127.0.0.1:" + source.getAddress().getPort() + "/original")
+                .method("GET")
+                .build());
+            
+            assertEquals(302, response.getStatusCode());
+        } finally {
+            source.stop(0);
+        }
+    }
+    
+    @Test
+    void testRedirectSwitchesPostToGetOnSeeOtherAndDropsBodyHeaders() throws Exception {
+        AtomicReference<String> finalMethod = new AtomicReference<>();
+        AtomicReference<String> finalContentType = new AtomicReference<>("not-received");
+        AtomicReference<String> finalAuthorization = new AtomicReference<>();
+        HttpServer source = server("127.0.0.1", exchange -> {
+            if ("/final".equals(exchange.getRequestURI().getPath())) {
+                finalMethod.set(exchange.getRequestMethod());
+                finalContentType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
+                finalAuthorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+                respond(exchange, 200, "final");
+                return;
+            }
+            exchange.getResponseHeaders().add("Location", "/final");
+            respond(exchange, 303, "");
+        });
+        CopilotHttpTransport guarded = transportAllowing("127.0.0.1", host -> {
+            try {
+                return InetAddress.getAllByName(host);
+            } catch (UnknownHostException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        try {
+            HttpResponse response = guarded.execute(new HttpRequest.Builder()
+                .url("http://127.0.0.1:" + source.getAddress().getPort() + "/original")
+                .method("POST")
+                .body("{}")
+                .header("Authorization", "Bearer secret")
+                .header("Content-Type", "application/json")
+                .build());
+            
+            assertEquals(200, response.getStatusCode());
+            assertEquals("GET", finalMethod.get());
+            assertNull(finalContentType.get());
+            assertEquals("Bearer secret", finalAuthorization.get());
+        } finally {
+            source.stop(0);
+        }
+    }
+    
+    @Test
+    void testStreamDelegatesAndCloseReleasesTheClient() {
+        HttpRequest request = new HttpRequest.Builder()
+            .url("http://127.0.0.1:1/")
+            .method("GET")
+            .build();
+        
+        assertNotNull(transport.stream(request));
+        transport.close();
     }
     
     @Test

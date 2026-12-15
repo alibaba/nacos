@@ -143,6 +143,11 @@ class DefaultCopilotModelRouterTest {
         assertNull(router.route(ConnectionTable.empty(), "legacy"));
     }
     
+    @Test
+    void testCandidatesForNullTableAreEmpty() {
+        assertEquals(0, router.candidates(null, "legacy").size());
+    }
+    
     private ConnectionTable table(CopilotModelConnection... connections) {
         List<CopilotModelConnection> list = Arrays.asList(connections);
         return new ConnectionTable(list);

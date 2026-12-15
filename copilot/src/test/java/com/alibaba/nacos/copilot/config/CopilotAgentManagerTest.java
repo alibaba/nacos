@@ -1185,6 +1185,7 @@ class CopilotAgentManagerTest {
             assertNotNull(deadline.get(), "the Studio deadline was never scheduled");
             
             deadline.get().run();
+            deadline.get().run();
             
             assertTrue(events.list.stream()
                 .anyMatch(event -> event.getFormattedMessage().contains("was abandoned")));
@@ -1758,6 +1759,236 @@ class CopilotAgentManagerTest {
         assertNull(connection.getActualSource());
         assertNull(status.getActiveConnection());
         verifyNoInteractions(modelResolver);
+    }
+    
+    @Test
+    void testGetActiveConnectionNameReturnsRoutedConnection() {
+        StoredCopilotConfig stored = snapshotOf(
+            "{\"enabled\":true,\"selectedConnection\":\"prod-qwen\"}");
+        CopilotModelConnection connection = buildConnection("test-api-key",
+            ConnectionSource.DEPLOYMENT);
+        CopilotAgentManager manager = new CopilotAgentManager(configStorage,
+            providerReaders, modelResolver, new DefaultCopilotModelRouter(),
+            new MockEnvironment(), Runnable::run);
+        when(configStorage.isAvailable()).thenReturn(true);
+        when(configStorage.getSnapshot()).thenReturn(stored);
+        when(providerReaders.readAll(any())).thenReturn(tableOf(connection));
+        
+        manager.refreshConfig();
+        
+        assertEquals("prodqwen", manager.getActiveConnectionName());
+    }
+    
+    @Test
+    void testCreateAgentWithoutSystemPrompt() {
+        CopilotModelConnection connection = buildConnection("test-api-key");
+        when(configStorage.isAvailable()).thenReturn(false);
+        when(providerReaders.readAll(any())).thenReturn(tableOf(connection));
+        environment.setProperty("nacos.copilot.enabled", "true");
+        when(modelRouter.candidates(any(), any()))
+            .thenReturn(Collections.singletonList(connection));
+        when(modelResolver.resolve(connection)).thenReturn(mockModel());
+        copilotAgentManager.refreshConfig();
+        
+        ReActAgent agent = copilotAgentManager.createAgent(null);
+        
+        assertNotNull(agent);
+    }
+    
+    @Test
+    void testCreateAgentLogsExceptionTypeWhenFailureMessageIsBlank() {
+        CopilotModelConnection connection = buildConnection("test-api-key");
+        when(configStorage.isAvailable()).thenReturn(false);
+        when(providerReaders.readAll(any())).thenReturn(tableOf(connection));
+        environment.setProperty("nacos.copilot.enabled", "true");
+        when(modelRouter.candidates(any(), any()))
+            .thenReturn(Collections.singletonList(connection));
+        when(modelResolver.resolve(connection)).thenThrow(new IllegalStateException());
+        copilotAgentManager.refreshConfig();
+        
+        List<ILoggingEvent> warnings = captureLogs(
+            () -> assertNull(copilotAgentManager.createAgent("test prompt")));
+        
+        assertTrue(warnings.stream().anyMatch(event -> event.getFormattedMessage()
+            .contains("IllegalStateException")));
+    }
+    
+    @Test
+    void testCreateAgentTruncatesLongFailureMessage() {
+        CopilotModelConnection connection = buildConnection("test-api-key");
+        String longMessage = "x".repeat(250);
+        when(configStorage.isAvailable()).thenReturn(false);
+        when(providerReaders.readAll(any())).thenReturn(tableOf(connection));
+        environment.setProperty("nacos.copilot.enabled", "true");
+        when(modelRouter.candidates(any(), any()))
+            .thenReturn(Collections.singletonList(connection));
+        when(modelResolver.resolve(connection))
+            .thenThrow(new IllegalStateException(longMessage));
+        copilotAgentManager.refreshConfig();
+        
+        List<ILoggingEvent> warnings = captureLogs(
+            () -> assertNull(copilotAgentManager.createAgent("test prompt")));
+        
+        assertTrue(warnings.stream().anyMatch(event -> event.getFormattedMessage()
+            .contains("x".repeat(200) + "...")));
+        assertFalse(warnings.stream().anyMatch(event -> event.getFormattedMessage()
+            .contains(longMessage)));
+    }
+    
+    @Test
+    void testBlankStudioProjectUsesDefaultProject() {
+        try (MockedStatic<StudioManager> studio = mockStatic(StudioManager.class)) {
+            StudioManager.Builder builder = mockStudio(studio);
+            when(configStorage.isAvailable()).thenReturn(false);
+            when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
+            environment.setProperty("nacos.copilot.studioUrl", "http://studio");
+            environment.setProperty("nacos.copilot.studioProject", "   ");
+            
+            copilotAgentManager.refreshConfig();
+            
+            verify(builder).project("NacosCopilot");
+        }
+    }
+    
+    @Test
+    void testStudioDeadlineSchedulingFailureDoesNotFailRefresh() throws Exception {
+        try (MockedStatic<StudioManager> studio = mockStatic(StudioManager.class)) {
+            mockStudio(studio);
+            ScheduledExecutorService deadlines = mock(ScheduledExecutorService.class);
+            when(deadlines.schedule(any(Runnable.class), anyLong(), any(TimeUnit.class)))
+                .thenThrow(new IllegalStateException("scheduler rejected"));
+            CopilotAgentManager manager = managerWithDeadline(inlineExecutorService(),
+                Duration.ofMinutes(5), deadlines);
+            try {
+                when(configStorage.isAvailable()).thenReturn(false);
+                when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
+                environment.setProperty("nacos.copilot.studioUrl", "http://studio-a");
+                
+                List<ILoggingEvent> warnings = captureLogs(manager::refreshConfig);
+                
+                assertTrue(warnings.stream().anyMatch(event -> event.getFormattedMessage()
+                    .contains("scheduler rejected")));
+                assertEquals("http://studio-a", getField(manager, "activeStudioUrl"));
+            } finally {
+                manager.destroy();
+            }
+        }
+    }
+    
+    @Test
+    void testClearingStudioUrlToleratesShutdownFailure() throws Exception {
+        try (MockedStatic<StudioManager> studio = mockStatic(StudioManager.class)) {
+            mockStudio(studio);
+            studio.when(StudioManager::shutdown)
+                .thenThrow(new IllegalStateException("shutdown failed"));
+            when(configStorage.isAvailable()).thenReturn(false);
+            when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
+            environment.setProperty("nacos.copilot.studioUrl", "http://studio-a");
+            copilotAgentManager.refreshConfig();
+            environment.setProperty("nacos.copilot.studioUrl", "");
+            
+            List<ILoggingEvent> warnings = captureLogs(copilotAgentManager::refreshConfig);
+            
+            assertNull(getField(copilotAgentManager, "activeStudioUrl"));
+            assertTrue(warnings.stream().anyMatch(event -> event.getFormattedMessage()
+                .contains("shutdown failed")));
+        }
+    }
+    
+    @Test
+    void testStudioInitializationFailureToleratesShutdownFailure() throws Exception {
+        try (MockedStatic<StudioManager> studio = mockStatic(StudioManager.class)) {
+            mockStudio(studio, invocation -> Mono.error(new IllegalStateException("studio down")));
+            studio.when(StudioManager::shutdown)
+                .thenThrow(new IllegalStateException("shutdown failed"));
+            when(configStorage.isAvailable()).thenReturn(false);
+            when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
+            environment.setProperty("nacos.copilot.studioUrl", "http://studio-a");
+            
+            List<ILoggingEvent> warnings = captureLogs(copilotAgentManager::refreshConfig);
+            
+            assertNull(getField(copilotAgentManager, "activeStudioUrl"));
+            assertTrue(warnings.stream().anyMatch(event -> event.getFormattedMessage()
+                .contains("shutdown failed")));
+        }
+    }
+    
+    @Test
+    void testNullStudioConfigReleasesActiveStudio() throws Exception {
+        try (MockedStatic<StudioManager> studio = mockStatic(StudioManager.class)) {
+            mockStudio(studio);
+            when(configStorage.isAvailable()).thenReturn(false);
+            when(providerReaders.readAll(any())).thenReturn(ConnectionTable.empty());
+            environment.setProperty("nacos.copilot.studioUrl", "http://studio-a");
+            copilotAgentManager.refreshConfig();
+            assertEquals("http://studio-a", getField(copilotAgentManager, "activeStudioUrl"));
+            long generation =
+                ((AtomicLong) getField(copilotAgentManager, "studioGeneration")).get();
+            Method initStudio = CopilotAgentManager.class.getDeclaredMethod("initStudio",
+                CopilotProperties.class, long.class);
+            initStudio.setAccessible(true);
+            
+            initStudio.invoke(copilotAgentManager, null, generation);
+            
+            assertNull(getField(copilotAgentManager, "activeStudioUrl"));
+            assertNull(getField(copilotAgentManager, "activeStudioProject"));
+            studio.verify(StudioManager::shutdown, times(1));
+        }
+    }
+    
+    @Test
+    void testAbandonedAttemptWithNoTaskDoesNotTouchNewerGeneration() throws Exception {
+        try (MockedStatic<StudioManager> studio = mockStatic(StudioManager.class)) {
+            CopilotAgentManager manager = new CopilotAgentManager(configStorage, providerReaders,
+                modelResolver, modelRouter, environment, Runnable::run);
+            Class<?> attemptType = Class.forName(
+                "com.alibaba.nacos.copilot.config.CopilotAgentManager$StudioInitAttempt");
+            Object attempt = newAttempt(attemptType, 1L, null);
+            setField(manager, "studioAttempt", attempt);
+            setField(manager, "activeStudioUrl", "http://studio-active");
+            setField(manager, "activeStudioProject", "project");
+            ((AtomicLong) getField(manager, "studioGeneration")).set(2L);
+            Method abandon = CopilotAgentManager.class.getDeclaredMethod("abandonStudioAttempt",
+                attemptType);
+            abandon.setAccessible(true);
+            
+            abandon.invoke(manager, attempt);
+            
+            assertEquals("http://studio-active", getField(manager, "activeStudioUrl"));
+            assertEquals("project", getField(manager, "activeStudioProject"));
+            assertTrue((Boolean) getField(attempt, "abandoned"));
+            studio.verify(StudioManager::shutdown, never());
+        }
+    }
+    
+    @Test
+    void testPublicConstructorCreatesDaemonStudioExecutors() throws Exception {
+        CopilotAgentManager manager = new CopilotAgentManager(configStorage, providerReaders,
+            modelResolver, modelRouter, environment);
+        try {
+            Executor studioExecutor = (Executor) getField(manager, "studioExecutor");
+            ScheduledExecutorService deadlineExecutor =
+                (ScheduledExecutorService) getField(manager, "studioDeadlineExecutor");
+            AtomicReference<String> initThread = new AtomicReference<>();
+            AtomicReference<String> deadlineThread = new AtomicReference<>();
+            CountDownLatch done = new CountDownLatch(2);
+            studioExecutor.execute(() -> {
+                Thread current = Thread.currentThread();
+                initThread.set(current.getName() + ":" + current.isDaemon());
+                done.countDown();
+            });
+            deadlineExecutor.schedule(() -> {
+                Thread current = Thread.currentThread();
+                deadlineThread.set(current.getName() + ":" + current.isDaemon());
+                done.countDown();
+            }, 0, TimeUnit.MILLISECONDS);
+            
+            assertTrue(done.await(10, TimeUnit.SECONDS));
+            assertEquals("nacos-copilot-studio-init:true", initThread.get());
+            assertEquals("nacos-copilot-studio-deadline:true", deadlineThread.get());
+        } finally {
+            manager.destroy();
+        }
     }
     
     private CopilotAgentManager managerWithStudioExecutor(Executor studioExecutor) {

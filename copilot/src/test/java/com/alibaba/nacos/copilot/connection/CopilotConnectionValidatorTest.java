@@ -137,6 +137,31 @@ class CopilotConnectionValidatorTest {
     }
     
     @Test
+    void testPreMarkedInvalidConnectionWithoutReasonIsRevalidated() {
+        CopilotModelConnection connection = CopilotModelConnection.builder()
+            .name("prod-qwen")
+            .providerId("dashscope")
+            .model("qwen-max")
+            .configValid(false)
+            .invalidReason("   ")
+            .build();
+        
+        CopilotModelConnection validated = validator.validate(connection);
+        
+        assertTrue(validated.isConfigValid());
+        assertNull(validated.getInvalidReason());
+    }
+    
+    @Test
+    void testBaseUrlWithoutHostIsInvalid() {
+        CopilotModelConnection validated = validator.validate(
+            deploymentConnection("https:///v1"));
+        
+        assertFalse(validated.isConfigValid());
+        assertTrue(validated.getInvalidReason().contains("scheme and a host"));
+    }
+    
+    @Test
     void testHttpBaseUrlIsAValidDeclaration() {
         CopilotModelConnection validated = validator.validate(
             deploymentConnection("http://llm.example.com"));

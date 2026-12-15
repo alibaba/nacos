@@ -76,6 +76,16 @@ class CopilotFailureSummaryTest {
     }
     
     @Test
+    void testUserMessageHidesLocalErrorWithoutMessage() {
+        NacosException failure = new NacosException(NacosException.INVALID_PARAM, "   ");
+        
+        String message = CopilotFailureSummary.userMessage(failure);
+        
+        assertTrue(message.contains("请求失败"));
+        assertFalse(message.contains("   "));
+    }
+    
+    @Test
     void testUserMessageHidesUpstreamFailure() {
         HttpTransportException failure = new HttpTransportException("request failed", 429,
             "{\"error\":\"upstream detail\"}");

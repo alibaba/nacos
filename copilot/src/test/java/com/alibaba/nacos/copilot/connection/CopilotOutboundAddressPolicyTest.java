@@ -16,7 +16,11 @@
 
 package com.alibaba.nacos.copilot.connection;
 
+import com.alibaba.nacos.sys.env.EnvUtil;
 import org.junit.jupiter.api.Test;
+
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.core.env.ConfigurableEnvironment;
 
 import java.net.InetAddress;
 import java.net.UnknownHostException;
@@ -111,6 +115,61 @@ class CopilotOutboundAddressPolicyTest {
     @Test
     void testEmptyResolutionIsRejected() {
         assertNotNull(policy.checkAddresses("llm.example.com", new InetAddress[0]));
+    }
+    
+    @Test
+    void testNullResolutionIsRejected() {
+        assertNotNull(policy.checkAddresses("llm.example.com", null));
+    }
+    
+    @Test
+    void testAllowlistSkipsBlankEntries() {
+        allowlist.set(" , example.com , ");
+        
+        assertNull(policy.checkTarget("http", "llm.example.com"));
+    }
+    
+    @Test
+    void testMalformedNumericLiteralIsNotTreatedAsPrivateAddress() {
+        assertNull(policy.checkTarget("https", "999.999.999.999"));
+    }
+    
+    @Test
+    void testMulticastIpLiteralIsRejected() {
+        String violation = policy.checkTarget("https", "224.0.0.1");
+        
+        assertNotNull(violation);
+        assertTrue(violation.contains("private or local"));
+    }
+    
+    @Test
+    void testPublicAddressesOutsideCgnatRangeAreAllowed() {
+        assertNull(policy.checkTarget("https", "100.63.0.1"));
+        assertNull(policy.checkTarget("https", "100.128.0.1"));
+    }
+    
+    @Test
+    void testPublicIpv6LiteralsAreAllowed() {
+        assertNull(policy.checkTarget("https", "2001:4860:4860::8888"));
+        assertNull(policy.checkTarget("https", "::102:304"));
+        assertNull(policy.checkTarget("https", "::8.8.8.8"));
+        assertNull(policy.checkTarget("https", "::1:102:304"));
+    }
+    
+    @Test
+    void testDefaultConstructorUsesDeploymentConfigurationAndResolver() {
+        ConfigurableEnvironment previous = EnvUtil.getEnvironment();
+        EnvUtil.setEnvironment(new MockEnvironment());
+        try {
+            CopilotOutboundAddressPolicy defaultPolicy = new CopilotOutboundAddressPolicy();
+            
+            assertNull(defaultPolicy.checkTarget("https", "8.8.8.8"));
+            UnknownHostException failure = assertThrows(UnknownHostException.class,
+                () -> defaultPolicy.resolve("localhost"));
+            assertTrue(failure.getMessage().contains("private or local"));
+        } finally {
+            EnvUtil.setEnvironment(previous);
+        }
     }
     
     @Test

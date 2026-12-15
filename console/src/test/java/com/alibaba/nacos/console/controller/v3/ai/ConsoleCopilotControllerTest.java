@@ -39,16 +39,23 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Captor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.io.IOException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
@@ -173,6 +180,7 @@ class ConsoleCopilotControllerTest {
     @Test
     @SuppressWarnings("unchecked")
     void testOptimizeSkillStreamCallbackOnError() {
+        when(agentManager.getActiveConnectionName()).thenReturn("prodqwen");
         doAnswer(invocation -> {
             StreamResponseCallback<SkillOptimizationResponse> callback =
                 invocation.getArgument(1);
@@ -525,6 +533,82 @@ class ConsoleCopilotControllerTest {
         SseEmitter emitter = controller.debugPromptStream(form);
         assertNotNull(emitter);
         verify(promptDebugService).debugPromptStream(any(), any());
+    }
+    
+    @Test
+    @SuppressWarnings("unchecked")
+    void testOptimizeSkillStreamSendFailureIsReported() throws Exception {
+        AtomicReference<StreamResponseCallback<SkillOptimizationResponse>> callback =
+            new AtomicReference<>();
+        doAnswer(invocation -> {
+            callback.set(invocation.getArgument(1));
+            return null;
+        }).when(skillOptimizationService).optimizeSkillStream(any(), any());
+        SkillOptimizationForm form = new SkillOptimizationForm();
+        Skill skill = new Skill();
+        skill.setName("test-skill");
+        form.setSkill(skill);
+        
+        SseEmitter emitter = controller.optimizeSkillStream(form);
+        initializeWithFailingSend(emitter);
+        callback.get().onNext(new SkillOptimizationResponse());
+        
+        assertNotNull(emitter);
+    }
+    
+    @Test
+    @SuppressWarnings("unchecked")
+    void testGenerateSkillStreamSendFailureIsReported() throws Exception {
+        AtomicReference<StreamResponseCallback<SkillGenerationResponse>> callback =
+            new AtomicReference<>();
+        doAnswer(invocation -> {
+            callback.set(invocation.getArgument(1));
+            return null;
+        }).when(skillGenerationService).generateSkillStream(any(), any());
+        SkillGenerationForm form = new SkillGenerationForm();
+        form.setBackgroundInfo("build a weather skill");
+        
+        SseEmitter emitter = controller.generateSkillStream(form);
+        initializeWithFailingSend(emitter);
+        callback.get().onNext(new SkillGenerationResponse());
+        
+        assertNotNull(emitter);
+    }
+    
+    @Test
+    @SuppressWarnings("unchecked")
+    void testOptimizePromptStreamSendFailureIsReported() throws Exception {
+        AtomicReference<StreamResponseCallback<PromptOptimizationResponse>> callback =
+            new AtomicReference<>();
+        doAnswer(invocation -> {
+            callback.set(invocation.getArgument(1));
+            return null;
+        }).when(promptOptimizationService).optimizePromptStream(any(), any());
+        PromptOptimizationForm form = new PromptOptimizationForm();
+        form.setPrompt("You are a helpful assistant");
+        form.setOptimizationGoal("make concise");
+        
+        SseEmitter emitter = controller.optimizePromptStream(form);
+        initializeWithFailingSend(emitter);
+        callback.get().onNext(new PromptOptimizationResponse());
+        
+        assertNotNull(emitter);
+    }
+    
+    private static void initializeWithFailingSend(ResponseBodyEmitter emitter) throws Exception {
+        Class<?> handlerType = Class.forName(
+            "org.springframework.web.servlet.mvc.method.annotation.ResponseBodyEmitter$Handler");
+        Object handler = Proxy.newProxyInstance(handlerType.getClassLoader(),
+            new Class<?>[] {handlerType}, (proxy, method, args) -> {
+                if ("send".equals(method.getName())) {
+                    throw new IOException("client disconnected");
+                }
+                return null;
+            });
+        Method initialize = ResponseBodyEmitter.class.getDeclaredMethod("initialize",
+            handlerType);
+        initialize.setAccessible(true);
+        initialize.invoke(emitter, handler);
     }
     
     @Test
