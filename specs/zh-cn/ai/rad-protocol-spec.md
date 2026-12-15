@@ -818,7 +818,12 @@ Discover 过滤条件中使用 `{ "protocols": ["ag-ui"], "transports": ["HTTP+S
 ```ts
 import { HttpAgent } from "@ag-ui/client";
 
-const endpoint = result.callInterfaces[0].endpointSets[0].endpoints[0];
+const endpoint = result.callInterfaces[0].endpointSets
+  ?.find((set) => set.endpoints.length > 0)
+  ?.endpoints[0];
+if (!endpoint) {
+  throw new Error("No available AG-UI endpoint discovered");
+}
 const agent = new HttpAgent({ url: endpoint.uri });
 agent.subscribe({
   onEvent: ({ event }) => console.log(event.type),
