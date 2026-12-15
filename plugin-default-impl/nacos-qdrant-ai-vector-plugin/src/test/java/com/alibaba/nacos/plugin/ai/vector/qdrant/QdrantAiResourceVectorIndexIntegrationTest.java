@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.mock.env.MockEnvironment;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -103,6 +104,29 @@ class QdrantAiResourceVectorIndexIntegrationTest {
             List.of(document("public", "agent", "weather", 15L, 501L),
                 document("public", "agent", "weather", 15L, 502L)));
         assertEquals(List.of(501L, 502L), chunkIds(search("public", MODEL, null)));
+    }
+    
+    @Test
+    void shouldKeepOldVersionVisibleUntilReplacementCompletes() {
+        vectorIndex.replaceResourceVersion("public", "agent", "weather", "1.0.0",
+            List.of(document("public", "agent", "weather", 11L, 101L),
+                document("public", "agent", "weather", 11L, 102L)));
+        List<AiResourceVectorDocument> documents = LongStream.rangeClosed(101, 357)
+            .mapToObj(id -> document("public", "agent", "weather", 15L, id))
+            .collect(Collectors.toList());
+        List<AiResourceVectorDocument> failing = new ArrayList<>(documents);
+        failing.set(256, new AiResourceVectorDocument(documents.get(256).getChunk(), MODEL,
+            new double[] {1, 0, 0}));
+        
+        assertThrows(IllegalStateException.class, () -> vectorIndex.replaceResourceVersion(
+            "public", "agent", "weather", "1.0.0", failing));
+        assertEquals(List.of(101L, 102L), chunkIds(search("public", MODEL, null)));
+        assertTrue(ready(11L, 2));
+        
+        vectorIndex.replaceResourceVersion("public", "agent", "weather", "1.0.0", documents);
+        assertTrue(ready(15L, 257));
+        assertTrue(search("public", MODEL, null).stream()
+            .allMatch(hit -> hit.getDocumentId() == 15L));
     }
     
     @Test

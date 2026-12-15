@@ -32,6 +32,7 @@ import java.io.OutputStream;
 import java.io.UncheckedIOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -67,7 +68,7 @@ public class QdrantAiResourceVectorIndex implements AiResourceVectorIndex {
     private static final String[][] PAYLOAD_INDEXES = {{"namespace_id", "keyword"},
         {"resource_type", "keyword"}, {"resource_name", "keyword"},
         {"resource_version", "keyword"}, {"embedding_model", "keyword"},
-        {"generation", "keyword"}, {"document_id", "integer"}};
+        {"generation", "keyword"}, {"committed", "bool"}, {"document_id", "integer"}};
     
     private volatile int dimension;
     
@@ -78,16 +79,9 @@ public class QdrantAiResourceVectorIndex implements AiResourceVectorIndex {
         }
         try {
             JsonNode collection = request("GET", collectionPath(""), null);
-            if (collection == null) {
-                return true;
-            }
             // After a change to a model of another dimension, index for keyword search only
             // until the collection is dropped.
-            if (dimension != 0 && vectorSize(collection) != dimension) {
-                return false;
-            }
-            createMissingIndexes(collection);
-            return true;
+            return collection == null || dimension == 0 || vectorSize(collection) == dimension;
         } catch (RuntimeException e) {
             return false;
         }
@@ -97,18 +91,21 @@ public class QdrantAiResourceVectorIndex implements AiResourceVectorIndex {
     public void replaceResourceVersion(String namespaceId, String resourceType,
         String resourceName, String resourceVersion,
         Collection<AiResourceVectorDocument> documents) {
-        // Write the new set before removing the old one so search never sees a partial set.
+        // Search skips the new points until all of them are written, then the old ones go.
         String generation = UUID.randomUUID().toString();
-        upsert(documents, generation);
+        if (upsert(documents, generation, false)) {
+            request("POST", collectionPath("/points/payload?wait=true"),
+                map("payload", map("committed", true), "filter",
+                    map("must", Collections.singletonList(match("generation", generation)))));
+        }
         delete(map("must", versionConditions(namespaceId, resourceType, resourceName,
             resourceVersion), "must_not",
-            Collections.singletonList(match("generation",
-                generation))));
+            Collections.singletonList(match("generation", generation))));
     }
     
     @Override
     public void addDocuments(Collection<AiResourceVectorDocument> documents) {
-        upsert(documents, UUID.randomUUID().toString());
+        upsert(documents, UUID.randomUUID().toString(), true);
     }
     
     @Override
@@ -131,6 +128,7 @@ public class QdrantAiResourceVectorIndex implements AiResourceVectorIndex {
         List<Object> must =
             versionConditions(namespaceId, resourceType, resourceName, resourceVersion);
         must.add(match("embedding_model", embeddingModel));
+        must.add(match("committed", true));
         return count(must) == expectedDocumentCount;
     }
     
@@ -141,6 +139,7 @@ public class QdrantAiResourceVectorIndex implements AiResourceVectorIndex {
         List<Object> must =
             versionConditions(namespaceId, resourceType, resourceName, resourceVersion);
         must.add(match("embedding_model", embeddingModel));
+        must.add(match("committed", true));
         if (count(must) != expectedDocumentCount) {
             return false;
         }
@@ -158,6 +157,7 @@ public class QdrantAiResourceVectorIndex implements AiResourceVectorIndex {
         List<Object> must = new ArrayList<>();
         must.add(match("namespace_id", namespaceId));
         must.add(match("embedding_model", embeddingModel));
+        must.add(match("committed", true));
         if (resourceTypes != null && !resourceTypes.isEmpty()) {
             must.add(map("key", "resource_type", "match", map("any", resourceTypes)));
         }
@@ -167,8 +167,11 @@ public class QdrantAiResourceVectorIndex implements AiResourceVectorIndex {
             response = request("POST", collectionPath("/points/query"), map("query", queryVector,
                 "filter", map("must", must), "limit", limit, "with_payload", true));
         } catch (IllegalStateException e) {
-            int size = vectorSize(request("GET", collectionPath(""), null));
-            if (size > 0 && size != dimension) {
+            // Nothing to find before the first write has created the indexes, or after a
+            // change of vector size.
+            JsonNode collection = request("GET", collectionPath(""), null);
+            int size = vectorSize(collection);
+            if ((size > 0 && size != dimension) || !missingIndexes(collection).isEmpty()) {
                 return Collections.emptyList();
             }
             throw e;
@@ -192,55 +195,70 @@ public class QdrantAiResourceVectorIndex implements AiResourceVectorIndex {
         return hits;
     }
     
-    private void upsert(Collection<AiResourceVectorDocument> documents, String generation) {
+    private boolean upsert(Collection<AiResourceVectorDocument> documents, String generation,
+        boolean committed) {
         if (documents == null || documents.isEmpty()) {
-            return;
+            return false;
         }
         List<Object> points = new ArrayList<>();
         for (AiResourceVectorDocument document : documents) {
             AiResourceVectorChunk chunk = document.getChunk();
-            points.add(map("id", chunk.getId(), "vector", document.getEmbedding(), "payload",
+            // A reused chunk id must not overwrite a point that search can still return.
+            String id = UUID.nameUUIDFromBytes(
+                (generation + "/" + chunk.getId()).getBytes(StandardCharsets.UTF_8)).toString();
+            points.add(map("id", id, "vector", document.getEmbedding(), "payload",
                 map("namespace_id", chunk.getNamespaceId(), "document_id", chunk.getDocumentId(),
                     "chunk_id", chunk.getId(), "resource_type", chunk.getResourceType(),
                     "resource_name", chunk.getResourceName(), "resource_version",
                     chunk.getResourceVersion(), "chunk_type", chunk.getChunkType(),
-                    "embedding_model", document.getEmbeddingModel(), "generation", generation)));
+                    "embedding_model", document.getEmbeddingModel(), "generation", generation,
+                    "committed", committed)));
         }
         dimension = documents.iterator().next().getEmbedding().length;
-        ensureCollection(dimension);
+        provision(dimension);
         for (int i = 0; i < points.size(); i += BATCH_SIZE) {
             List<Object> batch = points.subList(i, Math.min(i + BATCH_SIZE, points.size()));
             if (request("PUT", collectionPath("/points?wait=true"), map("points", batch)) == null) {
                 throw new IllegalStateException("Qdrant collection " + collection() + " not found");
             }
         }
+        return true;
     }
     
-    private void ensureCollection(int dimension) {
+    // Creates the collection when given a dimension, then the missing payload indexes.
+    private void provision(int dimension) {
         JsonNode collection = request("GET", collectionPath(""), null);
         if (collection == null) {
+            if (dimension == 0) {
+                return;
+            }
             try {
                 request("PUT", collectionPath(""),
                     map("vectors", map("size", dimension, "distance", "Cosine")));
             } catch (IllegalStateException e) {
                 // Another Nacos node may have created it first.
-                if (request("GET", collectionPath(""), null) == null) {
+                collection = request("GET", collectionPath(""), null);
+                if (collection == null) {
                     throw e;
                 }
             }
         }
-        createMissingIndexes(collection);
+        for (String[] index : missingIndexes(collection)) {
+            request("PUT", collectionPath("/index?wait=true"),
+                map("field_name", index[0], "field_schema", index[1]));
+        }
     }
     
-    private void createMissingIndexes(JsonNode collection) {
-        // Filters need payload indexes on Qdrant clusters that run in strict mode.
+    // Filters need payload indexes on Qdrant clusters that run in strict mode.
+    private static List<String[]> missingIndexes(JsonNode collection) {
         JsonNode schema = collection == null ? null : collection.at("/result/payload_schema");
+        List<String[]> missing = new ArrayList<>();
         for (String[] index : PAYLOAD_INDEXES) {
             if (schema == null || !schema.has(index[0])) {
-                request("PUT", collectionPath("/index?wait=true"),
-                    map("field_name", index[0], "field_schema", index[1]));
+                missing.add(index);
             }
         }
+        return missing;
     }
     
     private static int vectorSize(JsonNode collection) {
@@ -248,12 +266,22 @@ public class QdrantAiResourceVectorIndex implements AiResourceVectorIndex {
     }
     
     private void delete(Map<String, Object> filter) {
+        provision(0);
         request("POST", collectionPath("/points/delete?wait=true"), map("filter", filter));
     }
     
     private long count(List<Object> must) {
-        JsonNode response = request("POST", collectionPath("/points/count"),
-            map("filter", map("must", must), "exact", true));
+        JsonNode response;
+        try {
+            response = request("POST", collectionPath("/points/count"),
+                map("filter", map("must", must), "exact", true));
+        } catch (IllegalStateException e) {
+            // Without the indexes, no point has been written yet.
+            if (missingIndexes(request("GET", collectionPath(""), null)).isEmpty()) {
+                throw e;
+            }
+            return 0L;
+        }
         return response == null ? 0L : response.path("result").path("count").asLong();
     }
     

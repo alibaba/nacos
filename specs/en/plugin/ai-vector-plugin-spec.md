@@ -60,9 +60,10 @@ search. The following rules apply:
 - replacement and deletion operations are idempotent;
 - replacing a resource version leaves either the previous complete version or
   the new complete version visible within one provider, never a partial
-  document set. A provider without multi-operation transactions may instead
-  write the new complete set before removing the previous one, so both complete
-  sets are briefly visible. This is allowed only because each relational
+  document set. A provider that cannot switch document sets atomically must
+  keep the new set out of search until all of it is written, and remove the
+  previous set only after that. While it switches, search may also return
+  points of the other set next to the complete one. This is allowed only because each relational
   re-index removes the previous search document first: the search service then
   drops vector hits whose document no longer exists, and readiness checks
   report the overlap as not ready;
@@ -147,18 +148,24 @@ through the REST API. It works with any Nacos datasource. Settings:
 `collection` (default `nacos_ai_resource`).
 
 The collection is created with cosine distance on the first write, sized to
-the embedding dimension. The plugin creates any missing payload indexes for the
-filtered fields, so collections in Qdrant strict mode work. Changing to a model
+the embedding dimension. Writes and deletes create any missing payload indexes
+for the filtered fields, so collections in Qdrant strict mode work. The
+availability check only reads the collection. Changing to a model
 with another dimension requires dropping the collection. Until then the
 provider reports itself unavailable once it sees embeddings of the new size,
 so resources stay searchable by keyword; afterwards reconciliation rebuilds
 the vectors.
 
-The point id is the relational chunk id. Each point carries the chunk's
-canonical identity, embedding model, and a replacement generation as payload,
-and search, deletion, and readiness filter on that payload.
+The point id is derived from the replacement generation and the chunk id, so a
+reused chunk id never overwrites a visible point. Each point carries the
+chunk's canonical identity, embedding model, replacement generation, and a
+committed flag as payload, and search, deletion, and readiness filter on that
+payload.
 
-Replacement writes the new points under a fresh generation, then deletes that
-resource version's points from other generations, following the
-non-transactional rule in section 3. If the delete fails, readiness reports
-the version as not ready and the next replacement removes the leftovers.
+Replacement writes the new points uncommitted under a fresh generation, which
+hides them from search and readiness. Once every batch is written, one request
+marks the generation committed, and then the resource version's points from
+other generations are deleted, following section 3. A failed write leaves the
+previous version as the only visible one, and the next replacement removes the
+uncommitted points. If the delete fails, readiness reports the version as not
+ready and the next replacement removes the leftovers.

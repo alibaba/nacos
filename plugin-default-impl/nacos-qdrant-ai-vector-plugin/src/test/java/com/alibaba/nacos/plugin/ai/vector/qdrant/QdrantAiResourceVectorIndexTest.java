@@ -43,6 +43,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -57,7 +58,7 @@ class QdrantAiResourceVectorIndexTest {
     
     private final List<String> calls = new ArrayList<>();
     
-    private final Map<String, JsonNode> bodies = new HashMap<>();
+    private final Map<String, List<JsonNode>> bodies = new HashMap<>();
     
     private final Map<String, List<String>> replies = new HashMap<>();
     
@@ -114,37 +115,83 @@ class QdrantAiResourceVectorIndexTest {
     }
     
     @Test
-    void shouldWriteNewGenerationBeforeDeletingOthers() {
-        reply("GET " + COLLECTION, "404");
+    void shouldOnlyReadWhenCheckingAvailability() {
+        reply("GET " + COLLECTION, "{\"result\":{}}");
         
-        vectorIndex.replaceResourceVersion("public", "agent", "weather", "1.0.0",
-            Collections.singletonList(document()));
-        
-        List<String> expected = new ArrayList<>(List.of("GET " + COLLECTION, "PUT " + COLLECTION));
-        expected.addAll(Collections.nCopies(7, "PUT " + COLLECTION + "/index"));
-        expected.addAll(List.of("PUT " + COLLECTION + "/points",
-            "POST " + COLLECTION + "/points/delete"));
-        assertEquals(expected, calls);
-        assertEquals(3, bodies.get("PUT " + COLLECTION).at("/vectors/size").asInt());
-        JsonNode point = bodies.get("PUT " + COLLECTION + "/points").at("/points/0");
-        assertEquals(101L, point.path("id").asLong());
-        JsonNode filter = bodies.get("POST " + COLLECTION + "/points/delete").path("filter");
-        assertEquals("1.0.0", filter.at("/must/3/match/value").asText());
-        assertEquals(point.at("/payload/generation").asText(),
-            filter.at("/must_not/0/match/value").asText());
+        assertTrue(vectorIndex.available());
+        assertEquals(List.of("GET " + COLLECTION), calls);
     }
     
     @Test
-    void shouldCreateMissingPayloadIndexesWhenChecked() {
-        reply("GET " + COLLECTION, "{\"result\":{\"payload_schema\":{"
-            + "\"namespace_id\":{},\"resource_type\":{},\"resource_name\":{},"
-            + "\"resource_version\":{},\"embedding_model\":{},\"generation\":{}}}}");
+    void shouldCommitNewGenerationBeforeDeletingOthers() {
+        reply("GET " + COLLECTION, "404", collection(3));
         
-        assertTrue(vectorIndex.available());
+        vectorIndex.replaceResourceVersion("public", "agent", "weather", "1.0.0",
+            Collections.singletonList(document(101L)));
         
-        assertEquals(List.of("GET " + COLLECTION, "PUT " + COLLECTION + "/index"), calls);
-        assertEquals("integer", bodies.get("PUT " + COLLECTION + "/index").path("field_schema")
-            .asText());
+        List<String> expected = new ArrayList<>(List.of("GET " + COLLECTION, "PUT " + COLLECTION));
+        expected.addAll(Collections.nCopies(8, "PUT " + COLLECTION + "/index"));
+        expected.addAll(List.of("PUT " + COLLECTION + "/points",
+            "POST " + COLLECTION + "/points/payload", "GET " + COLLECTION,
+            "POST " + COLLECTION + "/points/delete"));
+        assertEquals(expected, calls);
+        assertEquals(3, body("PUT " + COLLECTION).at("/vectors/size").asInt());
+        JsonNode point = body("PUT " + COLLECTION + "/points").at("/points/0");
+        String generation = point.at("/payload/generation").asText();
+        assertFalse(point.at("/payload/committed").asBoolean());
+        assertEquals(101L, point.at("/payload/chunk_id").asLong());
+        JsonNode commit = body("POST " + COLLECTION + "/points/payload");
+        assertTrue(commit.at("/payload/committed").asBoolean());
+        assertEquals(generation, commit.at("/filter/must/0/match/value").asText());
+        JsonNode filter = body("POST " + COLLECTION + "/points/delete").path("filter");
+        assertEquals("1.0.0", filter.at("/must/3/match/value").asText());
+        assertEquals(generation, filter.at("/must_not/0/match/value").asText());
+    }
+    
+    @Test
+    void shouldKeepOldPointsVisibleWhenBatchFails() {
+        reply("GET " + COLLECTION, collection(3));
+        reply("PUT " + COLLECTION + "/points", "{\"result\":{}}", "500");
+        List<AiResourceVectorDocument> documents = new ArrayList<>();
+        for (long chunkId = 1; chunkId <= 257; chunkId++) {
+            documents.add(document(chunkId));
+        }
+        
+        assertThrows(IllegalStateException.class, () -> vectorIndex.replaceResourceVersion(
+            "public", "agent", "weather", "1.0.0", documents));
+        
+        assertEquals(List.of("GET " + COLLECTION, "PUT " + COLLECTION + "/points",
+            "PUT " + COLLECTION + "/points"), calls);
+        JsonNode firstBatch = bodies.get("PUT " + COLLECTION + "/points").get(0).path("points");
+        assertEquals(256, firstBatch.size());
+        for (JsonNode point : firstBatch) {
+            assertFalse(point.at("/payload/committed").asBoolean());
+        }
+        
+        calls.clear();
+        reply("PUT " + COLLECTION + "/points", "{\"result\":{}}");
+        vectorIndex.replaceResourceVersion("public", "agent", "weather", "1.0.0", documents);
+        
+        assertEquals(List.of("GET " + COLLECTION, "PUT " + COLLECTION + "/points",
+            "PUT " + COLLECTION + "/points", "POST " + COLLECTION + "/points/payload",
+            "GET " + COLLECTION, "POST " + COLLECTION + "/points/delete"), calls);
+        JsonNode retried = bodies.get("PUT " + COLLECTION + "/points").get(2).at("/points/0");
+        assertNotEquals(firstBatch.at("/0/id").asText(), retried.path("id").asText());
+        assertEquals(retried.at("/payload/generation").asText(),
+            body("POST " + COLLECTION + "/points/delete").at("/filter/must_not/0/match/value")
+                .asText());
+    }
+    
+    @Test
+    void shouldCreateMissingIndexesBeforeDelete() {
+        reply("GET " + COLLECTION, "{\"result\":{}}");
+        
+        vectorIndex.deleteByResource("public", "agent", "weather");
+        
+        List<String> expected = new ArrayList<>(List.of("GET " + COLLECTION));
+        expected.addAll(Collections.nCopies(8, "PUT " + COLLECTION + "/index"));
+        expected.add("POST " + COLLECTION + "/points/delete");
+        assertEquals(expected, calls);
     }
     
     @Test
@@ -152,7 +199,7 @@ class QdrantAiResourceVectorIndexTest {
         reply("GET " + COLLECTION, "404", "{\"result\":{}}");
         reply("PUT " + COLLECTION, "409");
         
-        vectorIndex.addDocuments(Collections.singletonList(document()));
+        vectorIndex.addDocuments(Collections.singletonList(document(101L)));
         
         assertEquals("PUT " + COLLECTION + "/points", calls.get(calls.size() - 1));
     }
@@ -172,6 +219,8 @@ class QdrantAiResourceVectorIndexTest {
         assertEquals(101L, hits.get(0).getChunkId());
         assertEquals("weather", hits.get(0).getResourceName());
         assertEquals(0.9D, hits.get(0).getScore());
+        assertTrue(body("POST " + COLLECTION + "/points/query").at("/filter/must/2/match/value")
+            .asBoolean());
     }
     
     @Test
@@ -183,17 +232,26 @@ class QdrantAiResourceVectorIndexTest {
     }
     
     @Test
-    void shouldStepAsideWhenVectorSizeDiffers() {
-        String size8 = "{\"result\":{\"config\":{\"params\":{\"vectors\":{\"size\":8}}}}}";
-        String size3 = "{\"result\":{\"config\":{\"params\":{\"vectors\":{\"size\":3}}}}}";
+    void shouldTreatCollectionWithoutIndexesAsEmpty() {
         reply("POST " + COLLECTION + "/points/query", "400");
-        reply("GET " + COLLECTION, size8);
+        reply("POST " + COLLECTION + "/points/count", "400");
+        
+        assertTrue(vectorIndex.search("public", "model", new double[] {1, 0, 0}, null, 10)
+            .isEmpty());
+        assertFalse(vectorIndex.isResourceVersionReady("public", "agent", "weather", "1.0.0",
+            "model", 11L, 2));
+    }
+    
+    @Test
+    void shouldStepAsideWhenVectorSizeDiffers() {
+        reply("POST " + COLLECTION + "/points/query", "400");
+        reply("GET " + COLLECTION, collection(8));
         
         assertTrue(vectorIndex.search("public", "model", new double[] {1, 0, 0}, null, 10)
             .isEmpty());
         assertFalse(vectorIndex.available());
         
-        reply("GET " + COLLECTION, size3);
+        reply("GET " + COLLECTION, collection(3));
         assertTrue(vectorIndex.available());
         assertThrows(IllegalStateException.class,
             () -> vectorIndex.search("public", "model", new double[] {1, 0, 0}, null, 10));
@@ -205,8 +263,9 @@ class QdrantAiResourceVectorIndexTest {
         
         assertTrue(vectorIndex.isResourceVersionReady("public", "agent", "weather", "1.0.0",
             "model", 11L, 2));
-        assertEquals(11L, bodies.get("POST " + COLLECTION + "/points/count")
-            .at("/filter/must/5/match/value").asLong());
+        JsonNode must = body("POST " + COLLECTION + "/points/count").at("/filter/must");
+        assertTrue(must.at("/5/match/value").asBoolean());
+        assertEquals(11L, must.at("/6/match/value").asLong());
         assertFalse(vectorIndex.isResourceVersionReady("public", "agent", "weather", "1.0.0",
             "model", 11L, 3));
     }
@@ -216,7 +275,7 @@ class QdrantAiResourceVectorIndexTest {
         calls.add(call);
         String body = IoUtils.toString(exchange.getRequestBody(), null);
         if (!body.isEmpty()) {
-            bodies.put(call, JacksonUtils.toObj(body));
+            bodies.computeIfAbsent(call, key -> new ArrayList<>()).add(JacksonUtils.toObj(body));
         }
         List<String> queued = replies.getOrDefault(call, List.of("{\"result\":{}}"));
         String reply = queued.size() > 1 ? queued.remove(0) : queued.get(0);
@@ -232,9 +291,21 @@ class QdrantAiResourceVectorIndexTest {
         replies.put(call, new ArrayList<>(List.of(responses)));
     }
     
-    private static AiResourceVectorDocument document() {
+    private JsonNode body(String call) {
+        List<JsonNode> sent = bodies.get(call);
+        return sent.get(sent.size() - 1);
+    }
+    
+    private static String collection(int size) {
+        return "{\"result\":{\"config\":{\"params\":{\"vectors\":{\"size\":" + size
+            + "}}},\"payload_schema\":{\"namespace_id\":{},\"resource_type\":{},"
+            + "\"resource_name\":{},\"resource_version\":{},\"embedding_model\":{},"
+            + "\"generation\":{},\"committed\":{},\"document_id\":{}}}}";
+    }
+    
+    private static AiResourceVectorDocument document(long chunkId) {
         AiResourceVectorChunk chunk = new AiResourceVectorChunk();
-        chunk.setId(101L);
+        chunk.setId(chunkId);
         chunk.setDocumentId(11L);
         chunk.setNamespaceId("public");
         chunk.setResourceType("agent");
