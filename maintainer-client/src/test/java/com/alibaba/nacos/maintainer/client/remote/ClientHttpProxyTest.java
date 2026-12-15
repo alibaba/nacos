@@ -18,9 +18,11 @@ package com.alibaba.nacos.maintainer.client.remote;
 
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
+import com.alibaba.nacos.common.constant.HttpHeaderConsts;
 import com.alibaba.nacos.common.http.client.handler.StringResponseHandler;
 import com.alibaba.nacos.common.http.client.response.HttpClientResponse;
 import com.alibaba.nacos.common.http.param.Header;
+import com.alibaba.nacos.common.http.param.Query;
 import com.alibaba.nacos.common.http.HttpClientConfig;
 import com.alibaba.nacos.common.http.HttpRestResult;
 import com.alibaba.nacos.common.http.client.NacosRestTemplate;
@@ -39,6 +41,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import java.lang.reflect.Field;
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Properties;
 
@@ -96,6 +99,37 @@ public class ClientHttpProxyTest {
     void tearDown() throws NacosException {
         clientHttpProxy.shutdown();
         ParamUtil.setReadTimeout(cachedReadTimeout);
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"POST", "PUT"})
+    void testMultipartTextFieldsStayInBody(String method) throws Exception {
+        when(mockServerListManager.getCurrentServer()).thenReturn("http://127.0.0.1:8848");
+        String card = "{\"description\":\"中文 + & %\"}";
+        when(mockNacosRestTemplate.exchange(anyString(), any(), any(), any(), any(), eq(method),
+            eq(String.class))).thenAnswer(call -> {
+                Header headers = call.getArgument(2);
+                Query query = call.getArgument(3);
+                String body = call.getArgument(4);
+                assertTrue(query.isEmpty());
+                assertEquals("test-token", headers.getValue("accessToken"));
+                String type = headers.getValue(HttpHeaderConsts.CONTENT_TYPE);
+                assertTrue(type.startsWith("multipart/form-data; boundary="));
+                String boundary = type.substring(type.indexOf('=') + 1);
+                assertEquals(
+                    "--" + boundary + "\r\nContent-Disposition: form-data; name=\"skillCard\"\r\n"
+                        + "Content-Type: text/plain;charset=UTF-8\r\n\r\n" + card + "\r\n--"
+                        + boundary + "--\r\n",
+                    body);
+                HttpRestResult<String> result = new HttpRestResult<>();
+                result.setCode(200);
+                return result;
+            });
+        HttpRequest request = new HttpRequest.Builder().setHttpMethod(method).setPath("/draft")
+            .addHeader(Collections.singletonMap("accessToken", "test-token"))
+            .setMultipartForm(true)
+            .setParamValue(Collections.singletonMap("skillCard", card)).build();
+        assertEquals(200, clientHttpProxy.executeSyncHttpRequest(request).getCode());
     }
     
     @Test

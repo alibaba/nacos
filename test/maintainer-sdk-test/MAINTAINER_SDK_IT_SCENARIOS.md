@@ -168,3 +168,13 @@ validation remain separate from this external-client suite.
 | A2A Maintainer / `AiMaintainerServiceMaintainerSdkITCase.shouldManageA2aAgentLifecycle` | Register/get and new-Version update/get | Covered | Standard Skill requirements survive independently of Card requirements; clearing Card requirements retains Skill declarations. Existing lifecycle cleanup/conflict assertions remain. No legacy Skill conversion or storage rewrite. |
 
 Status follows the existing Covered/Partial/Pending legend; existing surface counts do not change.
+
+## Multipart Skill drafts (#16161)
+
+`AiMaintainerServiceMaintainerSdkITCase#shouldRoundTripMultipartSkillDraft`
+
+Create and update a Skill draft containing 300,000 Chinese characters as
+multipart text fields. The card fits in 2 MiB but its URL-encoded form exceeds
+that limit. Read the same version after each write and compare Unicode,
+punctuation and line breaks. The existing lifecycle case retains URL-encoded
+coverage.

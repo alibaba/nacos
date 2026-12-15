@@ -402,6 +402,10 @@ boolean publishConfig(String dataId, String groupName, String namespaceId,
 - `agentSpec()`：AgentSpec 管理；
 - `pipeline()`：Pipeline 管理。
 
+Skill 委托的 `createDraft` 和 `updateDraft` 支持按次选择 multipart。启用该选项且草稿内容
+非空白时，Java 实现将所有草稿参数作为 UTF-8 文本字段放在请求体中。原有重载继续使用
+URL 编码。该选项不影响其他调用，也不改变 Admin API 的字段名、鉴权或大小限制。
+
 Agent 管理委托为 `agent()`，返回 `AgentMaintainerService`，并与 Agent Admin HTTP
 API 一一映射。实例不绑定 namespace；各操作提供显式 namespace 形式，以及使用默认
 namespace `public` 的便利重载。Agent Request 和 Command 对象不包含 `namespaceId`；

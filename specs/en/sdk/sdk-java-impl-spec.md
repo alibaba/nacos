@@ -480,6 +480,12 @@ maintenance belong to the Maintainer SDK.
 - `agentSpec()` for AgentSpec management;
 - `pipeline()` for Pipeline management.
 
+The Skill delegate accepts a per-call multipart hint on `createDraft` and
+`updateDraft`. When enabled for a non-blank card, the Java implementation
+sends all draft parameters as UTF-8 text parts in the body. Existing overloads
+keep URL encoding. The hint does not affect other calls or change the Admin
+API's field names, authorization or size limits.
+
 The Agent management delegate is `agent()`, which returns
 `AgentMaintainerService` and maps one-to-one to the Agent Admin HTTP API. Its
 instance is not namespace-bound. Operations provide explicit-namespace forms

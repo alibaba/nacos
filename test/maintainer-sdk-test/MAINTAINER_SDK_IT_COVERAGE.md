@@ -193,3 +193,13 @@ The existing A2A lifecycle in `AiMaintainerServiceMaintainerSdkITCase` additiona
 asserts standard Skill requirement preservation on register/query and new-Version
 update/query, including independent retention when Card requirements are cleared.
 Existing API-surface rows, classifications, and coverage totals remain unchanged.
+
+## Multipart Skill drafts (#16161)
+
+`AiMaintainerServiceMaintainerSdkITCase#shouldRoundTripMultipartSkillDraft`
+
+Create and update a Skill draft containing 300,000 Chinese characters as
+multipart text fields. The card fits in 2 MiB but its URL-encoded form exceeds
+that limit. Read the same version after each write and compare Unicode,
+punctuation and line breaks. The existing lifecycle case retains URL-encoded
+coverage.

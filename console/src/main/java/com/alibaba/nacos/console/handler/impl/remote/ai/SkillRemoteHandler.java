@@ -35,12 +35,16 @@ import com.alibaba.nacos.api.ai.model.skills.SkillSummary;
 import com.alibaba.nacos.api.ai.model.skills.SkillUploadPrecheckResult;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.model.Page;
+import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.console.handler.ai.EnabledAiHandler;
 import com.alibaba.nacos.console.handler.ai.SkillHandler;
 import com.alibaba.nacos.console.handler.impl.remote.EnabledRemoteHandler;
 import com.alibaba.nacos.console.handler.impl.remote.NacosMaintainerClientHolder;
 import com.alibaba.nacos.core.model.form.PageForm;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.List;
 
@@ -141,14 +145,25 @@ public class SkillRemoteHandler implements SkillHandler {
         return clientHolder.getAiMaintainerService().skill().createDraft(form.getNamespaceId(),
             form.getSkillName(),
             form.getBasedOnVersion(), form.getTargetVersion(), form.getSkillCard(),
-            form.getCommitMsg());
+            form.getCommitMsg(), isMultipartDraft(form.getSkillCard()));
     }
     
     @Override
     public void updateDraft(SkillUpdateForm form) throws NacosException {
         clientHolder.getAiMaintainerService().skill().updateDraft(form.getNamespaceId(),
             form.getSkillCard(),
-            form.getSetAsLatest(), form.getCommitMsg());
+            form.getSetAsLatest(), form.getCommitMsg(), isMultipartDraft(form.getSkillCard()));
+    }
+    
+    private boolean isMultipartDraft(String skillCard) {
+        if (StringUtils.isBlank(skillCard)
+            || !(RequestContextHolder
+                .getRequestAttributes() instanceof ServletRequestAttributes attrs)) {
+            return false;
+        }
+        String type = attrs.getRequest().getContentType();
+        return type != null && MediaType.MULTIPART_FORM_DATA_VALUE
+            .equalsIgnoreCase(type.split(";", 2)[0].trim());
     }
     
     @Override

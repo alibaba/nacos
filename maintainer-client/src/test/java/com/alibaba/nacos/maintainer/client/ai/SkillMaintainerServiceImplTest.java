@@ -37,6 +37,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.lang.reflect.Field;
+import java.util.List;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -44,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -101,6 +103,36 @@ class SkillMaintainerServiceImplTest {
         String actual =
             skillService.createDraft("public", "testSkill", "v0", "v1", "skillCardJson");
         assertEquals("v1", actual);
+    }
+    
+    @Test
+    void testMultipartHintIsScopedToOneDraftRequestWithContent() throws NacosException {
+        HttpRestResult<String> response = new HttpRestResult<>();
+        response.setData(JacksonUtils.toJson(Result.success("v2")));
+        when(clientHttpProxy.executeSyncHttpRequest(any(HttpRequest.class))).thenReturn(response);
+        
+        String card = "{\"name\":\"demo\",\"description\":\"中文 + & %\"}";
+        assertEquals("v2", skillService.createDraft("dev", "demo", null, "v2", card, "新建", true));
+        assertTrue(skillService.updateDraft("dev", card, false, "edit", true));
+        skillService.createDraft("dev", "demo", "v1", "v2", null, null, true);
+        skillService.createDraft("dev", card);
+        skillService.updateDraft("dev", card, false);
+        
+        ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(clientHttpProxy, times(5)).executeSyncHttpRequest(captor.capture());
+        List<HttpRequest> requests = captor.getAllValues();
+        for (HttpRequest request : requests.subList(0, 2)) {
+            assertTrue(request.isMultipartForm());
+            assertEquals(card, request.getParamValues().get("skillCard"));
+            assertEquals("dev", request.getParamValues().get("namespaceId"));
+        }
+        assertEquals("新建", requests.get(0).getParamValues().get("commitMsg"));
+        assertEquals("v2", requests.get(0).getParamValues().get("targetVersion"));
+        assertEquals("edit", requests.get(1).getParamValues().get("commitMsg"));
+        assertEquals("false", requests.get(1).getParamValues().get("setAsLatest"));
+        for (HttpRequest request : requests.subList(2, requests.size())) {
+            assertFalse(request.isMultipartForm());
+        }
     }
     
     @Test
