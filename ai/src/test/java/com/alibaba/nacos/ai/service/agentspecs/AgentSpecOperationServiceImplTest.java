@@ -35,6 +35,7 @@ import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpecMeta;
 import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpecSummary;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
+import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.plugin.ai.storage.AiResourceStorageRouter;
 import com.alibaba.nacos.plugin.ai.storage.model.StorageKey;
@@ -792,6 +793,49 @@ class AgentSpecOperationServiceImplTest {
             anyString(), anyString());
         verify(aiResourcePersistService, never()).updateMetaCas(anyString(), anyString(),
             anyString(), anyLong(), any());
+    }
+    
+    @Test
+    void testChangeOnlineStatusShouldRejectDraftVersionWithoutSideEffects() {
+        String namespaceId = "test-ns";
+        String agentSpecName = "my-agentspec";
+        String version = "v1";
+        
+        AiResource meta = new AiResource();
+        meta.setName(agentSpecName);
+        meta.setType("agentspec");
+        meta.setNamespaceId(namespaceId);
+        meta.setStatus("enable");
+        meta.setMetaVersion(1L);
+        meta.setVersionInfo("{\"editingVersion\":\"v1\",\"labels\":{},\"onlineCnt\":1}");
+        when(aiResourcePersistService.find(eq(namespaceId), eq(agentSpecName), anyString()))
+            .thenReturn(meta);
+        
+        AiResourceVersion v = new AiResourceVersion();
+        v.setVersion(version);
+        v.setStatus("draft");
+        when(aiResourceVersionPersistService.find(eq(namespaceId), eq(agentSpecName), anyString(),
+            eq(version)))
+            .thenReturn(v);
+        
+        NacosApiException onlineEx = assertThrows(NacosApiException.class,
+            () -> service.changeOnlineStatus(namespaceId, agentSpecName, "version", version,
+                true));
+        assertEquals(NacosException.INVALID_PARAM, onlineEx.getErrCode());
+        assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), onlineEx.getDetailErrCode());
+        
+        NacosApiException offlineEx = assertThrows(NacosApiException.class,
+            () -> service.changeOnlineStatus(namespaceId, agentSpecName, "version", version,
+                false));
+        assertEquals(NacosException.INVALID_PARAM, offlineEx.getErrCode());
+        assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), offlineEx.getDetailErrCode());
+        
+        verify(aiResourceVersionPersistService, never()).updateStatus(anyString(), anyString(),
+            anyString(), anyString(), anyString());
+        verify(aiResourcePersistService, never()).updateMetaCas(anyString(), anyString(),
+            anyString(), anyLong(), any());
+        verify(resourceIndexMaintenanceService, never()).schedule(anyString(), anyString(),
+            anyString());
     }
     
     @Test
