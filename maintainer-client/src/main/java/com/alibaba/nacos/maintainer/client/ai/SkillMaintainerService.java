@@ -416,28 +416,6 @@ public interface SkillMaintainerService {
         throws NacosException;
     
     /**
-     * Create a draft with an optional multipart transport hint.
-     * Implementations that do not support the hint keep their existing encoding.
-     *
-     * @param namespaceId namespace ID
-     * @param skillName skill name
-     * @param basedOnVersion optional source version
-     * @param targetVersion optional draft version
-     * @param skillCard full skill JSON, or null for a version fork
-     * @param commitMsg optional version commit message
-     * @param multipartForm request multipart text fields for a non-blank card
-     * @return created draft version
-     * @throws NacosException if the request fails
-     */
-    @Since("3.3.2")
-    default String createDraft(String namespaceId, String skillName, String basedOnVersion,
-        String targetVersion, String skillCard, String commitMsg, boolean multipartForm)
-        throws NacosException {
-        return createDraft(namespaceId, skillName, basedOnVersion, targetVersion, skillCard,
-            commitMsg);
-    }
-    
-    /**
      * Update current draft content.
      *
      * @param namespaceId namespace ID
@@ -465,24 +443,6 @@ public interface SkillMaintainerService {
     @Since("3.2.1")
     boolean updateDraft(String namespaceId, String skillCard, Boolean setAsLatest, String commitMsg)
         throws NacosException;
-    
-    /**
-     * Update a draft with an optional multipart transport hint.
-     * Implementations that do not support the hint keep their existing encoding.
-     *
-     * @param namespaceId namespace ID
-     * @param skillCard full skill JSON
-     * @param setAsLatest whether to set the version as latest
-     * @param commitMsg optional version commit message
-     * @param multipartForm request multipart text fields for a non-blank card
-     * @return true on success
-     * @throws NacosException if the request fails
-     */
-    @Since("3.3.2")
-    default boolean updateDraft(String namespaceId, String skillCard, Boolean setAsLatest,
-        String commitMsg, boolean multipartForm) throws NacosException {
-        return updateDraft(namespaceId, skillCard, setAsLatest, commitMsg);
-    }
     
     /**
      * Delete current draft version.

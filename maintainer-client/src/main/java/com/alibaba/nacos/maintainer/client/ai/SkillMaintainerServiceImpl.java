@@ -226,14 +226,6 @@ public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
         String targetVersion,
         String skillCard, String commitMsg)
         throws NacosException {
-        return createDraft(namespaceId, skillName, basedOnVersion, targetVersion, skillCard,
-            commitMsg, false);
-    }
-    
-    @Override
-    public String createDraft(String namespaceId, String skillName, String basedOnVersion,
-        String targetVersion, String skillCard, String commitMsg, boolean multipartForm)
-        throws NacosException {
         namespaceId = resolveNamespace(namespaceId);
         Map<String, String> params = new HashMap<>(8);
         params.put("namespaceId", namespaceId);
@@ -247,7 +239,7 @@ public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
                 .setHttpMethod(HttpMethod.POST)
                 .setPath(Constants.AdminApiPath.AI_SKILL_ADMIN_PATH + "/draft")
                 .setParamValue(params)
-                .setMultipartForm(multipartForm && StringUtils.isNotBlank(skillCard)).build();
+                .setMultipartForm(StringUtils.isNotBlank(skillCard)).build();
         HttpRestResult<String> restResult = executeSyncHttpRequest(httpRequest);
         Result<String> result =
             JsonUtils.toObj(restResult.getData(), new NacosTypeReference<Result<String>>() {
@@ -259,12 +251,6 @@ public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
     public boolean updateDraft(String namespaceId, String skillCard, Boolean setAsLatest,
         String commitMsg)
         throws NacosException {
-        return updateDraft(namespaceId, skillCard, setAsLatest, commitMsg, false);
-    }
-    
-    @Override
-    public boolean updateDraft(String namespaceId, String skillCard, Boolean setAsLatest,
-        String commitMsg, boolean multipartForm) throws NacosException {
         namespaceId = resolveNamespace(namespaceId);
         Map<String, String> params = new HashMap<>(8);
         params.put("namespaceId", namespaceId);
@@ -277,7 +263,7 @@ public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
             .setHttpMethod(HttpMethod.PUT)
             .setPath(Constants.AdminApiPath.AI_SKILL_ADMIN_PATH + "/draft")
             .setParamValue(params)
-            .setMultipartForm(multipartForm && StringUtils.isNotBlank(skillCard)).build();
+            .setMultipartForm(StringUtils.isNotBlank(skillCard)).build();
         HttpRestResult<String> restResult = executeSyncHttpRequest(httpRequest);
         Result<String> result =
             JsonUtils.toObj(restResult.getData(), new NacosTypeReference<Result<String>>() {

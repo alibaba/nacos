@@ -182,11 +182,6 @@ Beta 发布不提交或清空尚未发送的正式发布说明。
 - 远端操作应优先使用 Maintainer SDK 或 Admin API 契约，而不是依赖私有服务端内部实现；
 - 文件导入导出等大 payload 工作流必须保持和对应 UI 工作流一致的鉴权和大小限制。
 
-独立部署的 Console 收到 multipart 格式的 Skill 草稿 POST 或 PUT 请求且 `skillCard`
-非空白时，通过 Maintainer SDK 使用 multipart 文本字段转发，避免对草稿内容进行百分号编码。
-出站请求生成新的 boundary，沿用现有鉴权流程。URL 编码表单、仅基于版本创建的草稿和
-ZIP 上传保持原有传输方式。
-
 远端 member lookup 是 Console 进程自己的运维视图，它本身不会改变 Nacos Server 集群成员关系。
 
 ## 8. 安全边界

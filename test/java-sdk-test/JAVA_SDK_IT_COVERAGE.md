@@ -609,4 +609,6 @@ Maintainer/migration suites remain the HTTP and historical regression surfaces.
 
 `AiTransportResourceMatrixJavaSdkITCase#shouldDownloadSkillPublishedFromMultipartDraft`
 
-Publish a Skill after a multipart draft update and verify the Java client reads the updated Unicode content from the versioned ZIP. Existing URL-encoded fixtures remain in the transport matrix.
+Use the existing Skill draft methods to create, update and publish a Skill.
+Verify that the Java client reads the updated Unicode content from the
+versioned ZIP.

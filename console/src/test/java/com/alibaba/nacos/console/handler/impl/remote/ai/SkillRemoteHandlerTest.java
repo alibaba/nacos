@@ -45,10 +45,6 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
-import org.springframework.mock.web.MockHttpServletRequest;
-import org.springframework.web.context.request.RequestAttributes;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.List;
 
@@ -259,7 +255,7 @@ class SkillRemoteHandlerTest {
         form.setBasedOnVersion("v1");
         form.prepareCreateDraftRequest();
         when(skillMaintainerService.createDraft(eq(NAMESPACE_ID), eq(SKILL_NAME), eq("v1"),
-            isNull(), isNull(), isNull(), eq(false))).thenReturn("v2");
+            isNull(), isNull(), isNull())).thenReturn("v2");
         
         String result = skillRemoteHandler.createDraft(form);
         
@@ -274,51 +270,12 @@ class SkillRemoteHandlerTest {
         form.setSetAsLatest(true);
         when(skillMaintainerService.updateDraft(eq(NAMESPACE_ID), eq("{\"name\":\"test\"}"),
             eq(true),
-            isNull(), eq(false))).thenReturn(true);
+            (String) isNull())).thenReturn(true);
         
         skillRemoteHandler.updateDraft(form);
         
         verify(skillMaintainerService).updateDraft(NAMESPACE_ID, "{\"name\":\"test\"}", true,
-            null, false);
-    }
-    
-    @Test
-    void testMultipartDraftForwarding() throws NacosException {
-        RequestAttributes previous = RequestContextHolder.getRequestAttributes();
-        MockHttpServletRequest request = new MockHttpServletRequest();
-        request.setContentType("multipart/form-data; boundary=BrowserBoundary");
-        RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
-        try {
-            String card = "{\"name\":\"test-skill\"}";
-            SkillDraftCreateForm create = new SkillDraftCreateForm();
-            create.setNamespaceId(NAMESPACE_ID);
-            create.setSkillName(SKILL_NAME);
-            create.setSkillCard(card);
-            create.setCommitMsg("create");
-            skillRemoteHandler.createDraft(create);
-            verify(skillMaintainerService).createDraft(NAMESPACE_ID, SKILL_NAME, null, null,
-                card, "create", true);
-            
-            SkillUpdateForm update = new SkillUpdateForm();
-            update.setNamespaceId(NAMESPACE_ID);
-            update.setSkillCard(card);
-            update.setCommitMsg("edit");
-            update.setSetAsLatest(false);
-            skillRemoteHandler.updateDraft(update);
-            verify(skillMaintainerService).updateDraft(NAMESPACE_ID, card, false, "edit", true);
-            
-            create.setSkillCard(null);
-            create.setBasedOnVersion("v1");
-            skillRemoteHandler.createDraft(create);
-            verify(skillMaintainerService).createDraft(NAMESPACE_ID, SKILL_NAME, "v1", null,
-                null, "create", false);
-            
-            request.setContentType("application/x-www-form-urlencoded");
-            skillRemoteHandler.updateDraft(update);
-            verify(skillMaintainerService).updateDraft(NAMESPACE_ID, card, false, "edit", false);
-        } finally {
-            RequestContextHolder.setRequestAttributes(previous);
-        }
+            (String) null);
     }
     
     @Test

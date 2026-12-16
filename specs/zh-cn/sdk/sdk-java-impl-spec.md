@@ -402,9 +402,11 @@ boolean publishConfig(String dataId, String groupName, String namespaceId,
 - `agentSpec()`：AgentSpec 管理；
 - `pipeline()`：Pipeline 管理。
 
-Skill 委托的 `createDraft` 和 `updateDraft` 支持按次选择 multipart。启用该选项且草稿内容
-非空白时，Java 实现将所有草稿参数作为 UTF-8 文本字段放在请求体中。原有重载继续使用
-URL 编码。该选项不影响其他调用，也不改变 Admin API 的字段名、鉴权或大小限制。
+当 `skillCard` 非空白时，Java Maintainer SDK 使用 `multipart/form-data` 发送 Skill
+的 `createDraft` 和 `updateDraft` 请求，所有草稿参数均作为 UTF-8 文本字段写入请求体。
+直接调用 SDK 和通过远程 Console 调用时，编码均由 SDK 内部选择。未提供 `skillCard`
+或其值为空白时（包括仅基于已有版本创建草稿），沿用 URL 编码。ZIP 上传和其他操作
+保持原有编码方式。
 
 Agent 管理委托为 `agent()`，返回 `AgentMaintainerService`，并与 Agent Admin HTTP
 API 一一映射。实例不绑定 namespace；各操作提供显式 namespace 形式，以及使用默认

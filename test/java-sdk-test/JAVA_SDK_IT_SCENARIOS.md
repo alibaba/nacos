@@ -490,4 +490,6 @@ This local helper surface does not add a service interface to the registry denom
 
 `AiTransportResourceMatrixJavaSdkITCase#shouldDownloadSkillPublishedFromMultipartDraft`
 
-Publish a Skill after a multipart draft update and verify the Java client reads the updated Unicode content from the versioned ZIP. Existing URL-encoded fixtures remain in the transport matrix.
+Use the existing Skill draft methods to create, update and publish a Skill.
+Verify that the Java client reads the updated Unicode content from the
+versioned ZIP.

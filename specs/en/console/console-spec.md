@@ -225,12 +225,6 @@ Rules:
 - file import/export and other large payload workflows must keep the same
   authorization and size limits as the corresponding UI workflow.
 
-When a remote Console receives a multipart Skill draft POST or PUT with a
-non-blank `skillCard`, it requests multipart text fields from the Maintainer
-SDK. This avoids percent-encoding the card on the second hop. The outgoing
-request has its own boundary and uses the normal authorization flow. URL-encoded
-forms, version-only forks and ZIP uploads keep their existing transport.
-
 Remote member lookup is an operational view for the console process. It does
 not change Nacos Server cluster membership by itself.
 

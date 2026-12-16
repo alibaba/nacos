@@ -297,7 +297,7 @@ class AiMaintainerServiceMaintainerSdkITCase extends MaintainerSdkBaseITCase {
         String original = skill.getSkillMd() + "中".repeat(300_000) + " + & % =\n";
         skill.setSkillMd(original);
         assertEquals(VERSION, maintainer.skill().createDraft(NAMESPACE_ID, name, null,
-                VERSION, JacksonUtils.toJson(skill), "创建 + &", true));
+                VERSION, JacksonUtils.toJson(skill), "创建 + &"));
         addCleanup(() -> maintainer.skill().deleteSkill(NAMESPACE_ID, name));
         assertEquals(original, maintainer.skill().getSkillVersionDetail(NAMESPACE_ID, name,
                 VERSION).getSkillMd());
@@ -305,7 +305,7 @@ class AiMaintainerServiceMaintainerSdkITCase extends MaintainerSdkBaseITCase {
         String updated = original + "更新草稿\n";
         skill.setSkillMd(updated);
         assertTrue(maintainer.skill().updateDraft(NAMESPACE_ID, JacksonUtils.toJson(skill),
-                false, "编辑 %", true));
+                false, "编辑 %"));
         assertEquals(updated, maintainer.skill().getSkillVersionDetail(NAMESPACE_ID, name,
                 VERSION).getSkillMd());
     }

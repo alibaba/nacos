@@ -173,8 +173,7 @@ Status follows the existing Covered/Partial/Pending legend; existing surface cou
 
 `AiMaintainerServiceMaintainerSdkITCase#shouldRoundTripMultipartSkillDraft`
 
-Create and update a Skill draft containing 300,000 Chinese characters as
-multipart text fields. The card fits in 2 MiB but its URL-encoded form exceeds
-that limit. Read the same version after each write and compare Unicode,
-punctuation and line breaks. The existing lifecycle case retains URL-encoded
-coverage.
+Call the existing `createDraft` and `updateDraft` methods with a Skill card
+containing 300,000 Chinese characters. The card fits in 2 MiB but its
+URL-encoded form exceeds that limit. Read the same version after each
+write and compare Unicode, punctuation and line breaks.

@@ -112,10 +112,10 @@ class AiTransportResourceMatrixJavaSdkITCase extends JavaSdkBaseITCase {
         String name = randomServiceName("multipart-skill");
         String card = skillCard(name, AgentTransportMode.HTTP);
         maintainer.skill().createDraft(Constants.DEFAULT_NAMESPACE_ID, name, null, VERSION,
-                card, "create", true);
+                card, "create");
         addCleanup(() -> maintainer.skill().deleteSkill(Constants.DEFAULT_NAMESPACE_ID, name));
         String updated = card.replace("Skill transport matrix", "更新 + & %");
-        maintainer.skill().updateDraft(Constants.DEFAULT_NAMESPACE_ID, updated, true, "edit", true);
+        maintainer.skill().updateDraft(Constants.DEFAULT_NAMESPACE_ID, updated, true, "edit");
         maintainer.skill().forcePublish(Constants.DEFAULT_NAMESPACE_ID, name, VERSION, true);
         grantClientReadVisibility(Constants.DEFAULT_NAMESPACE_ID, "skill", name);
 
