@@ -26,10 +26,12 @@ import com.alibaba.nacos.common.http.param.Query;
 import com.alibaba.nacos.common.http.HttpClientConfig;
 import com.alibaba.nacos.common.http.HttpRestResult;
 import com.alibaba.nacos.common.http.client.NacosRestTemplate;
+import com.alibaba.nacos.common.utils.IoUtils;
 import com.alibaba.nacos.maintainer.client.address.DefaultServerListManager;
 import com.alibaba.nacos.maintainer.client.model.HttpRequest;
 import com.alibaba.nacos.maintainer.client.utils.ParamUtil;
 import com.alibaba.nacos.plugin.auth.api.RequestResource;
+import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -40,10 +42,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Field;
 import java.io.ByteArrayInputStream;
+import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -59,6 +64,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 public class ClientHttpProxyTest {
@@ -103,7 +109,7 @@ public class ClientHttpProxyTest {
     
     @ParameterizedTest
     @ValueSource(strings = {"POST", "PUT"})
-    void testMultipartTextFieldsStayInBody(String method) throws Exception {
+    void testMultipartBodyOmitsNullAndEmptyFields(String method) throws Exception {
         when(mockServerListManager.getCurrentServer()).thenReturn("http://127.0.0.1:8848");
         String card = "{\"description\":\"中文 + & %\"}";
         when(mockNacosRestTemplate.exchange(anyString(), any(), any(), any(), any(), eq(method),
@@ -125,11 +131,79 @@ public class ClientHttpProxyTest {
                 result.setCode(200);
                 return result;
             });
+        Map<String, String> fields = new HashMap<>();
+        fields.put("skillCard", card);
+        fields.put("commitMsg", "");
+        fields.put("basedOnVersion", null);
         HttpRequest request = new HttpRequest.Builder().setHttpMethod(method).setPath("/draft")
             .addHeader(Collections.singletonMap("accessToken", "test-token"))
             .setMultipartForm(true)
-            .setParamValue(Collections.singletonMap("skillCard", card)).build();
+            .setParamValue(fields).build();
         assertEquals(200, clientHttpProxy.executeSyncHttpRequest(request).getCode());
+    }
+    
+    @Test
+    void testFileUploadTakesPrecedenceOverMultipartTextFields() throws Exception {
+        AtomicReference<String> query = new AtomicReference<>();
+        AtomicReference<String> body = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/upload", exchange -> {
+            try {
+                query.set(exchange.getRequestURI().getRawQuery());
+                body.set(
+                    IoUtils.toString(exchange.getRequestBody(), StandardCharsets.UTF_8.name()));
+                exchange.sendResponseHeaders(200, -1);
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
+        try {
+            when(mockServerListManager.getCurrentServer())
+                .thenReturn("http://127.0.0.1:" + server.getAddress().getPort());
+            HttpRequest request = new HttpRequest.Builder().setHttpMethod("POST").setPath("/upload")
+                .setParamValue(Collections.singletonMap("namespaceId", "dev"))
+                .setFileUpload("zip-data".getBytes(StandardCharsets.UTF_8), "skill.zip", "file")
+                .setMultipartForm(true).build();
+            
+            assertEquals(200, clientHttpProxy.executeSyncHttpRequest(request).getCode());
+            assertEquals("namespaceId=dev", query.get());
+            assertTrue(body.get().contains("name=\"file\"; filename=\"skill.zip\""));
+            assertTrue(body.get().contains("\r\n\r\nzip-data\r\n"));
+        } finally {
+            server.stop(0);
+        }
+    }
+    
+    @Test
+    void testGetIgnoresMultipartFlagAndKeepsQueryParameters() throws Exception {
+        when(mockServerListManager.getCurrentServer()).thenReturn("http://127.0.0.1:8848");
+        when(mockNacosRestTemplate.get(anyString(), any(), any(), any(), eq(String.class)))
+            .thenAnswer(call -> {
+                Query query = call.getArgument(3);
+                assertEquals("dev", query.getValue("namespaceId"));
+                HttpRestResult<String> result = new HttpRestResult<>();
+                result.setCode(200);
+                return result;
+            });
+        HttpRequest request = new HttpRequest.Builder().setHttpMethod("GET").setPath("/test")
+            .setParamValue(Collections.singletonMap("namespaceId", "dev"))
+            .setMultipartForm(true).build();
+        
+        assertEquals(200, clientHttpProxy.executeSyncHttpRequest(request).getCode());
+    }
+    
+    @Test
+    void testInvalidMultipartFieldNameIsRejectedBeforeSending() {
+        String server = "http://127.0.0.1:8848";
+        when(mockServerListManager.getCurrentServer()).thenReturn(server);
+        when(mockServerListManager.genNextServer()).thenReturn(server);
+        HttpRequest request = new HttpRequest.Builder().setHttpMethod("POST").setPath("/draft")
+            .setParamValue(Collections.singletonMap("bad\r\nname", "value"))
+            .setMultipartForm(true).build();
+        
+        assertThrows(NacosException.class, () -> clientHttpProxy.executeSyncHttpRequest(request));
+        verifyNoInteractions(mockNacosRestTemplate);
     }
     
     @Test
