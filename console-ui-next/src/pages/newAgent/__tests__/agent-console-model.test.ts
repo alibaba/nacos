@@ -342,16 +342,39 @@ describe('Agent Console editor model', () => {
       nativeDescriptor: { capabilities: { streaming: true } },
       endpointSourceOrder: ['RUNTIME', 'DECLARED'],
     });
+
+    const octalVsDecimalCustom: AgentCallInterface = {
+      protocol: 'ag-ui',
+      descriptorMediaType: 'application/json',
+      nativeDescriptor: { url: 'https://010.0.0.1/run' },
+      endpointSourceOrder: ['DECLARED', 'RUNTIME'],
+      endpointSets: [{
+        source: 'DECLARED',
+        endpoints: [{ uri: 'https://8.0.0.1:443/run', transport: 'HTTP+SSE' }],
+      }],
+    };
+    const octalEditors = callInterfacesToProtocolEditors([octalVsDecimalCustom]);
+    expect(octalEditors[0].protocolEditorKind).toBe('custom');
+    expect(callInterfacesToEditorValues([octalVsDecimalCustom]).protocolEditorKind).toBe('custom');
+    expect(parseInterface(buildDraftUpdateData('public', values({
+      changeDescription: 'Description-only save with ambiguous numeric host',
+    }), octalEditors))).toEqual(octalVsDecimalCustom);
   });
 
-  it('round-trips escaped paths and queries in AG-UI run URLs', () => {
-    const escapedUrl = 'https://agents.example.com/support/my%20agent?team=core&redirect=a%2Fb';
-    expect(validateAgUiRunUrl(`  ${escapedUrl}  `)).toBe(escapedUrl);
-    const callInterface = parseInterface(buildDraftCreateData('public', values({
-      protocolEditorKind: 'ag-ui',
-      agUiUrl: escapedUrl,
-    }), true, 'direct'));
-    expect(callInterface.nativeDescriptor).toEqual({ url: escapedUrl });
+  it('round-trips escaped paths, array queries, and bracketed IPv6 hosts in AG-UI run URLs', () => {
+    for (const validUrl of [
+      'https://agents.example.com/support/my%20agent?team=core&redirect=a%2Fb',
+      'https://agents.example.com/team%5B1%5D/run',
+      'https://agents.example.com/run?arr[]=1',
+      'https://[::1]:8443/run?arr[]=1',
+    ]) {
+      expect(validateAgUiRunUrl(`  ${validUrl}  `)).toBe(validUrl);
+      const callInterface = parseInterface(buildDraftCreateData('public', values({
+        protocolEditorKind: 'ag-ui',
+        agUiUrl: validUrl,
+      }), true, 'direct'));
+      expect(callInterface.nativeDescriptor).toEqual({ url: validUrl });
+    }
   });
 
   it.each([
@@ -362,6 +385,11 @@ describe('Agent Console editor model', () => {
     ['https://agents.example.com:0/run', 'Invalid Endpoint URI'],
     ['https://agents.example.com:65536/run', 'Invalid Endpoint URI'],
     ['https://agents.example.com:/run', 'Invalid Endpoint URI'],
+    ['https://agent_svc.example.com/run', 'Invalid Endpoint URI'],
+    ['https://-agent.example.com/run', 'Invalid Endpoint URI'],
+    ['https://agent-.example.com/run', 'Invalid Endpoint URI'],
+    ['https://a..b.example.com/run', 'Invalid Endpoint URI'],
+    ['https://agents.example.com/team[1]/run', 'Invalid Endpoint URI'],
     ['ws://agents.example.com/support/run', 'Invalid AG-UI run URL'],
     ['https://user:pass@agents.example.com/support/run', 'Invalid Endpoint URI'],
     ['https://agents.example.com/support/run#fragment', 'Invalid Endpoint URI'],

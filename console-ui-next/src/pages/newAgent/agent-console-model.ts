@@ -144,10 +144,174 @@ function validateTransport(value: string): string {
 
 const MAX_ENDPOINT_URI_LENGTH = 2048;
 
+function isIpv4Candidate(host: string): boolean {
+  let dots = 0;
+  for (let i = 0; i < host.length; i += 1) {
+    const ch = host[i];
+    if (ch === '.') {
+      dots += 1;
+    } else if (ch < '0' || ch > '9') {
+      return false;
+    }
+  }
+  return dots === 3;
+}
+
+function normalizeIpv4(host: string, originalUri: string): string {
+  const octets = host.split('.');
+  if (octets.length !== 4) {
+    throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+  }
+  const normalized: number[] = [];
+  for (const octet of octets) {
+    if (!octet || octet.length > 3 || !/^[0-9]+$/.test(octet)) {
+      throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+    }
+    const value = Number(octet);
+    if (value > 255) {
+      throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+    }
+    normalized.push(value);
+  }
+  return normalized.join('.');
+}
+
+function parseIpv6Section(section: string, originalUri: string): number[] {
+  const words: number[] = [];
+  if (!section) {
+    return words;
+  }
+  const parts = section.split(':');
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i];
+    if (!part) {
+      throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+    }
+    if (part.includes('.')) {
+      if (i !== parts.length - 1) {
+        throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+      }
+      const octets = normalizeIpv4(part, originalUri).split('.').map(Number);
+      words.push((octets[0] << 8) | octets[1]);
+      words.push((octets[2] << 8) | octets[3]);
+    } else {
+      if (part.length > 4 || !/^[0-9a-fA-F]+$/.test(part)) {
+        throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+      }
+      words.push(parseInt(part, 16));
+    }
+  }
+  return words;
+}
+
+function normalizeIpv6(host: string, originalUri: string): string {
+  if (host.includes('%')) {
+    throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+  }
+  const doubleColon = host.indexOf('::');
+  if (doubleColon >= 0 && doubleColon !== host.lastIndexOf('::')) {
+    throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+  }
+  let words: number[];
+  if (doubleColon >= 0) {
+    const left = parseIpv6Section(host.slice(0, doubleColon), originalUri);
+    const right = parseIpv6Section(host.slice(doubleColon + 2), originalUri);
+    const zeroCount = 8 - left.length - right.length;
+    if (zeroCount < 1) {
+      throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+    }
+    words = [...left, ...Array<number>(zeroCount).fill(0), ...right];
+  } else {
+    words = parseIpv6Section(host, originalUri);
+    if (words.length !== 8) {
+      throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+    }
+  }
+  let bestStart = -1;
+  let bestLength = 0;
+  for (let i = 0; i < words.length;) {
+    if (words[i] !== 0) {
+      i += 1;
+      continue;
+    }
+    let end = i;
+    while (end < words.length && words[end] === 0) {
+      end += 1;
+    }
+    const length = end - i;
+    if (length >= 2 && length > bestLength) {
+      bestStart = i;
+      bestLength = length;
+    }
+    i = end;
+  }
+  const hexWords = words.map((word) => word.toString(16));
+  if (bestStart < 0) {
+    return hexWords.join(':');
+  }
+  const prefix = hexWords.slice(0, bestStart).join(':');
+  const suffix = hexWords.slice(bestStart + bestLength).join(':');
+  return `${prefix}::${suffix}`;
+}
+
+function validateStd3Hostname(asciiHost: string, originalUri: string): string {
+  if (!asciiHost || asciiHost === '.') {
+    throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+  }
+  const body = asciiHost.endsWith('.') ? asciiHost.slice(0, -1) : asciiHost;
+  if (!body) {
+    throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+  }
+  const labels = body.split('.');
+  for (const label of labels) {
+    if (!label || label.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label)) {
+      throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+    }
+  }
+  return asciiHost.toLowerCase();
+}
+
+function normalizeNonIpv6Host(host: string, originalUri: string): string {
+  if (!host) {
+    throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+  }
+  if (isIpv4Candidate(host)) {
+    return normalizeIpv4(host, originalUri);
+  }
+  if (!/[^\x20-\x7e]/.test(host)) {
+    return validateStd3Hostname(host, originalUri);
+  }
+  // Reject non-LDH ASCII characters before IDN conversion so underscores or invalid punctuation never slip through.
+  for (const ch of host) {
+    const code = ch.charCodeAt(0);
+    if (code <= 0x7f && !/^[a-zA-Z0-9.-]$/.test(ch)) {
+      throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+    }
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(`http://${host}`);
+  } catch {
+    throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+  }
+  if (!parsed.hostname) {
+    throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+  }
+  return validateStd3Hostname(parsed.hostname, originalUri);
+}
+
+function isAmbiguousNumericHost(rawHost: string): boolean {
+  if (isIpv4Candidate(rawHost)) {
+    return rawHost.split('.').some((octet) => octet.length > 1 && octet.startsWith('0'));
+  }
+  return /^[0-9]+(?:\.[0-9]+)*$/.test(rawHost) || /^0x[0-9a-f]+(?:\.|$)/i.test(rawHost);
+}
+
 function parseEndpointUri(uri: string): {
   canonicalUri: string;
   host: string;
   port: string;
+  rawHost: string;
   scheme: string;
 } {
   if (!uri || [...uri].length > MAX_ENDPOINT_URI_LENGTH) {
@@ -167,16 +331,23 @@ function parseEndpointUri(uri: string): {
   const scheme = match[1].toLowerCase();
   const rawAuthority = match[2];
   const rawSuffix = match[3];
-  if (!rawAuthority || rawAuthority.includes('@') || /%(?![0-9a-fA-F]{2})/.test(rawSuffix)) {
+  const queryStart = rawSuffix.indexOf('?');
+  const rawPath = queryStart >= 0 ? rawSuffix.slice(0, queryStart) : rawSuffix;
+  if (!rawAuthority || rawAuthority.includes('@') || /%(?![0-9a-fA-F]{2})/.test(rawSuffix)
+      || rawPath.includes('[') || rawPath.includes(']')) {
     throw new Error(`Invalid Endpoint URI: ${uri}`);
   }
 
+  let rawHost: string;
+  let ipv6 = false;
   let explicitPort: string | undefined;
   if (rawAuthority.startsWith('[')) {
     const closing = rawAuthority.indexOf(']');
     if (closing <= 1) {
       throw new Error(`Invalid Endpoint URI: ${uri}`);
     }
+    ipv6 = true;
+    rawHost = rawAuthority.slice(1, closing);
     const suffix = rawAuthority.slice(closing + 1);
     if (suffix) {
       if (!/^:[0-9]+$/.test(suffix)) {
@@ -190,11 +361,14 @@ function parseEndpointUri(uri: string): {
       if (colon === 0 || colon !== rawAuthority.lastIndexOf(':') || colon === rawAuthority.length - 1) {
         throw new Error(`Invalid Endpoint URI: ${uri}`);
       }
+      rawHost = rawAuthority.slice(0, colon);
       const rawPort = rawAuthority.slice(colon + 1);
       if (!/^[0-9]+$/.test(rawPort)) {
         throw new Error(`Invalid Endpoint URI: ${uri}`);
       }
       explicitPort = rawPort;
+    } else {
+      rawHost = rawAuthority;
     }
   }
 
@@ -213,21 +387,13 @@ function parseEndpointUri(uri: string): {
     throw new Error(`Invalid Endpoint URI: ${uri}`);
   }
 
-  let parsed: URL;
-  try {
-    parsed = new URL(uri);
-  } catch {
-    throw new Error(`Invalid Endpoint URI: ${uri}`);
-  }
-  if (!parsed.hostname || parsed.username || parsed.password || parsed.hash) {
-    throw new Error(`Invalid Endpoint URI: ${uri}`);
-  }
-  const host = parsed.hostname.toLowerCase();
-  const canonicalUri = `${scheme}://${host}:${port}${rawSuffix}`;
+  const host = ipv6 ? normalizeIpv6(rawHost, uri) : normalizeNonIpv6Host(rawHost, uri);
+  const formattedHost = ipv6 ? `[${host}]` : host;
+  const canonicalUri = `${scheme}://${formattedHost}:${port}${rawSuffix}`;
   if ([...canonicalUri].length > MAX_ENDPOINT_URI_LENGTH) {
     throw new Error(`Invalid Endpoint URI: ${uri}`);
   }
-  return { canonicalUri, host, port, scheme };
+  return { canonicalUri, host, port, rawHost, scheme };
 }
 
 function endpointKey(uri: string, transport: string): string {
@@ -857,8 +1023,14 @@ function canRoundTripAgUiPreset(callInterface: AgentCallInterface): boolean {
     return true;
   }
   try {
-    return parseEndpointUri(endpoint.uri).canonicalUri
-      === parseEndpointUri(validDescriptorUrl).canonicalUri;
+    const parsedEndpoint = parseEndpointUri(endpoint.uri);
+    const parsedDescriptor = parseEndpointUri(validDescriptorUrl);
+    if (parsedEndpoint.rawHost !== parsedDescriptor.rawHost
+        && (isAmbiguousNumericHost(parsedEndpoint.rawHost)
+          || isAmbiguousNumericHost(parsedDescriptor.rawHost))) {
+      return false;
+    }
+    return parsedEndpoint.canonicalUri === parsedDescriptor.canonicalUri;
   } catch {
     return false;
   }

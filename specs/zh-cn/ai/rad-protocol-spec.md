@@ -818,7 +818,7 @@ Discover 过滤条件中使用 `{ "protocols": ["ag-ui"], "transports": ["HTTP+S
 ```ts
 import { HttpAgent } from "@ag-ui/client";
 
-const endpoint = result.callInterfaces[0].endpointSets
+const endpoint = result.callInterfaces[0]?.endpointSets
   ?.find((set) => set.endpoints.length > 0)
   ?.endpoints[0];
 if (!endpoint) {
