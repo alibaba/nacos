@@ -76,19 +76,44 @@ Check if nacos-cli is installed:
 which nacos-cli
 ```
 
-If not found, install it using the official installer script:
+If not found, install it using the official installer script. Do not pipe the remote script directly into a shell. Download it to a local temporary file, let the user inspect the script, and run it only after the user explicitly confirms:
 
 **Linux / macOS:**
 
 ```bash
-curl -fsSL https://nacos.io/nacos-installer.sh | sudo bash -s -- --cli
+# 1. Download the installer script to a local temporary file
+curl -fsSL https://nacos.io/nacos-installer.sh -o /tmp/nacos-installer.sh
+
+# 2. Let the user inspect the script before it is executed, e.g.:
+less /tmp/nacos-installer.sh
+
+# 3. If the official Nacos source publishes a checksum for the installer script, verify it, e.g.:
+sha256sum /tmp/nacos-installer.sh  # on macOS: shasum -a 256 /tmp/nacos-installer.sh
+
+# 4. After the user explicitly confirms, run the reviewed script to install nacos-cli only
+bash /tmp/nacos-installer.sh --cli
 ```
 
 **Windows (PowerShell):**
 
 ```powershell
-iwr -UseBasicParsing https://nacos.io/nacos-installer.ps1 -OutFile $env:TEMP\nacos-installer.ps1; & $env:TEMP\nacos-installer.ps1 -cli; Remove-Item $env:TEMP\nacos-installer.ps1
+# 1. Download the installer script to a local temporary file
+iwr -UseBasicParsing https://nacos.io/nacos-installer.ps1 -OutFile $env:TEMP\nacos-installer.ps1
+
+# 2. Let the user inspect the script before it is executed, e.g.:
+Get-Content $env:TEMP\nacos-installer.ps1
+
+# 3. If the official Nacos source publishes a checksum for the installer script, verify it, e.g.:
+Get-FileHash $env:TEMP\nacos-installer.ps1 -Algorithm SHA256
+
+# 4. After the user explicitly confirms, run the reviewed script to install nacos-cli only
+& $env:TEMP\nacos-installer.ps1 -cli
+Remove-Item $env:TEMP\nacos-installer.ps1
 ```
+
+When guiding the user through these steps, stop after downloading the script and wait for the user to review it and explicitly confirm before executing it. Do not run the script automatically, and avoid elevated privileges (`sudo` or an Administrator shell) unless the user confirms they are necessary; the installer installs under the user's home directory by default.
+
+Installer script checksums and nacos-cli release artifact checksums are different: the `checksums.txt` attached to `nacos-cli` GitHub releases covers the CLI release archives, not the installer scripts. Do not use CLI release checksums to verify `nacos-installer.sh` or `nacos-installer.ps1`; only verify an installer script against a checksum published by the official Nacos source, when available.
 
 ### Step 2: Resolve Configuration (Profile)
 
