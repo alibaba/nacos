@@ -38,6 +38,7 @@ import {
   runtimeCacheKey,
   runtimeEndpointStatus,
   updateA2aAgentCardEndpoints,
+  validateAgUiRunUrl,
 } from '../agent-console-model';
 
 const CALL_INTERFACES: AgentCallInterface[] = [
@@ -64,6 +65,7 @@ function values(overrides: Partial<AgentEditorValues> = {}): AgentEditorValues {
     extensions: '{"region":"cn-hangzhou"}',
     status: 'enable',
     protocolEditorKind: 'raw',
+    agUiUrl: '',
     agentCard: '{}',
     customProtocol: 'custom',
     customProtocolVersion: '1.0.0',
@@ -214,6 +216,190 @@ describe('Agent Console editor model', () => {
     });
   });
 
+  it('builds and reopens an AG-UI preset with the complete run URL', () => {
+    const runUrl = 'https://agents.example.com/support/run';
+    const callInterface = parseInterface(buildDraftCreateData('public', values({
+      protocolEditorKind: 'ag-ui',
+      agUiUrl: `  ${runUrl}  `,
+      endpointSourceMode: 'declared-runtime',
+    }), true, 'direct'));
+
+    expect(callInterface).toEqual({
+      protocol: 'ag-ui',
+      descriptorMediaType: 'application/json',
+      nativeDescriptor: { url: runUrl },
+      endpointSourceOrder: ['DECLARED', 'RUNTIME'],
+      endpointSets: [{
+        source: 'DECLARED',
+        endpoints: [{ uri: runUrl, transport: 'HTTP+SSE' }],
+      }],
+    });
+
+    const editors = callInterfacesToProtocolEditors([callInterface]);
+    expect(editors).toHaveLength(1);
+    expect(editors[0]).toMatchObject({ protocolEditorKind: 'ag-ui', agUiUrl: runUrl });
+    expect(callInterfacesToEditorValues([callInterface])).toMatchObject({
+      protocolEditorKind: 'ag-ui',
+      agUiUrl: runUrl,
+    });
+    const rebuilt = parseInterface(buildDraftUpdateData('public', values(), editors));
+    expect(rebuilt).toEqual(callInterface);
+
+    const serverCanonicalized: AgentCallInterface = {
+      ...callInterface,
+      protocolVersion: null,
+      endpointSets: [{
+        source: 'DECLARED',
+        sourceRevision: null,
+        lastUpdatedTime: null,
+        endpoints: [{
+          uri: 'https://agents.example.com:443/support/run',
+          transport: 'HTTP+SSE',
+          priority: 0,
+          weight: 1,
+          healthy: true,
+          enabled: true,
+          metadata: null,
+          bindings: null,
+        }],
+      }],
+    };
+    expect(callInterfacesToProtocolEditors([serverCanonicalized])[0]).toMatchObject({
+      protocolEditorKind: 'ag-ui',
+      agUiUrl: runUrl,
+    });
+    expect(callInterfacesToEditorValues([serverCanonicalized])).toMatchObject({
+      protocolEditorKind: 'ag-ui',
+      agUiUrl: runUrl,
+    });
+  });
+
+  it('keeps custom ag-ui drafts in custom mode and preserves data on a description-only save', () => {
+    const customAgUi: AgentCallInterface = {
+      protocol: 'ag-ui',
+      protocolVersion: '2025-01',
+      descriptorMediaType: 'application/json',
+      nativeDescriptor: {
+        url: 'https://agents.example.com/support/run',
+        capabilities: { streaming: true },
+      },
+      endpointSourceOrder: ['DECLARED', 'RUNTIME'],
+      endpointSets: [{
+        source: 'DECLARED',
+        endpoints: [
+          { uri: 'https://agents.example.com/support/run', transport: 'HTTP+SSE' },
+          { uri: 'https://backup.example.com/support/run', transport: 'HTTP+SSE' },
+        ],
+      }],
+    };
+    const editors = callInterfacesToProtocolEditors([customAgUi]);
+    expect(editors[0]).toMatchObject({
+      protocolEditorKind: 'custom',
+      customProtocol: 'ag-ui',
+      customProtocolVersion: '2025-01',
+    });
+    expect(callInterfacesToEditorValues([customAgUi])).toMatchObject({
+      protocolEditorKind: 'custom',
+      customProtocol: 'ag-ui',
+      customProtocolVersion: '2025-01',
+    });
+
+    const rebuilt = parseInterface(buildDraftUpdateData('public', values({
+      changeDescription: 'Updated draft description only',
+    }), editors));
+    expect(rebuilt).toEqual(customAgUi);
+
+    const upperCaseProtocol: AgentCallInterface = {
+      protocol: 'AG-UI',
+      descriptorMediaType: 'application/json',
+      nativeDescriptor: { url: 'https://agents.example.com/support/run' },
+      endpointSourceOrder: ['DECLARED', 'RUNTIME'],
+      endpointSets: [{
+        source: 'DECLARED',
+        endpoints: [{ uri: 'https://agents.example.com/support/run', transport: 'HTTP+SSE' }],
+      }],
+    };
+    expect(callInterfacesToProtocolEditors([upperCaseProtocol])[0].protocolEditorKind).toBe('custom');
+    expect(callInterfacesToEditorValues([upperCaseProtocol]).protocolEditorKind).toBe('custom');
+
+    const runtimeOnly: AgentCallInterface = {
+      protocol: 'ag-ui',
+      descriptorMediaType: 'application/json',
+      nativeDescriptor: { capabilities: { streaming: true } },
+      endpointSourceOrder: ['RUNTIME', 'DECLARED'],
+      endpointSets: [{
+        source: 'RUNTIME',
+        endpoints: [{ uri: 'https://runtime.example.com/support/run', transport: 'HTTP+SSE' }],
+      }],
+    };
+    const runtimeEditors = callInterfacesToProtocolEditors([runtimeOnly]);
+    expect(runtimeEditors[0].protocolEditorKind).toBe('custom');
+    expect(callInterfacesToEditorValues([runtimeOnly]).protocolEditorKind).toBe('custom');
+    expect(parseInterface(buildDraftUpdateData('public', values({
+      changeDescription: 'Save runtime-only draft metadata',
+    }), runtimeEditors))).toMatchObject({
+      protocol: 'ag-ui',
+      nativeDescriptor: { capabilities: { streaming: true } },
+      endpointSourceOrder: ['RUNTIME', 'DECLARED'],
+    });
+
+    const octalVsDecimalCustom: AgentCallInterface = {
+      protocol: 'ag-ui',
+      descriptorMediaType: 'application/json',
+      nativeDescriptor: { url: 'https://010.0.0.1/run' },
+      endpointSourceOrder: ['DECLARED', 'RUNTIME'],
+      endpointSets: [{
+        source: 'DECLARED',
+        endpoints: [{ uri: 'https://8.0.0.1:443/run', transport: 'HTTP+SSE' }],
+      }],
+    };
+    const octalEditors = callInterfacesToProtocolEditors([octalVsDecimalCustom]);
+    expect(octalEditors[0].protocolEditorKind).toBe('custom');
+    expect(callInterfacesToEditorValues([octalVsDecimalCustom]).protocolEditorKind).toBe('custom');
+    expect(parseInterface(buildDraftUpdateData('public', values({
+      changeDescription: 'Description-only save with ambiguous numeric host',
+    }), octalEditors))).toEqual(octalVsDecimalCustom);
+  });
+
+  it('round-trips escaped paths, array queries, and bracketed IPv6 hosts in AG-UI run URLs', () => {
+    for (const validUrl of [
+      'https://agents.example.com/support/my%20agent?team=core&redirect=a%2Fb',
+      'https://agents.example.com/team%5B1%5D/run',
+      'https://agents.example.com/run?arr[]=1',
+      'https://[::1]:8443/run?arr[]=1',
+    ]) {
+      expect(validateAgUiRunUrl(`  ${validUrl}  `)).toBe(validUrl);
+      const callInterface = parseInterface(buildDraftCreateData('public', values({
+        protocolEditorKind: 'ag-ui',
+        agUiUrl: validUrl,
+      }), true, 'direct'));
+      expect(callInterface.nativeDescriptor).toEqual({ url: validUrl });
+    }
+  });
+
+  it.each([
+    ['', 'AG-UI run URL is required'],
+    ['/support/run', 'Invalid Endpoint URI'],
+    ['agents.example.com/support/run', 'Invalid Endpoint URI'],
+    ['https:agents.example.com/support/run', 'Invalid Endpoint URI'],
+    ['https://agents.example.com:0/run', 'Invalid Endpoint URI'],
+    ['https://agents.example.com:65536/run', 'Invalid Endpoint URI'],
+    ['https://agents.example.com:/run', 'Invalid Endpoint URI'],
+    ['https://agent_svc.example.com/run', 'Invalid Endpoint URI'],
+    ['https://-agent.example.com/run', 'Invalid Endpoint URI'],
+    ['https://agent-.example.com/run', 'Invalid Endpoint URI'],
+    ['https://a..b.example.com/run', 'Invalid Endpoint URI'],
+    ['https://agents.example.com/team[1]/run', 'Invalid Endpoint URI'],
+    ['ws://agents.example.com/support/run', 'Invalid AG-UI run URL'],
+    ['https://user:pass@agents.example.com/support/run', 'Invalid Endpoint URI'],
+    ['https://agents.example.com/support/run#fragment', 'Invalid Endpoint URI'],
+  ])('rejects invalid AG-UI run URL %j', (agUiUrl, message) => {
+    expect(() => buildDraftCreateData('public', values({
+      protocolEditorKind: 'ag-ui',
+      agUiUrl,
+    }), true, 'direct')).toThrow(message);
+  });
+
   it('projects one complete A2A AgentCard into an import-only initial draft', () => {
     const projection = projectA2aAgentCard(JSON.stringify({
       name: 'Research Assistant Agent',
@@ -313,6 +499,10 @@ describe('Agent Console editor model', () => {
         protocolVersion: '0.3',
       }],
     }));
+    const agUi = {
+      ...createStructuredProtocolEditor('ag-ui'),
+      agUiUrl: 'https://agents.example.com/support/run',
+    };
     const custom = {
       ...createStructuredProtocolEditor('custom'),
       customProtocol: 'json-rpc',
@@ -321,11 +511,11 @@ describe('Agent Console editor model', () => {
       endpointSourceMode: 'runtime-declared' as const,
       declaredEndpoints: [],
     };
-    const result = buildDraftCreateData('public', values(), true, 'direct', [a2a, custom]);
+    const result = buildDraftCreateData('public', values(), true, 'direct', [a2a, agUi, custom]);
     const callInterfaces = JSON.parse(result.callInterfaces || '[]') as AgentCallInterface[];
 
-    expect(callInterfaces.map((item) => item.protocol)).toEqual(['a2a', 'json-rpc']);
-    expect(callInterfaces[1]).toMatchObject({
+    expect(callInterfaces.map((item) => item.protocol)).toEqual(['a2a', 'ag-ui', 'json-rpc']);
+    expect(callInterfaces[2]).toMatchObject({
       protocolVersion: '2.0',
       endpointSourceOrder: ['RUNTIME', 'DECLARED'],
       nativeDescriptor: { method: 'invoke' },
@@ -541,6 +731,8 @@ describe('Agent Console editor model', () => {
   it('formats protocol and Endpoint source labels for the Console', () => {
     expect(formatProtocolLabel('a2a')).toBe('A2A');
     expect(formatProtocolLabel('A2A')).toBe('A2A');
+    expect(formatProtocolLabel('ag-ui')).toBe('AG-UI');
+    expect(formatProtocolLabel('AG-UI')).toBe('AG-UI');
     expect(formatProtocolLabel('json-rpc')).toBe('json-rpc');
     expect(endpointSourceModeLabelKey('declared-runtime'))
       .toBe('agent.endpointSourceDeclaredFirst');
@@ -694,6 +886,7 @@ describe('Agent Console editor model', () => {
       extensions: '{\n  "region": "cn-hangzhou"\n}',
       status: 'disable',
       protocolEditorKind: 'a2a',
+      agUiUrl: '',
       agentCard: '',
       customProtocol: '',
       customProtocolVersion: '',
