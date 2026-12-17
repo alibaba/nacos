@@ -6,6 +6,7 @@ import { ArrowLeft, ChevronDown, SlidersHorizontal } from 'lucide-react';
 
 import { configApi } from '@/api/config';
 import { useNamespaceStore } from '@/stores/namespace-store';
+import { MAX_VISIBLE_DUPLICATE_KEYS, findDuplicateKeys } from '@/lib/config-duplicate-key';
 import { MonacoEditor } from '@/components/config/MonacoEditor';
 import { DiffEditor } from '@/components/config/DiffEditor';
 import { ConfigTagsInput } from '@/components/config/ConfigTagsInput';
@@ -102,6 +103,9 @@ export default function ConfigEditorPage() {
   const [stopBetaDialogOpen, setStopBetaDialogOpen] = useState(false);
   const [loadedSnapshot, setLoadedSnapshot] = useState<ConfigEditorSnapshot | null>(null);
   const [publishConfirmOpen, setPublishConfirmOpen] = useState(false);
+  const [duplicateKeys, setDuplicateKeys] = useState<string[]>([]);
+  const [duplicateDialogOpen, setDuplicateDialogOpen] = useState(false);
+  const [duplicateSource, setDuplicateSource] = useState<'production' | 'beta' | null>(null);
 
   const urlDataId = searchParams.get('dataId') || '';
   const urlGroup = searchParams.get('group') || '';
@@ -139,6 +143,9 @@ export default function ConfigEditorPage() {
     setStopBetaDialogOpen(false);
     setLoadedSnapshot(null);
     setPublishConfirmOpen(false);
+    setDuplicateKeys([]);
+    setDuplicateDialogOpen(false);
+    setDuplicateSource(null);
   }, []);
 
   const redirectToConfigList = useCallback((showMissingMessage = false) => {
@@ -287,30 +294,41 @@ export default function ConfigEditorPage() {
     }
   };
 
-  const handleSubmit = async () => {
+  const openPublishFlow = () => {
+    if (isEditing && loadedSnapshot && loadedSnapshot.content !== content) {
+      setPublishConfirmOpen(true);
+      return;
+    }
+    void publishConfig();
+  };
+
+  const continueAfterDuplicateWarning = () => {
+    setDuplicateDialogOpen(false);
+    if (duplicateSource === 'beta') {
+      void publishBeta();
+    } else {
+      openPublishFlow();
+    }
+  };
+
+  const handleSubmit = () => {
     if (!content.trim()) {
       toast.error(t('config.contentRequired'));
       return;
     }
 
-    if (isEditing && loadedSnapshot && loadedSnapshot.content !== content) {
-      setPublishConfirmOpen(true);
+    const duplicates = findDuplicateKeys(content, type);
+    if (duplicates.length > 0) {
+      setDuplicateKeys(duplicates);
+      setDuplicateSource('production');
+      setDuplicateDialogOpen(true);
       return;
     }
 
-    await publishConfig();
+    openPublishFlow();
   };
 
-  const handleBetaPublish = async () => {
-    if (!betaContent.trim()) {
-      toast.error(t('config.contentRequired'));
-      return;
-    }
-    if (!betaIps.trim()) {
-      toast.error(t('config.betaIpsPlaceholder'));
-      return;
-    }
-
+  const publishBeta = async () => {
     setBetaPublishing(true);
     try {
       await configApi.publishBeta(
@@ -333,6 +351,27 @@ export default function ConfigEditorPage() {
     } finally {
       setBetaPublishing(false);
     }
+  };
+
+  const handleBetaPublish = () => {
+    if (!betaContent.trim()) {
+      toast.error(t('config.contentRequired'));
+      return;
+    }
+    if (!betaIps.trim()) {
+      toast.error(t('config.betaIpsPlaceholder'));
+      return;
+    }
+
+    const duplicates = findDuplicateKeys(betaContent, type);
+    if (duplicates.length > 0) {
+      setDuplicateKeys(duplicates);
+      setDuplicateSource('beta');
+      setDuplicateDialogOpen(true);
+      return;
+    }
+
+    void publishBeta();
   };
 
   const handleStopBeta = async () => {
@@ -663,6 +702,34 @@ export default function ConfigEditorPage() {
             </Button>
             <Button onClick={publishConfig} disabled={publishing}>
               {publishing ? t('common.loading') : t('config.publish')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Duplicate Key Warning Dialog */}
+      <Dialog open={duplicateDialogOpen} onOpenChange={setDuplicateDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t('config.duplicateKeyWarningTitle')}</DialogTitle>
+            <DialogDescription>{t('config.duplicateKeyWarningDescription')}</DialogDescription>
+          </DialogHeader>
+          <ul className="max-h-64 list-disc overflow-y-auto rounded-md border bg-muted/40 py-3 pl-9 pr-3 font-mono text-sm break-all">
+            {duplicateKeys.slice(0, MAX_VISIBLE_DUPLICATE_KEYS).map((key) => (
+              <li key={key}>{key}</li>
+            ))}
+          </ul>
+          {duplicateKeys.length > MAX_VISIBLE_DUPLICATE_KEYS && (
+            <p className="text-sm text-muted-foreground">
+              {t('config.duplicateKeyMore', { count: duplicateKeys.length - MAX_VISIBLE_DUPLICATE_KEYS })}
+            </p>
+          )}
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDuplicateDialogOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button variant="destructive" onClick={continueAfterDuplicateWarning}>
+              {t('config.publishAnyway')}
             </Button>
           </DialogFooter>
         </DialogContent>
