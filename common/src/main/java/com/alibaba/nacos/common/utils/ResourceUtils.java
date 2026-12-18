@@ -147,9 +147,9 @@ public class ResourceUtils {
     public static Properties getResourceAsProperties(ClassLoader loader, String resource)
         throws IOException {
         Properties props = new Properties();
-        InputStream in = getResourceAsStream(loader, resource);
-        props.load(in);
-        IoUtils.closeQuietly(in);
+        try (InputStream in = getResourceAsStream(loader, resource)) {
+            props.load(in);
+        }
         return props;
     }
     
@@ -213,3 +213,4 @@ public class ResourceUtils {
     }
     
 }
+
