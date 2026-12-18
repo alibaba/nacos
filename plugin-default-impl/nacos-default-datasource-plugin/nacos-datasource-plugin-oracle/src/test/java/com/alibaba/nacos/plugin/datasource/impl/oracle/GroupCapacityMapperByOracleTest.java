@@ -25,6 +25,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.sql.Timestamp;
+import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -181,6 +182,63 @@ class GroupCapacityMapperByOracleTest {
                 + " gmt_modified = ? WHERE group_id= ?");
         assertArrayEquals(new Object[] {groupId, modified, groupId},
             mapperResult.getParamList().toArray());
+    }
+    
+    @Test
+    void testUpdateUsageByWhereUsesClusterCountForClusterGroupId() {
+        MapperResult expected = groupCapacityMapperByOracle.updateUsage(context);
+        
+        context.putWhereParameter(FieldConstant.GROUP_ID, "");
+        MapperResult fromEmpty = groupCapacityMapperByOracle.updateUsageByWhere(context);
+        assertEquals(expected.getSql(), fromEmpty.getSql());
+        assertArrayEquals(new Object[] {modified, "@cluster"},
+            fromEmpty.getParamList().toArray());
+        
+        context.putWhereParameter(FieldConstant.GROUP_ID, "@cluster");
+        MapperResult fromSentinel = groupCapacityMapperByOracle.updateUsageByWhere(context);
+        assertEquals(expected.getSql(), fromSentinel.getSql());
+        assertArrayEquals(new Object[] {modified, "@cluster"},
+            fromSentinel.getParamList().toArray());
+    }
+    
+    @Test
+    void testEmptyClusterGroupIdTranslatedToSentinel() {
+        context.putWhereParameter(FieldConstant.GROUP_ID, "");
+        context.putUpdateParameter(FieldConstant.GROUP_ID, "");
+        context.putUpdateParameter(FieldConstant.QUOTA, 1);
+        context.putUpdateParameter(FieldConstant.MAX_SIZE, 1);
+        context.putUpdateParameter(FieldConstant.MAX_AGGR_SIZE, 1);
+        context.putUpdateParameter(FieldConstant.MAX_AGGR_COUNT, 1);
+        context.putUpdateParameter(FieldConstant.GMT_CREATE, createTime);
+        context.putWhereParameter(FieldConstant.USAGE, 1);
+        
+        assertEquals(Collections.singletonList("@cluster"),
+            groupCapacityMapperByOracle.select(context).getParamList());
+        assertEquals("@cluster",
+            groupCapacityMapperByOracle.insertIntoSelect(context).getParamList().get(0));
+        assertEquals("@cluster",
+            groupCapacityMapperByOracle.incrementUsageByWhere(context).getParamList().get(1));
+        assertEquals("@cluster",
+            groupCapacityMapperByOracle.incrementUsageByWhereQuotaEqualZero(context)
+                .getParamList().get(1));
+        assertEquals("@cluster",
+            groupCapacityMapperByOracle.incrementUsageByWhereQuotaNotEqualZero(context)
+                .getParamList().get(1));
+        assertEquals("@cluster",
+            groupCapacityMapperByOracle.decrementUsageByWhere(context).getParamList().get(1));
+        assertEquals("@cluster",
+            groupCapacityMapperByOracle.updateUsage(context).getParamList().get(1));
+        assertArrayEquals(new Object[] {modified, "@cluster"},
+            groupCapacityMapperByOracle.updateUsageByWhere(context).getParamList().toArray());
+    }
+    
+    @Test
+    void testUpdateAndDeleteUseNullSafeClusterGroupId() {
+        assertEquals("UPDATE group_capacity SET quota = ? WHERE group_id = NVL(?, '@cluster')",
+            groupCapacityMapperByOracle.update(Collections.singletonList("quota"),
+                Collections.singletonList("group_id")));
+        assertEquals("DELETE FROM group_capacity WHERE group_id = NVL(?, '@cluster')",
+            groupCapacityMapperByOracle.delete(Collections.singletonList("group_id")));
     }
     
     @Test
