@@ -1,0 +1,628 @@
+/*
+ * Copyright 1999-2026 Alibaba Group Holding Ltd.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package com.alibaba.nacos.ai.service.skills;
+
+import com.alibaba.nacos.ai.constant.AiResourceConstants;
+import com.alibaba.nacos.ai.constant.Constants;
+import com.alibaba.nacos.ai.model.AiResource;
+import com.alibaba.nacos.ai.model.AiResourceVersion;
+import com.alibaba.nacos.ai.model.skills.SkillIndexManifest;
+import com.alibaba.nacos.ai.pipeline.PublishPipelineExecutor;
+import com.alibaba.nacos.ai.service.repository.AiResourcePersistService;
+import com.alibaba.nacos.ai.service.repository.AiResourceVersionPersistService;
+import com.alibaba.nacos.ai.service.repository.QueryCondition;
+import com.alibaba.nacos.ai.service.resource.AiResourceManager;
+import com.alibaba.nacos.ai.service.resource.ResourceVersionInfo;
+import com.alibaba.nacos.ai.service.search.AiResourceIndexMaintenanceService;
+import com.alibaba.nacos.ai.service.skills.lifecycle.SkillDraftGovernanceExtension;
+import com.alibaba.nacos.ai.service.skills.lifecycle.SkillDraftSupport;
+import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillUploadVersionCandidate;
+import com.alibaba.nacos.ai.service.skills.mode.SkillDraftModeRouter;
+import com.alibaba.nacos.api.ai.model.skills.BatchUploadItemResult;
+import com.alibaba.nacos.api.ai.model.skills.BatchUploadResult;
+import com.alibaba.nacos.api.ai.model.skills.Skill;
+import com.alibaba.nacos.api.ai.model.skills.SkillMeta;
+import com.alibaba.nacos.api.ai.model.skills.SkillResource;
+import com.alibaba.nacos.api.ai.model.skills.SkillSummary;
+import com.alibaba.nacos.api.ai.model.skills.SkillUploadPrecheckResult;
+import com.alibaba.nacos.api.ai.model.skills.SkillUtils;
+import com.alibaba.nacos.api.exception.NacosException;
+import com.alibaba.nacos.api.exception.api.NacosApiException;
+import com.alibaba.nacos.api.model.Page;
+import com.alibaba.nacos.common.utils.JacksonUtils;
+import com.alibaba.nacos.plugin.ai.storage.AiResourceStorageRouter;
+import com.alibaba.nacos.plugin.ai.storage.model.StorageKey;
+import com.alibaba.nacos.plugin.ai.storage.spi.AiResourceStorage;
+import com.alibaba.nacos.plugin.visibility.constant.VisibilityConstants;
+import com.alibaba.nacos.sys.env.EnvUtil;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.core.env.ConfigurableEnvironment;
+import org.springframework.mock.env.MockEnvironment;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+/**
+ * Targeted coverage tests for extension wiring, support callbacks, and version/storage branches
+ * in {@link SkillOperationServiceImpl}.
+ *
+ * @author nacos
+ */
+@ExtendWith(MockitoExtension.class)
+class SkillOperationServiceImplExtensionTest {
+    
+    private static final String NS = "public";
+    
+    private static final String TYPE = Constants.Skills.RESOURCE_TYPE_SKILL;
+    
+    @Mock
+    private AiResourcePersistService aiResourcePersistService;
+    
+    @Mock
+    private AiResourceVersionPersistService aiResourceVersionPersistService;
+    
+    @Mock
+    private PublishPipelineExecutor publishPipelineExecutor;
+    
+    @Mock
+    private SkillIndexManifestService manifestService;
+    
+    @Mock
+    private AiResourceManager resourceManager;
+    
+    @Mock
+    private AiResourceIndexMaintenanceService indexMaintenanceService;
+    
+    @Mock
+    private AiResourceStorage mockStorage;
+    
+    private SkillOperationServiceImpl service;
+    
+    private ConfigurableEnvironment originalEnv;
+    
+    @BeforeEach
+    void setUp() {
+        originalEnv = EnvUtil.getEnvironment();
+        EnvUtil.setEnvironment(new MockEnvironment());
+        lenient().when(mockStorage.type()).thenReturn("nacos_config");
+        AiResourceStorageRouter.reset();
+        AiResourceStorageRouter.join(mockStorage);
+        service = new SkillOperationServiceImpl(aiResourcePersistService,
+            aiResourceVersionPersistService, publishPipelineExecutor, manifestService,
+            resourceManager, SkillDraftModeRouter.createDefault(), SkillModelExtension.DEFAULT,
+            SkillDraftGovernanceExtension.NOOP, SkillRuntimeQueryExtension.NOOP);
+        service.setAiResourceIndexMaintenanceService(indexMaintenanceService);
+    }
+    
+    @AfterEach
+    void tearDown() {
+        AiResourceStorageRouter.reset();
+        EnvUtil.setEnvironment(originalEnv);
+    }
+    
+    @Test
+    @SuppressWarnings("unchecked")
+    void testObjectProviderAndNullExtensionConstructors() {
+        SkillOperationServiceImpl nullProviders = new SkillOperationServiceImpl(
+            aiResourcePersistService, aiResourceVersionPersistService, publishPipelineExecutor,
+            manifestService, resourceManager, (ObjectProvider<SkillDraftModeRouter>) null,
+            (ObjectProvider<SkillModelExtension>) null,
+            (ObjectProvider<SkillDraftGovernanceExtension>) null,
+            (ObjectProvider<SkillRuntimeQueryExtension>) null);
+        assertNotNull(nullProviders);
+        
+        ObjectProvider<SkillDraftModeRouter> routerProvider = mock(ObjectProvider.class);
+        ObjectProvider<SkillModelExtension> modelProvider = mock(ObjectProvider.class);
+        ObjectProvider<SkillDraftGovernanceExtension> govProvider = mock(ObjectProvider.class);
+        ObjectProvider<SkillRuntimeQueryExtension> runtimeProvider = mock(ObjectProvider.class);
+        when(routerProvider.getIfAvailable(any(Supplier.class)))
+            .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(0)).get());
+        when(modelProvider.getIfAvailable(any(Supplier.class)))
+            .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(0)).get());
+        when(govProvider.getIfAvailable(any(Supplier.class)))
+            .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(0)).get());
+        when(runtimeProvider.getIfAvailable(any(Supplier.class)))
+            .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(0)).get());
+        
+        SkillOperationServiceImpl fromProviders = new SkillOperationServiceImpl(
+            aiResourcePersistService, aiResourceVersionPersistService, publishPipelineExecutor,
+            manifestService, resourceManager, routerProvider, modelProvider, govProvider,
+            runtimeProvider);
+        assertNotNull(fromProviders);
+        
+        SkillOperationServiceImpl nullDirect = new SkillOperationServiceImpl(
+            aiResourcePersistService, aiResourceVersionPersistService, publishPipelineExecutor,
+            manifestService, resourceManager, (SkillDraftModeRouter) null, null, null, null);
+        assertNotNull(nullDirect);
+    }
+    
+    @Test
+    void testBatchUploadParseFailuresAndGovernanceSkip() throws Exception {
+        // Multi-folder zip: one folder without SKILL.md (NOT_A_SKILL), one with invalid SKILL.md (INVALID_SKILL)
+        Map<String, String> entries = new HashMap<>();
+        entries.put("not-a-skill/README.md", "hello");
+        entries.put("invalid-skill/SKILL.md", "---\nname: Bad Name!\n---\nbody");
+        byte[] zipBytes = buildZip(entries);
+        BatchUploadResult batchResult = service.batchUploadSkillsFromZip(NS, zipBytes, false);
+        assertEquals(2, batchResult.getResults().size());
+        assertTrue(batchResult.getResults().stream()
+            .anyMatch(i -> SkillUploadPrecheckResult.PRECHECK_CODE_NOT_A_SKILL
+                .equals(i.getErrorCode())));
+        assertTrue(batchResult.getResults().stream()
+            .anyMatch(i -> SkillUploadPrecheckResult.PRECHECK_CODE_INVALID_SKILL
+                .equals(i.getErrorCode())));
+        
+        // Batch upload with NO_RIGHT error -> populates owner from meta
+        Map<String, String> validEntries = new HashMap<>();
+        validEntries.put("owned-skill/SKILL.md",
+            "---\nname: owned-skill\ndescription: desc\nversion: 9.9.9\n---\nbody");
+        AiResource ownedMeta = buildMeta("owned-skill", null, null);
+        ownedMeta.setOwner("alice");
+        when(resourceManager.findMeta(NS, "owned-skill", TYPE)).thenReturn(ownedMeta);
+        SkillDraftGovernanceExtension denyGov = new SkillDraftGovernanceExtension() {
+            
+            @Override
+            public void validateExternalVersion(String version) throws NacosApiException {
+                if ("9.9.9".equals(version)) {
+                    throw new NacosApiException(NacosException.NO_RIGHT,
+                        com.alibaba.nacos.api.model.v2.ErrorCode.ACCESS_DENIED, "denied");
+                }
+            }
+        };
+        SkillOperationServiceImpl denyService = new SkillOperationServiceImpl(
+            aiResourcePersistService, aiResourceVersionPersistService, publishPipelineExecutor,
+            manifestService, resourceManager, SkillDraftModeRouter.createDefault(),
+            SkillModelExtension.DEFAULT, denyGov, SkillRuntimeQueryExtension.NOOP);
+        BatchUploadResult noRightResult =
+            denyService.batchUploadSkillsFromZip(NS, buildZip(validEntries), false);
+        assertEquals(1, noRightResult.getResults().size());
+        BatchUploadItemResult item = noRightResult.getResults().get(0);
+        assertEquals(SkillUploadPrecheckResult.PRECHECK_CODE_NO_PERMISSION, item.getErrorCode());
+        assertEquals("alice", item.getOwner());
+        
+        // Governance skips candidate during upload
+        SkillDraftGovernanceExtension skipGov = new SkillDraftGovernanceExtension() {
+            
+            @Override
+            public boolean shouldSkipUploadVersionCandidate(String rawVersion) {
+                return "1.0.0".equals(rawVersion);
+            }
+            
+            @Override
+            public boolean normalizeFrontmatter(Skill skill, String authoritativeName,
+                String resolvedVersion, boolean isFirstCreate) {
+                return true;
+            }
+        };
+        SkillOperationServiceImpl govService = new SkillOperationServiceImpl(
+            aiResourcePersistService, aiResourceVersionPersistService, publishPipelineExecutor,
+            manifestService, resourceManager, SkillDraftModeRouter.createDefault(),
+            SkillModelExtension.DEFAULT, skipGov, SkillRuntimeQueryExtension.NOOP);
+        when(resourceManager.findMeta(NS, "skip-skill", TYPE)).thenReturn(null);
+        Map<String, String> skipEntries = new HashMap<>();
+        skipEntries.put("skip-skill/SKILL.md",
+            "---\nname: skip-skill\ndescription: desc\nversion: 1.0.0\n---\nbody");
+        SkillUploadRequest uploadRequest = SkillUploadRequest.builder()
+            .namespaceId(NS)
+            .zipBytes(buildZip(skipEntries))
+            .build();
+        String uploaded = govService.uploadSkillFromZip(uploadRequest);
+        assertEquals("skip-skill", uploaded);
+    }
+    
+    @Test
+    void testDetailListUpdateDeleteRedraftReferencesAndQueryBranches() throws Exception {
+        // getSkillDetail with null version item, null/non-null timestamps
+        AiResource meta = buildMeta("skill-d", null, null);
+        meta.setGmtModified(null);
+        when(resourceManager.findMeta(NS, "skill-d", TYPE)).thenReturn(meta);
+        Page<AiResourceVersion> vPage = new Page<>();
+        AiResourceVersion v1 = new AiResourceVersion();
+        v1.setVersion("1.0.0");
+        v1.setStatus(AiResourceConstants.VERSION_STATUS_ONLINE);
+        v1.setGmtCreate(null);
+        v1.setGmtModified(null);
+        AiResourceVersion v2 = new AiResourceVersion();
+        v2.setVersion("1.0.1");
+        v2.setStatus(AiResourceConstants.VERSION_STATUS_DRAFT);
+        v2.setGmtCreate(new Timestamp(1000L));
+        v2.setGmtModified(new Timestamp(2000L));
+        vPage.setPageItems(Arrays.asList(null, v1, v2));
+        when(resourceManager.listVersions(NS, "skill-d", TYPE, null, 1, 200)).thenReturn(vPage);
+        SkillMeta detail = service.getSkillDetail(NS, "skill-d");
+        assertEquals(2, detail.getVersions().size());
+        assertNull(detail.getUpdateTime());
+        
+        // getSkillDetail with null versionPage
+        when(resourceManager.listVersions(NS, "skill-d", TYPE, null, 1, 200)).thenReturn(null);
+        meta.setGmtModified(new Timestamp(3000L));
+        SkillMeta detailNoVersions = service.getSkillDetail(NS, "skill-d");
+        assertTrue(detailNoVersions.getVersions().isEmpty());
+        assertEquals(3000L, detailNoVersions.getUpdateTime());
+        
+        // getSkillVersionDetail when meta == null
+        when(resourceManager.findMeta(NS, "missing-skill", TYPE)).thenReturn(null);
+        assertThrows(NacosApiException.class,
+            () -> service.getSkillVersionDetail(NS, "missing-skill", "1.0.0"));
+        
+        // listSkills: accurate search, blur search, null page, null item in page, gmtModified non-null
+        QueryCondition cond = new QueryCondition();
+        when(resourceManager.generateLikeArgument(anyString()))
+            .thenAnswer(inv -> inv.getArgument(0));
+        when(resourceManager.buildQueryCondition(eq(NS), eq(TYPE), any(), any(), any(), any(),
+            eq(VisibilityConstants.ACTION_READ))).thenReturn(cond);
+        when(resourceManager.listMeta(eq(cond), anyInt(), anyInt())).thenReturn(null);
+        Page<SkillSummary> emptyAcc = service.listSkills(NS, "skill-d",
+            Constants.Skills.SEARCH_ACCURATE, null, null, null, null, 1, 10);
+        assertTrue(emptyAcc.getPageItems().isEmpty());
+        
+        Page<AiResource> metaPage = new Page<>();
+        metaPage.setTotalCount(1);
+        metaPage.setPageItems(Arrays.asList(null, meta));
+        when(resourceManager.listMeta(eq(cond), anyInt(), anyInt())).thenReturn(metaPage);
+        Page<SkillSummary> blurList =
+            service.listSkills(NS, "skill", "blur", null, null, null, null, 1, 10);
+        assertEquals(1, blurList.getPageItems().size());
+        assertEquals(3000L, blurList.getPageItems().get(0).getUpdateTime());
+        
+        // updateDraft blank description -> INVALID_PARAM
+        Skill noDesc = new Skill();
+        noDesc.setName("skill-d");
+        noDesc.setDescription("  ");
+        assertThrows(NacosApiException.class, () -> service.updateDraft(NS, noDesc, null));
+        
+        // deleteDraft when meta == null
+        when(resourceManager.findMeta(NS, "no-meta", TYPE)).thenReturn(null);
+        service.deleteDraft(NS, "no-meta");
+        
+        // redraft
+        when(resourceManager.requireMeta(NS, "skill-d", TYPE)).thenReturn(meta);
+        service.redraft(NS, "skill-d", "1.0.0");
+        verify(resourceManager).doRedraft(NS, "skill-d", TYPE, "1.0.0");
+        
+        // querySkill error & extension branches
+        assertThrows(NacosApiException.class,
+            () -> service.querySkill(NS, "missing-skill", null, null));
+        
+        // Direct load via runtimeQueryExtension
+        Skill directSkill = new Skill();
+        directSkill.setName("skill-d");
+        SkillRuntimeQueryExtension directExt = new SkillRuntimeQueryExtension() {
+            
+            @Override
+            public Skill loadDirectIfApplicable(String namespaceId, String skillName,
+                String version, String label, AiResource m, SkillDraftSupport support) {
+                return "direct".equals(label) ? directSkill : null;
+            }
+            
+            @Override
+            public String resolveManifestVersion(SkillIndexManifest manifest, String version,
+                String label) {
+                return "ext".equals(label) ? "EXT_V" : null;
+            }
+            
+            @Override
+            public boolean isQueryableManifestExtension(SkillIndexManifest manifest,
+                String resolvedVersion) {
+                return "EXT_V".equals(resolvedVersion);
+            }
+            
+            @Override
+            public boolean hasExtensionManifestContent(SkillIndexManifest manifest) {
+                return true;
+            }
+        };
+        SkillOperationServiceImpl extService = new SkillOperationServiceImpl(
+            aiResourcePersistService, aiResourceVersionPersistService, publishPipelineExecutor,
+            manifestService, resourceManager, SkillDraftModeRouter.createDefault(),
+            SkillModelExtension.DEFAULT, SkillDraftGovernanceExtension.NOOP, directExt);
+        assertSame(directSkill, extService.querySkill(NS, "skill-d", null, "direct"));
+        
+        // Manifest present, resolved blank -> NOT_FOUND
+        SkillIndexManifest emptyManifest = new SkillIndexManifest();
+        emptyManifest.setVersions(new HashMap<>());
+        emptyManifest.setLabels(new HashMap<>());
+        when(manifestService.query(NS, "skill-d")).thenReturn(emptyManifest);
+        assertThrows(NacosApiException.class,
+            () -> extService.querySkill(NS, "skill-d", null, "latest"));
+        
+        // Manifest has empty files for explicit version -> NOT_FOUND
+        SkillIndexManifest emptyFilesManifest = new SkillIndexManifest();
+        emptyFilesManifest.setVersions(Collections.singletonMap("1.0.0", Collections.emptyList()));
+        when(manifestService.query(NS, "skill-d")).thenReturn(emptyFilesManifest);
+        assertThrows(NacosApiException.class,
+            () -> extService.querySkill(NS, "skill-d", "1.0.0", null));
+        
+        // Extension entry skips manifest.getVersions(), versionRow == null -> NOT_FOUND
+        when(manifestService.query(NS, "skill-d")).thenReturn(emptyManifest);
+        when(resourceManager.findVersion(NS, "skill-d", TYPE, "EXT_V")).thenReturn(null);
+        assertThrows(NacosApiException.class,
+            () -> extService.querySkill(NS, "skill-d", null, "ext"));
+        
+        // Extension entry + versionRow present -> loads skill
+        AiResourceVersion extRow = new AiResourceVersion();
+        extRow.setVersion("EXT_V");
+        extRow.setStorage("{\"provider\":\"nacos_config\",\"files\":[\"SKILL.md\"]}");
+        when(resourceManager.findVersion(NS, "skill-d", TYPE, "EXT_V")).thenReturn(extRow);
+        when(mockStorage.get(any(StorageKey.class)))
+            .thenReturn("---\nname: skill-d\ndescription: desc\n---\nbody"
+                .getBytes(StandardCharsets.UTF_8));
+        Skill loaded = extService.querySkill(NS, "skill-d", null, "ext");
+        assertEquals("skill-d", loaded.getName());
+    }
+    
+    @Test
+    void testDraftSupportVersionHelpersAndStorageRecovery() throws Exception {
+        SkillDraftSupport support =
+            (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
+        assertNotNull(support);
+        assertSame(manifestService, support.manifestService());
+        assertSame(SkillModelExtension.DEFAULT, support.modelExtension());
+        assertEquals(Collections.singletonList("SKILL.md"),
+            support.parseStorageFiles("{\"files\":[\"SKILL.md\"]}"));
+        
+        // updateFormalVersionManifest with null published -> SERVER_ERROR
+        assertThrows(NacosApiException.class,
+            () -> support.updateFormalVersionManifest(NS, "s", "1.0.0", null));
+        
+        // scheduleSkillIndexMaintenance & refreshSkillIndexManifest (with extension manifest content & non-online row)
+        support.scheduleSkillIndexMaintenance(NS, "s");
+        verify(indexMaintenanceService).schedule(NS, TYPE, "s");
+        
+        SkillRuntimeQueryExtension hasExtContent = new SkillRuntimeQueryExtension() {
+            
+            @Override
+            public boolean hasExtensionManifestContent(SkillIndexManifest manifest) {
+                return true;
+            }
+        };
+        SkillOperationServiceImpl refreshSvc = new SkillOperationServiceImpl(
+            aiResourcePersistService, aiResourceVersionPersistService, publishPipelineExecutor,
+            manifestService, resourceManager, SkillDraftModeRouter.createDefault(),
+            SkillModelExtension.DEFAULT, SkillDraftGovernanceExtension.NOOP, hasExtContent);
+        SkillDraftSupport refreshSupport =
+            (SkillDraftSupport) ReflectionTestUtils.getField(refreshSvc, "draftSupport");
+        AiResource meta = buildMeta("s", null, null);
+        when(resourceManager.findMeta(NS, "s", TYPE)).thenReturn(meta);
+        Page<AiResourceVersion> vp = new Page<>();
+        AiResourceVersion draftRow = new AiResourceVersion();
+        draftRow.setVersion("1.0.0");
+        draftRow.setStatus(AiResourceConstants.VERSION_STATUS_DRAFT);
+        vp.setPageItems(Collections.singletonList(draftRow));
+        when(resourceManager.listVersions(NS, "s", TYPE, AiResourceConstants.VERSION_STATUS_ONLINE,
+            1, 200)).thenReturn(vp);
+        refreshSupport.refreshSkillIndexManifest(NS, "s");
+        verify(manifestService).write(eq(NS), eq("s"), any(SkillIndexManifest.class));
+        
+        // Disabled skill must not write manifest during refreshSkillIndexManifest
+        meta.setStatus(AiResourceConstants.META_STATUS_DISABLE);
+        refreshSupport.refreshSkillIndexManifest(NS, "s");
+        verify(manifestService, org.mockito.Mockito.times(1)).write(eq(NS), eq("s"),
+            any(SkillIndexManifest.class));
+        
+        // resolveStrictUploadVersion: from _meta.json, from targetVersion, invalid format, blank skillMd, empty frontmatter
+        Map<String, String> metaZipEntries = new HashMap<>();
+        metaZipEntries.put("s/SKILL.md", "---\nname: s\ndescription: d\n---\nbody");
+        metaZipEntries.put("s/_meta.json", "{\"version\":\"1.2.3\"}");
+        byte[] metaJsonZip = buildZip(metaZipEntries);
+        assertEquals("1.2.3", support.resolveStrictUploadVersion(null, metaJsonZip, null));
+        assertEquals("2.0.0", support.resolveStrictUploadVersion("---\n---\nbody", null, "2.0.0"));
+        assertThrows(NacosApiException.class,
+            () -> support.resolveStrictUploadVersion(null, null, "bad-ver"));
+        
+        // resolveFinalUploadVersion: candidateExists with legacy-only (maxSemver == null), semver exists, numeric equal ("01.0.0" vs "1.0.0")
+        assertEquals("1.0.1",
+            support.resolveFinalUploadVersion(Collections.singletonList("1.0.0"), "1.0.0"));
+        assertEquals("1.0.1",
+            support.resolveFinalUploadVersion(Collections.singletonList("1.0.0"), "01.0.0"));
+        assertEquals("v1",
+            support.resolveFinalUploadVersion(Collections.singletonList("v2"), "v1"));
+        assertEquals("0.0.1", support.resolveFinalUploadVersion(Collections.emptyList(), "0.0.1"));
+        
+        // resolveOverwriteDraftVersion: candidate > editing triggers resolveUploadVersionAfterDeletingDraft
+        when(resourceManager.listExistingVersions(NS, "s", TYPE))
+            .thenReturn(Arrays.asList("1.0.0", "1.0.1"));
+        assertEquals("2.0.0", support.resolveOverwriteDraftVersion(NS, "s", "2.0.0", "1.0.1"));
+        assertEquals("1.0.1", support.resolveOverwriteDraftVersion(NS, "s", "1.0.0", "1.0.1"));
+        
+        // resolvePrecheckTargetVersion: editing non-blank with invalid candidate -> editingVersion
+        assertEquals("1.0.1", support.resolvePrecheckTargetVersion(
+            SkillUploadVersionCandidate.empty(), Collections.singletonList("1.0.1"), "1.0.1"));
+        
+        // resolveSpecifiedDraftVersion: invalid format & legacy next draft version ("v2" -> "v3", empty -> "0.0.1")
+        assertThrows(NacosApiException.class,
+            () -> support.resolveSpecifiedDraftVersion(NS, "s", "bad!", null, null));
+        when(resourceManager.listExistingVersions(NS, "s", TYPE))
+            .thenReturn(Collections.singletonList("v2"));
+        assertEquals("v3", support.resolveSpecifiedDraftVersion(NS, "s", null, null, null));
+        when(resourceManager.listExistingVersions(NS, "s", TYPE))
+            .thenReturn(Collections.emptyList());
+        assertEquals("0.0.1", support.resolveSpecifiedDraftVersion(NS, "s", null, null, null));
+        assertEquals("1.0.0",
+            support.resolveSpecifiedDraftVersion(NS, "s", "1.0.0", null, "0.0.1"));
+        
+        // resolveFirstAvailableUploadVersionCandidate skips version <= editingVersion
+        SkillUploadVersionCandidate smaller =
+            new SkillUploadVersionCandidate("1.0.0", "frontmatter");
+        SkillUploadVersionCandidate larger = new SkillUploadVersionCandidate("2.0.0", "target");
+        assertEquals("2.0.0", support.resolveFirstAvailableUploadVersionCandidate(
+            Arrays.asList(smaller, larger), Collections.singletonList("1.0.1"), "1.0.1")
+            .getVersion());
+        
+        // resolveUploadVersionCandidates: null resource, bad _meta.json, null version in _meta.json, short semver "1.2"
+        Method resolveCandidates = SkillOperationServiceImpl.class.getDeclaredMethod(
+            "resolveUploadVersionCandidates", Skill.class, String.class);
+        resolveCandidates.setAccessible(true);
+        Skill noResSkill = new Skill();
+        noResSkill.setName("s");
+        noResSkill.setSkillMd("no frontmatter");
+        noResSkill.setResource(null);
+        @SuppressWarnings("unchecked")
+        List<SkillUploadVersionCandidate> c1 =
+            (List<SkillUploadVersionCandidate>) resolveCandidates.invoke(service, noResSkill,
+                "1.2");
+        assertEquals(1, c1.size());
+        assertEquals("1.2.0", c1.get(0).getVersion());
+        
+        Skill badMetaJsonSkill = new Skill();
+        badMetaJsonSkill.setName("s");
+        badMetaJsonSkill.setSkillMd("no frontmatter");
+        Map<String, SkillResource> resMap = new HashMap<>();
+        SkillResource badMeta = new SkillResource();
+        badMeta.setName("_meta.json");
+        badMeta.setContent("{not-json");
+        resMap.put(SkillUtils.generateResourceId("", "_meta.json"), badMeta);
+        badMetaJsonSkill.setResource(resMap);
+        @SuppressWarnings("unchecked")
+        List<SkillUploadVersionCandidate> c2 =
+            (List<SkillUploadVersionCandidate>) resolveCandidates.invoke(service,
+                badMetaJsonSkill, null);
+        assertTrue(c2.isEmpty());
+        
+        badMeta.setContent("{\"other\":1}");
+        @SuppressWarnings("unchecked")
+        List<SkillUploadVersionCandidate> c3 =
+            (List<SkillUploadVersionCandidate>) resolveCandidates.invoke(service,
+                badMetaJsonSkill, null);
+        assertTrue(c3.isEmpty());
+        
+        badMeta.setContent("   ");
+        @SuppressWarnings("unchecked")
+        List<SkillUploadVersionCandidate> c4 =
+            (List<SkillUploadVersionCandidate>) resolveCandidates.invoke(service,
+                badMetaJsonSkill, null);
+        assertTrue(c4.isEmpty());
+        
+        // normalizeShortSemverVersion with null & 3-part version
+        Method normShort = SkillOperationServiceImpl.class
+            .getDeclaredMethod("normalizeShortSemverVersion", String.class);
+        normShort.setAccessible(true);
+        assertNull(normShort.invoke(null, (Object) null));
+        
+        // writeSkillToStorage with null skillMd
+        Skill nullMdSkill = new Skill();
+        nullMdSkill.setName("s");
+        nullMdSkill.setSkillMd(null);
+        List<String> written =
+            support.writeSkillToStorage(NS, nullMdSkill, "1.0.0", "nacos_config");
+        assertEquals(Collections.singletonList("SKILL.md"), written);
+        
+        // deleteRemovedSkillStorageFiles branches: different physical version, empty previous files, actual removed file
+        SkillDraftGovernanceExtension physGov = new SkillDraftGovernanceExtension() {
+            
+            @Override
+            public String resolvePhysicalStorageVersion(String logicalVersion, String storageJson) {
+                return storageJson.contains("diffPhys") ? "other-phys" : logicalVersion;
+            }
+            
+            @Override
+            public Skill recoverOnStorageFileNotFound(String namespaceId, String skillName,
+                String version, String failedStorageJson, NacosException cause,
+                SkillStorageLoader loader) throws NacosException {
+                return loader.load("1.0.0", "nacos_config", Collections.singletonList("SKILL.md"),
+                    failedStorageJson);
+            }
+        };
+        SkillOperationServiceImpl physSvc = new SkillOperationServiceImpl(
+            aiResourcePersistService, aiResourceVersionPersistService, publishPipelineExecutor,
+            manifestService, resourceManager, SkillDraftModeRouter.createDefault(),
+            SkillModelExtension.DEFAULT, physGov, SkillRuntimeQueryExtension.NOOP);
+        SkillDraftSupport physSupport =
+            (SkillDraftSupport) ReflectionTestUtils.getField(physSvc, "draftSupport");
+        
+        physSupport.deleteRemovedSkillStorageFiles(NS, "s", "1.0.0", "{\"diffPhys\":true}",
+            "nacos_config", Collections.singletonList("SKILL.md"));
+        physSupport.deleteRemovedSkillStorageFiles(NS, "s", "1.0.0", "{\"files\":[]}",
+            "nacos_config", Collections.singletonList("SKILL.md"));
+        physSupport.deleteRemovedSkillStorageFiles(NS, "s", "1.0.0",
+            "{\"files\":[\"SKILL.md\",\"old.txt\"]}", "nacos_config",
+            Collections.singletonList("SKILL.md"));
+        verify(mockStorage).delete(any(StorageKey.class));
+        
+        // loadSkillFromStorage: non-NOT_FOUND rethrows, NOT_FOUND calls recoverOnStorageFileNotFound
+        when(mockStorage.get(any(StorageKey.class)))
+            .thenThrow(new NacosException(NacosException.SERVER_ERROR, "io err"));
+        assertThrows(NacosException.class, () -> physSupport.loadSkillFromStorage(NS, "s", "1.0.0",
+            "{\"provider\":\"nacos_config\",\"files\":[\"SKILL.md\"]}"));
+        
+        when(mockStorage.get(any(StorageKey.class)))
+            .thenThrow(new NacosException(NacosException.NOT_FOUND, "gone"))
+            .thenReturn("---\nname: s\ndescription: recovered\n---\nbody"
+                .getBytes(StandardCharsets.UTF_8));
+        Skill recovered = physSupport.loadSkillFromStorage(NS, "s", "1.0.0",
+            "{\"provider\":\"nacos_config\",\"files\":[\"SKILL.md\"]}");
+        assertEquals("s", recovered.getName());
+    }
+    
+    private static AiResource buildMeta(String name, String editing, String reviewing) {
+        AiResource meta = new AiResource();
+        meta.setNamespaceId(NS);
+        meta.setName(name);
+        meta.setType(TYPE);
+        meta.setStatus(AiResourceConstants.META_STATUS_ENABLE);
+        ResourceVersionInfo info = new ResourceVersionInfo();
+        info.setEditingVersion(editing);
+        info.setReviewingVersion(reviewing);
+        meta.setVersionInfo(JacksonUtils.toJson(info));
+        return meta;
+    }
+    
+    private static byte[] buildZip(Map<String, String> entries) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(baos)) {
+            for (Map.Entry<String, String> entry : entries.entrySet()) {
+                zos.putNextEntry(new ZipEntry(entry.getKey()));
+                zos.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+            }
+        }
+        return baos.toByteArray();
+    }
+}

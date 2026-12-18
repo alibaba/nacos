@@ -20,6 +20,7 @@ import com.alibaba.nacos.ai.constant.Constants;
 import com.alibaba.nacos.ai.model.AiResourceVersion;
 import com.alibaba.nacos.ai.model.skills.SkillIndexManifest;
 import com.alibaba.nacos.ai.service.repository.AiResourceVersionPersistService;
+import com.alibaba.nacos.ai.service.resource.AiResourceManager;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
 import com.alibaba.nacos.api.ai.model.skills.SkillInfo;
 import com.alibaba.nacos.api.exception.NacosException;
@@ -29,9 +30,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -39,6 +42,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -167,6 +172,130 @@ class SkillClientOperationServiceImplTest {
         
         assertSame(skill, result.getSkill());
         assertEquals(32, result.getMd5().length());
+    }
+    
+    @Test
+    void querySkillShouldDelegateCustomLabelAndMd5PolicyToRuntimeQueryExtension()
+        throws NacosException {
+        SkillRuntimeQueryExtension extension = new SkillRuntimeQueryExtension() {
+            
+            @Override
+            public String resolveClientFallbackVersion(String namespaceId, String skillName,
+                String version, String label, AiResourceManager resourceManager,
+                AiResourceVersionPersistService versionPersistService) {
+                return "canary".equals(label) ? "CANARY" : null;
+            }
+            
+            @Override
+            public String resolveEffectiveMd5(String resolvedVersion, String storedMd5,
+                Skill loadedSkill) {
+                return "CANARY".equals(resolvedVersion) ? "live-md5" : storedMd5;
+            }
+            
+            @Override
+            public boolean shouldBackfillMd5(String resolvedVersion) {
+                return !"CANARY".equals(resolvedVersion);
+            }
+        };
+        SkillClientOperationServiceImpl extendedService = new SkillClientOperationServiceImpl(
+            skillOperationService, manifestService, aiResourceVersionPersistService, null,
+            extension);
+        when(manifestService.query("public", "skill-a")).thenReturn(manifest("1.0.0"));
+        when(aiResourceVersionPersistService.find("public", "skill-a",
+            Constants.Skills.RESOURCE_TYPE_SKILL, "CANARY"))
+            .thenReturn(versionRow("{\"contentMd5\":\"md5-canary\"}"));
+        
+        SkillQueryResult notModified = extendedService.querySkill("public", "skill-a", null,
+            "canary", "md5-canary");
+        assertTrue(notModified.isNotModified());
+        assertEquals("CANARY", notModified.getResolvedVersion());
+        verify(skillOperationService, never()).querySkill("public", "skill-a", null, "canary");
+        
+        Skill skill = newSkill();
+        when(skillOperationService.querySkill("public", "skill-a", null, "canary"))
+            .thenReturn(skill);
+        SkillQueryResult refreshed = extendedService.querySkill("public", "skill-a", null,
+            "canary", "stale-md5");
+        assertFalse(refreshed.isNotModified());
+        assertEquals("live-md5", refreshed.getMd5());
+        assertEquals("CANARY", refreshed.getResolvedVersion());
+    }
+    
+    @Test
+    @SuppressWarnings("unchecked")
+    void testConstructorsExtensionManifestResolutionNoBackfillAndDigestFailure()
+        throws NacosException {
+        SkillClientOperationServiceImpl nullExt = new SkillClientOperationServiceImpl(
+            skillOperationService, manifestService, aiResourceVersionPersistService, null,
+            (SkillRuntimeQueryExtension) null);
+        assertThrows(NacosApiException.class,
+            () -> nullExt.querySkill("public", " ", null, null, null));
+        
+        SkillClientOperationServiceImpl nullProviders = new SkillClientOperationServiceImpl(
+            skillOperationService, manifestService, aiResourceVersionPersistService,
+            (ObjectProvider<AiResourceManager>) null,
+            (ObjectProvider<SkillRuntimeQueryExtension>) null);
+        assertThrows(NacosApiException.class,
+            () -> nullProviders.querySkill("public", "", null, null, null));
+        
+        ObjectProvider<AiResourceManager> rmProvider = mock(ObjectProvider.class);
+        ObjectProvider<SkillRuntimeQueryExtension> extProvider = mock(ObjectProvider.class);
+        when(rmProvider.getIfAvailable()).thenReturn(null);
+        when(extProvider.getIfAvailable(any(Supplier.class)))
+            .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(0)).get());
+        SkillClientOperationServiceImpl providerService = new SkillClientOperationServiceImpl(
+            skillOperationService, manifestService, aiResourceVersionPersistService, rmProvider,
+            extProvider);
+        
+        // Digest failure falls back to null MD5
+        when(manifestService.query("public", "skill-bad")).thenReturn(manifest("1.0.0"));
+        when(aiResourceVersionPersistService.find("public", "skill-bad",
+            Constants.Skills.RESOURCE_TYPE_SKILL, "1.0.0")).thenReturn(versionRow("{}"));
+        Skill brokenSkill = mock(Skill.class);
+        when(brokenSkill.getSkillMd()).thenThrow(new IllegalStateException("digest boom"));
+        when(skillOperationService.querySkill("public", "skill-bad", null, null))
+            .thenReturn(brokenSkill);
+        SkillQueryResult digestFailure =
+            providerService.querySkill("public", "skill-bad", null, null, null);
+        assertSame(brokenSkill, digestFailure.getSkill());
+        assertNull(digestFailure.getMd5());
+        
+        // Extension resolves manifest version and skips MD5 backfill when effectiveMd5 is blank
+        SkillRuntimeQueryExtension manifestExt = new SkillRuntimeQueryExtension() {
+            
+            @Override
+            public String resolveManifestVersion(SkillIndexManifest manifest, String version,
+                String label) {
+                return "canary".equals(label) ? "CANARY" : null;
+            }
+            
+            @Override
+            public String resolveEffectiveMd5(String resolvedVersion, String storedMd5,
+                Skill skill) {
+                return null;
+            }
+            
+            @Override
+            public boolean shouldBackfillMd5(String resolvedVersion) {
+                return false;
+            }
+        };
+        SkillClientOperationServiceImpl extService = new SkillClientOperationServiceImpl(
+            skillOperationService, manifestService, aiResourceVersionPersistService, null,
+            manifestExt);
+        when(manifestService.query("public", "skill-ext")).thenReturn(manifest("1.0.0"));
+        when(aiResourceVersionPersistService.find("public", "skill-ext",
+            Constants.Skills.RESOURCE_TYPE_SKILL, "CANARY")).thenReturn(versionRow("{}"));
+        Skill okSkill = newSkill();
+        when(skillOperationService.querySkill("public", "skill-ext", null, "canary"))
+            .thenReturn(okSkill);
+        SkillQueryResult extResult =
+            extService.querySkill("public", "skill-ext", null, "canary", null);
+        assertSame(okSkill, extResult.getSkill());
+        assertEquals("CANARY", extResult.getResolvedVersion());
+        assertNull(extResult.getMd5());
+        verify(aiResourceVersionPersistService, never()).updateStorageMd5(any(), any(), any(),
+            any(), any());
     }
     
     private static SkillIndexManifest manifest(String version) {
