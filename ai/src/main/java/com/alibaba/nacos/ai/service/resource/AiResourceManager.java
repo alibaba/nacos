@@ -54,6 +54,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
@@ -191,13 +192,31 @@ public class AiResourceManager {
     private void updateVersionInfoCas(String namespaceId, AiResource meta,
         ResourceVersionInfo initialInfo, VersionInfoMutator mutator,
         BiConsumer<AiResource, AiResource> valueCustomizer) throws NacosException {
+        updateVersionInfoCas(namespaceId, meta, initialInfo, mutator, valueCustomizer, null);
+    }
+    
+    private void updateVersionInfoCas(String namespaceId, AiResource meta,
+        ResourceVersionInfo initialInfo, VersionInfoMutator mutator,
+        BiConsumer<AiResource, AiResource> valueCustomizer, AiResourceCasContext casContext)
+        throws NacosException {
         if (meta == null || meta.getMetaVersion() == null) {
             throw new NacosApiException(NacosException.SERVER_ERROR, ErrorCode.SERVER_ERROR,
                 "Meta version missing");
         }
+        Long expectedResourceId = casContext == null ? null : casContext.getExpectedResourceId();
+        Long expectedMetaVersion = casContext == null ? null : casContext.getExpectedMetaVersion();
         AiResource latestMeta = meta;
         long expected = meta.getMetaVersion();
         for (int i = 0; i < AiResourceConstants.MAX_WORKING_VERSION_RETRY; i++) {
+            if (expectedResourceId != null
+                && !Objects.equals(expectedResourceId, latestMeta.getId())) {
+                throw new NacosApiException(NacosException.CONFLICT, ErrorCode.RESOURCE_CONFLICT,
+                    "Resource identity changed during update: " + meta.getName());
+            }
+            if (expectedMetaVersion != null && !Objects.equals(expectedMetaVersion, expected)) {
+                throw new NacosApiException(NacosException.CONFLICT, ErrorCode.RESOURCE_CONFLICT,
+                    "Meta version changed during update: " + meta.getName());
+            }
             ResourceVersionInfo latestInfo =
                 i == 0 && initialInfo != null ? initialInfo : requireVersionInfo(latestMeta);
             ResourceVersionInfo nextInfo = mutator.mutate(latestInfo);
@@ -205,8 +224,12 @@ public class AiResourceManager {
             if (valueCustomizer != null) {
                 valueCustomizer.accept(newValue, latestMeta);
             }
-            if (aiResourcePersistService.updateMetaCas(namespaceId, meta.getName(), meta.getType(),
-                expected, newValue)) {
+            boolean updated = expectedResourceId != null
+                ? aiResourcePersistService.updateMetaCas(expectedResourceId, namespaceId,
+                    meta.getName(), meta.getType(), expected, newValue)
+                : aiResourcePersistService.updateMetaCas(namespaceId, meta.getName(),
+                    meta.getType(), expected, newValue);
+            if (updated) {
                 return;
             }
             latestMeta = aiResourcePersistService.find(namespaceId, meta.getName(), meta.getType());
@@ -1675,6 +1698,104 @@ public class AiResourceManager {
             deleteVersion(namespaceId, name, type, editing);
         }
         AiResourceTraceService.logSuccess(type, name, editing,
+            AiResourceTraceService.OP_DELETE_DRAFT,
+            VisibilityHelper.resolveCurrentIdentity(), VisibilityHelper.resolveClientIp());
+    }
+    
+    /**
+     * Delete the current draft while binding the operation to CAS preconditions captured in
+     * {@link AiResourceCasContext}.
+     *
+     * <p>Prevents concurrent creation or replacement of a different working draft from being
+     * deleted by a stale request. When {@code casContext} is {@code null}, delegates to
+     * {@link #doDeleteDraft(String, String, String, VersionStorageDeleter)}. When
+     * {@link AiResourceCasContext.WorkingPointer#NONE} or a blank expected version is specified,
+     * resource existence, write permissions, and resource identity are still verified before
+     * returning without modifying any concurrently created working draft.</p>
+     *
+     * @param namespaceId    namespace
+     * @param name           resource name
+     * @param type           resource type
+     * @param casContext     CAS precondition context (may be {@code null} for unconstrained legacy
+     *                       deletion)
+     * @param storageDeleter callback to delete resource-specific storage files
+     */
+    public void doDeleteDraft(String namespaceId, String name, String type,
+        AiResourceCasContext casContext, VersionStorageDeleter storageDeleter)
+        throws NacosException {
+        if (casContext == null) {
+            doDeleteDraft(namespaceId, name, type, storageDeleter);
+            return;
+        }
+        AiResource meta = requireMeta(namespaceId, name, type);
+        VisibilityHelper.checkWritableResource(meta);
+        String expectedVersion = casContext.getExpectedWorkingVersion();
+        if (casContext.getExpectedResourceId() != null
+            && !Objects.equals(casContext.getExpectedResourceId(), meta.getId())) {
+            throw workingVersionConflict("delete draft", expectedVersion);
+        }
+        if (casContext.getExpectedMetaVersion() != null
+            && !Objects.equals(casContext.getExpectedMetaVersion(), meta.getMetaVersion())) {
+            throw workingVersionConflict("delete draft", expectedVersion);
+        }
+        AiResourceCasContext.WorkingPointer pointer = casContext.getExpectedWorkingPointer();
+        if (pointer == AiResourceCasContext.WorkingPointer.NONE
+            || StringUtils.isBlank(expectedVersion)) {
+            return;
+        }
+        ResourceVersionInfo info = requireVersionInfo(meta);
+        if (pointer == AiResourceCasContext.WorkingPointer.REVIEWING) {
+            if (StringUtils.isNotBlank(info.getEditingVersion())
+                || !StringUtils.equals(info.getReviewingVersion(), expectedVersion)) {
+                throw workingVersionConflict("delete draft", expectedVersion);
+            }
+            AiResourceVersion rv =
+                aiResourceVersionPersistService.find(namespaceId, name, type, expectedVersion);
+            if (rv == null || (!AiResourceConstants.VERSION_STATUS_REVIEWED
+                .equalsIgnoreCase(rv.getStatus())
+                && !AiResourceConstants.VERSION_STATUS_DRAFT
+                    .equalsIgnoreCase(rv.getStatus()))) {
+                return;
+            }
+            updateVersionInfoCas(namespaceId, meta, info, latestInfo -> {
+                if (StringUtils.isNotBlank(latestInfo.getEditingVersion())) {
+                    throw workingVersionConflict("delete draft", expectedVersion);
+                }
+                ensureWorkingVersionMatches(latestInfo.getReviewingVersion(), expectedVersion,
+                    "delete draft");
+                latestInfo.setReviewingVersion(null);
+                return latestInfo;
+            }, null, casContext);
+            storageDeleter.deleteStorage(rv);
+            deleteVersion(namespaceId, name, type, expectedVersion);
+            AiResourceTraceService.logSuccess(type, name, expectedVersion,
+                AiResourceTraceService.OP_DELETE_DRAFT,
+                VisibilityHelper.resolveCurrentIdentity(),
+                VisibilityHelper.resolveClientIp());
+            return;
+        }
+        
+        if (!StringUtils.equals(info.getEditingVersion(), expectedVersion)) {
+            throw workingVersionConflict("delete draft", expectedVersion);
+        }
+        AiResourceVersion v =
+            aiResourceVersionPersistService.find(namespaceId, name, type, expectedVersion);
+        
+        // Clear meta pointer first
+        updateVersionInfoCas(namespaceId, meta, info, latestInfo -> {
+            ensureWorkingVersionMatches(latestInfo.getEditingVersion(), expectedVersion,
+                "delete draft");
+            latestInfo.setEditingVersion(null);
+            return latestInfo;
+        }, null, casContext);
+        
+        // Delete version row and storage only if status is draft
+        if (v != null && AiResourceConstants.VERSION_STATUS_DRAFT
+            .equalsIgnoreCase(v.getStatus())) {
+            storageDeleter.deleteStorage(v);
+            deleteVersion(namespaceId, name, type, expectedVersion);
+        }
+        AiResourceTraceService.logSuccess(type, name, expectedVersion,
             AiResourceTraceService.OP_DELETE_DRAFT,
             VisibilityHelper.resolveCurrentIdentity(), VisibilityHelper.resolveClientIp());
     }

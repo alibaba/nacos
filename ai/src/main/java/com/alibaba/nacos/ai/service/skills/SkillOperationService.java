@@ -262,9 +262,27 @@ public interface SkillOperationService {
     /**
      * Publish a reviewing version. Must have pipeline all passed when pipeline exists.
      *
-     * @param updateLatestLabel retained for compatibility and ignored; latest is server-managed
+     * @param namespaceId       namespace ID
+     * @param name              skill name
+     * @param version           version to publish
+     * @param updateLatestLabel retained for backward compatibility and ignored
+     * @throws NacosException if publish failed
      */
-    void publish(String namespaceId, String name, String version, boolean updateLatestLabel)
+    default void publish(String namespaceId, String name, String version, boolean updateLatestLabel)
+        throws NacosException {
+        publish(namespaceId, name, version, (String) null);
+    }
+    
+    /**
+     * Publish a reviewing version with an optional publish commit message.
+     *
+     * @param namespaceId namespace ID
+     * @param name        skill name
+     * @param version     version to publish
+     * @param commitMsg   optional publish commit message
+     * @throws NacosException if publish failed
+     */
+    void publish(String namespaceId, String name, String version, String commitMsg)
         throws NacosException;
     
     /**
@@ -272,12 +290,29 @@ public interface SkillOperationService {
      * Accepts draft, reviewing, and reviewed versions.
      * Should only be invoked by admin users.
      *
-     * @param namespaceId      namespace ID
-     * @param name             skill name
-     * @param version          version to force-publish
-     * @param updateLatestLabel retained for compatibility and ignored; latest is server-managed
+     * @param namespaceId       namespace ID
+     * @param name              skill name
+     * @param version           version to force-publish
+     * @param updateLatestLabel retained for backward compatibility and ignored
+     * @throws NacosException if force-publish failed
      */
-    void forcePublish(String namespaceId, String name, String version, boolean updateLatestLabel)
+    default void forcePublish(String namespaceId, String name, String version,
+        boolean updateLatestLabel) throws NacosException {
+        forcePublish(namespaceId, name, version, (String) null);
+    }
+    
+    /**
+     * Force-publish a skill version, bypassing pipeline validation, with an optional commit message.
+     * Accepts draft, reviewing, and reviewed versions.
+     * Should only be invoked by admin users.
+     *
+     * @param namespaceId namespace ID
+     * @param name        skill name
+     * @param version     version to force-publish
+     * @param commitMsg   optional publish commit message
+     * @throws NacosException if force-publish failed
+     */
+    void forcePublish(String namespaceId, String name, String version, String commitMsg)
         throws NacosException;
     
     /**

@@ -3065,6 +3065,157 @@ class AiResourceManagerTest {
             eq(RESOURCE_TYPE), eq("v1"), anyString());
     }
     
+    // ---- doDeleteDraft with AiResourceCasContext ----
+    
+    @Test
+    void doDeleteDraftWithBlankExpectedVersionDoesNotDeleteConcurrentlyCreatedDraft()
+        throws NacosException {
+        AiResource meta = buildMeta("res");
+        meta.setId(10L);
+        meta.setVersionInfo("{\"editingVersion\":\"v2\",\"labels\":{},\"onlineCnt\":0}");
+        when(aiResourcePersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE)).thenReturn(meta);
+        AiResourceManager.VersionStorageDeleter deleter =
+            mock(AiResourceManager.VersionStorageDeleter.class);
+        
+        AiResourceCasContext emptyCtx =
+            AiResourceCasContext.fromObservedDraft(meta, new ResourceVersionInfo());
+        assertEquals(AiResourceCasContext.WorkingPointer.NONE,
+            emptyCtx.getExpectedWorkingPointer());
+        manager.doDeleteDraft(NAMESPACE_ID, "res", RESOURCE_TYPE, emptyCtx, deleter);
+        
+        verify(aiResourcePersistService, never()).updateMetaCas(anyString(), anyString(),
+            anyString(), anyLong(), any());
+        verify(aiResourcePersistService, never()).updateMetaCas(anyLong(), anyString(), anyString(),
+            anyString(), anyLong(), any());
+        verify(aiResourceVersionPersistService, never()).delete(anyString(), anyString(),
+            anyString(), anyString());
+        verify(deleter, never()).deleteStorage(any());
+    }
+    
+    @Test
+    void doDeleteDraftWithExpectedTargetRejectsChangedWorkingVersionResourceIdAndMetaVersion() {
+        AiResource meta = buildMeta("res");
+        meta.setId(10L);
+        meta.setMetaVersion(3L);
+        meta.setVersionInfo("{\"editingVersion\":\"v2\",\"labels\":{},\"onlineCnt\":0}");
+        when(aiResourcePersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE)).thenReturn(meta);
+        AiResourceManager.VersionStorageDeleter deleter =
+            mock(AiResourceManager.VersionStorageDeleter.class);
+        
+        NacosApiException versionMismatch = assertThrows(NacosApiException.class,
+            () -> manager.doDeleteDraft(NAMESPACE_ID, "res", RESOURCE_TYPE,
+                AiResourceCasContext.forEditingDraft(10L, "v1"), deleter));
+        assertEquals(NacosException.CONFLICT, versionMismatch.getErrCode());
+        
+        NacosApiException idMismatch = assertThrows(NacosApiException.class,
+            () -> manager.doDeleteDraft(NAMESPACE_ID, "res", RESOURCE_TYPE,
+                AiResourceCasContext.forEditingDraft(9L, "v2"), deleter));
+        assertEquals(NacosException.CONFLICT, idMismatch.getErrCode());
+        
+        NacosApiException metaVersionMismatch = assertThrows(NacosApiException.class,
+            () -> manager.doDeleteDraft(NAMESPACE_ID, "res", RESOURCE_TYPE,
+                AiResourceCasContext.builder().expectedResourceId(10L).expectedMetaVersion(2L)
+                    .expectedWorkingPointer(AiResourceCasContext.WorkingPointer.EDITING)
+                    .expectedWorkingVersion("v2").build(),
+                deleter));
+        assertEquals(NacosException.CONFLICT, metaVersionMismatch.getErrCode());
+        
+        verify(aiResourceVersionPersistService, never()).delete(anyString(), anyString(),
+            anyString(), anyString());
+    }
+    
+    @Test
+    void doDeleteDraftWithExpectedResourceIdRejectsRecreatedResourceOnCasRetry() {
+        AiResource initial = buildMeta("res");
+        initial.setId(10L);
+        initial.setMetaVersion(1L);
+        initial.setVersionInfo("{\"editingVersion\":\"v1\",\"labels\":{},\"onlineCnt\":0}");
+        AiResource recreated = buildMeta("res");
+        recreated.setId(11L);
+        recreated.setMetaVersion(2L);
+        recreated.setVersionInfo("{\"editingVersion\":\"v1\",\"labels\":{},\"onlineCnt\":0}");
+        when(aiResourcePersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE))
+            .thenReturn(initial, recreated);
+        AiResourceVersion v1 = new AiResourceVersion();
+        v1.setVersion("v1");
+        v1.setStatus(AiResourceConstants.VERSION_STATUS_DRAFT);
+        when(aiResourceVersionPersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1"))
+            .thenReturn(v1);
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(NAMESPACE_ID), eq("res"),
+            eq(RESOURCE_TYPE), eq(1L), any())).thenReturn(false);
+        AiResourceManager.VersionStorageDeleter deleter =
+            mock(AiResourceManager.VersionStorageDeleter.class);
+        
+        NacosApiException ex = assertThrows(NacosApiException.class,
+            () -> manager.doDeleteDraft(NAMESPACE_ID, "res", RESOURCE_TYPE,
+                AiResourceCasContext.forEditingDraft(10L, "v1"), deleter));
+        assertEquals(NacosException.CONFLICT, ex.getErrCode());
+        verify(aiResourceVersionPersistService, never()).delete(anyString(), anyString(),
+            anyString(), anyString());
+    }
+    
+    @Test
+    void doDeleteDraftWithExpectedReviewingDeletesReviewedAndRejectsChangedTarget()
+        throws NacosException {
+        AiResource meta = buildMeta("res");
+        meta.setId(10L);
+        meta.setMetaVersion(1L);
+        meta.setVersionInfo("{\"reviewingVersion\":\"v1\",\"labels\":{},\"onlineCnt\":0}");
+        when(aiResourcePersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE)).thenReturn(meta);
+        AiResourceVersion rv = new AiResourceVersion();
+        rv.setVersion("v1");
+        rv.setStatus(AiResourceConstants.VERSION_STATUS_REVIEWED);
+        when(aiResourceVersionPersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1"))
+            .thenReturn(rv);
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(NAMESPACE_ID), eq("res"),
+            eq(RESOURCE_TYPE), eq(1L), any())).thenReturn(true);
+        AiResourceManager.VersionStorageDeleter deleter =
+            mock(AiResourceManager.VersionStorageDeleter.class);
+        
+        ResourceVersionInfo observedInfo = new ResourceVersionInfo();
+        observedInfo.setReviewingVersion("v1");
+        AiResourceCasContext reviewingCtx =
+            AiResourceCasContext.fromObservedDraft(meta, observedInfo);
+        assertEquals(AiResourceCasContext.WorkingPointer.REVIEWING,
+            reviewingCtx.getExpectedWorkingPointer());
+        manager.doDeleteDraft(NAMESPACE_ID, "res", RESOURCE_TYPE, reviewingCtx, deleter);
+        
+        verify(aiResourcePersistService).updateMetaCas(eq(10L), eq(NAMESPACE_ID), eq("res"),
+            eq(RESOURCE_TYPE), eq(1L), any());
+        verify(deleter).deleteStorage(rv);
+        verify(aiResourceVersionPersistService).delete(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1");
+        
+        meta.setVersionInfo("{\"editingVersion\":\"v2\",\"reviewingVersion\":\"v1\"}");
+        NacosApiException ex = assertThrows(NacosApiException.class,
+            () -> manager.doDeleteDraft(NAMESPACE_ID, "res", RESOURCE_TYPE, reviewingCtx,
+                deleter));
+        assertEquals(NacosException.CONFLICT, ex.getErrCode());
+    }
+    
+    @Test
+    void doDeleteDraftWithNullCasContextDelegatesToLegacyUnconstrainedDelete()
+        throws NacosException {
+        AiResource meta = buildMeta("res");
+        meta.setMetaVersion(1L);
+        meta.setVersionInfo("{\"editingVersion\":\"v1\",\"labels\":{},\"onlineCnt\":0}");
+        when(aiResourcePersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE)).thenReturn(meta);
+        AiResourceVersion v1 = new AiResourceVersion();
+        v1.setVersion("v1");
+        v1.setStatus(AiResourceConstants.VERSION_STATUS_DRAFT);
+        when(aiResourceVersionPersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1"))
+            .thenReturn(v1);
+        when(aiResourcePersistService.updateMetaCas(eq(NAMESPACE_ID), eq("res"),
+            eq(RESOURCE_TYPE), eq(1L), any())).thenReturn(true);
+        AiResourceManager.VersionStorageDeleter deleter =
+            mock(AiResourceManager.VersionStorageDeleter.class);
+        
+        manager.doDeleteDraft(NAMESPACE_ID, "res", RESOURCE_TYPE, (AiResourceCasContext) null,
+            deleter);
+        
+        verify(deleter).deleteStorage(v1);
+        verify(aiResourceVersionPersistService).delete(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1");
+    }
+    
     // ---- Helper ----
     
     private static AiResource buildMeta(String name) {

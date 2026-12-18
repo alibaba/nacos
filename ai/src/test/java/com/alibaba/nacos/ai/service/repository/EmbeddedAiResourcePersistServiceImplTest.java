@@ -149,6 +149,32 @@ class EmbeddedAiResourcePersistServiceImplTest {
     }
     
     @Test
+    void updateMetaCasByIdShouldBindIdAndVerifyReadBack() {
+        AiResource updated = newResource();
+        updated.setId(9L);
+        updated.setMetaVersion(2L);
+        AiResource recreated = newResource();
+        recreated.setId(10L);
+        recreated.setMetaVersion(2L);
+        when(databaseOperate.blockUpdate()).thenReturn(true, true, false);
+        when(databaseOperate.queryOne(anyString(), any(Object[].class),
+            eq(AiResourceRowMappers.AI_RESOURCE_ROW_MAPPER))).thenReturn(updated, recreated);
+        
+        assertTrue(service.updateMetaCas(9L, "public", "skill-a", "skill", 1L, newResource()));
+        ModifyRequest idUpdate = EmbeddedStorageContextHolder.getCurrentSqlContext().get(0);
+        assertTrue(idUpdate.getSql().contains("WHERE id=? AND namespace_id=?"));
+        assertEquals(10, idUpdate.getArgs().length);
+        assertEquals(9L, idUpdate.getArgs()[5]);
+        assertEquals("public", idUpdate.getArgs()[6]);
+        assertEquals("skill-a", idUpdate.getArgs()[7]);
+        assertEquals("skill", idUpdate.getArgs()[8]);
+        assertEquals(1L, idUpdate.getArgs()[9]);
+        
+        assertFalse(service.updateMetaCas(9L, "public", "skill-a", "skill", 1L, newResource()));
+        assertFalse(service.updateMetaCas(9L, "public", "skill-a", "skill", 1L, newResource()));
+    }
+    
+    @Test
     void deleteShouldReturnZeroWhenMissingAndOneWhenDeleted() {
         when(databaseOperate.queryOne(anyString(), any(Object[].class),
             eq(AiResourceRowMappers.AI_RESOURCE_ROW_MAPPER))).thenReturn(null, newResource());
