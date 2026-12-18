@@ -237,12 +237,14 @@ The default plugin stores:
 `ROLE_ADMIN` is the global administrator role. Users with this role may access
 all resources and console management operations.
 
-Fuzzy search over users, roles, and permissions escapes the `_` wildcard with a
-backslash so that it is matched literally. A backslash is only the default LIKE
-escape character on some databases, so the embedded storage declares
-`ESCAPE '\'` explicitly. The clause qualifies the single `LIKE` predicate it
-immediately follows, so a query combining several fuzzy filters MUST repeat the
-clause after every one of them.
+For fuzzy searches over users, roles, and permissions, escape backslashes (`\`)
+first, then escape `_` so that it matches literally, and finally convert the
+Nacos wildcard `*` to the SQL `LIKE` wildcard `%`.
+
+A backslash is only the default `LIKE` escape character on some databases, so
+the embedded storage declares `ESCAPE '\'` explicitly. The clause qualifies the
+single `LIKE` predicate it immediately follows, so a query combining several
+fuzzy filters MUST repeat the clause after every one of them.
 
 The rule applies to every fuzzy entry point of a resource, not only to the paged
 search. The name searches backing the console autocompletion (`findRoleNames`,
