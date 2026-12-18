@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package com.alibaba.nacos.bootstrap;
+package com.alibaba.nacos.nativeimage;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -78,10 +78,10 @@ class NacosApplicationAotProcessorTest {
     void shouldWriteInitializersWithoutTypeReachedCondition() throws Exception {
         RuntimeHints hints = new RuntimeHints();
         NacosApplicationAotProcessor.registerInitializers(hints, index());
-        new FileNativeConfigurationWriter(temporary, "com.alibaba.nacos", "nacos-bootstrap-aot")
+        new FileNativeConfigurationWriter(temporary, "com.alibaba.nacos", "nacos-native-aot")
             .write(hints);
         Path metadata = temporary.resolve("META-INF/native-image/com.alibaba.nacos/"
-            + "nacos-bootstrap-aot/reachability-metadata.json");
+            + "nacos-native-aot/reachability-metadata.json");
         String json = Files.readString(metadata);
         for (String initializer : INITIALIZERS) {
             assertTrue(json.contains(initializer), initializer);

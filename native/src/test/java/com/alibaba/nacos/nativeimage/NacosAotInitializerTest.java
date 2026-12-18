@@ -14,14 +14,14 @@
  * limitations under the License.
  */
 
-package com.alibaba.nacos.bootstrap;
+package com.alibaba.nacos.nativeimage;
 
 import com.alibaba.nacos.sys.env.DeploymentType;
 import com.alibaba.nacos.sys.env.EnvUtil;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.springframework.aot.AotDetector;
-import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.SpringApplication;
 import org.springframework.boot.context.event.ApplicationPreparedEvent;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.ApplicationContextInitializer;
@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -49,19 +50,19 @@ class NacosAotInitializerTest {
     
     @Test
     void shouldLeaveOrdinaryJvmBootstrapUntouched() {
-        SpringApplicationBuilder builder = new SpringApplicationBuilder(NacosBootstrap.class);
-        var initializers = builder.application().getInitializers();
-        var listeners = builder.application().getListeners();
+        SpringApplication application = new SpringApplication();
+        var initializers = application.getInitializers();
+        var listeners = application.getListeners();
         try (MockedStatic<AotDetector> detector = mockStatic(AotDetector.class);
             MockedStatic<PropertiesLoaderUtils> loader = mockStatic(PropertiesLoaderUtils.class);
             MockedStatic<EnvUtil> environment = mockStatic(EnvUtil.class)) {
             detector.when(AotDetector::useGeneratedArtifacts).thenReturn(false);
-            assertSame(builder, NacosAotInitializer.configure(builder, "core"));
-            assertSame(builder, NacosAotInitializer.configure(builder, "web"));
-            assertSame(builder, NacosAotInitializer.configure(builder, "console"));
-            assertSame(builder, NacosAotInitializer.configure(builder, "ai-registry"));
-            assertEquals(initializers, builder.application().getInitializers());
-            assertEquals(listeners, builder.application().getListeners());
+            assertFalse(NacosAotInitializer.configure(application, "core"));
+            assertFalse(NacosAotInitializer.configure(application, "web"));
+            assertFalse(NacosAotInitializer.configure(application, "console"));
+            assertFalse(NacosAotInitializer.configure(application, "ai-registry"));
+            assertEquals(initializers, application.getInitializers());
+            assertEquals(listeners, application.getListeners());
             loader.verifyNoInteractions();
             environment.verifyNoInteractions();
         }
@@ -75,7 +76,7 @@ class NacosAotInitializerTest {
             loader.when(() -> PropertiesLoaderUtils.loadProperties(any(Resource.class)))
                 .thenThrow(new IOException("missing index"));
             IllegalStateException error = assertThrows(IllegalStateException.class,
-                () -> NacosAotInitializer.configure(new SpringApplicationBuilder(), "core"));
+                () -> NacosAotInitializer.configure(new SpringApplication(), "core"));
             assertTrue(error.getMessage().contains(NacosAotInitializer.INDEX));
             assertTrue(error.getMessage().contains("spring.aot.enabled"));
         }
@@ -91,7 +92,7 @@ class NacosAotInitializerTest {
             loader.when(() -> PropertiesLoaderUtils.loadProperties(any(Resource.class)))
                 .thenReturn(index);
             IllegalStateException error = assertThrows(IllegalStateException.class,
-                () -> NacosAotInitializer.configure(new SpringApplicationBuilder(), "web"));
+                () -> NacosAotInitializer.configure(new SpringApplication(), "web"));
             assertTrue(error.getMessage().contains("web"));
         }
     }
@@ -134,31 +135,31 @@ class NacosAotInitializerTest {
             detector.when(AotDetector::useGeneratedArtifacts).thenReturn(true);
             loader.when(() -> PropertiesLoaderUtils.loadProperties(any(Resource.class)))
                 .thenReturn(index);
-            SpringApplicationBuilder builder = new SpringApplicationBuilder();
-            var original = builder.application().getListeners();
-            NacosAotInitializer.configure(builder, "core");
+            SpringApplication application = new SpringApplication();
+            var original = application.getListeners();
+            NacosAotInitializer.configure(application, "core");
             ApplicationListener<ApplicationPreparedEvent> listener =
-                (ApplicationListener<ApplicationPreparedEvent>) builder.application().getListeners()
+                (ApplicationListener<ApplicationPreparedEvent>) application.getListeners()
                     .stream().filter(item -> !original.contains(item)).findFirst().orElseThrow();
             listener.onApplicationEvent(
-                new ApplicationPreparedEvent(builder.application(), new String[0], context));
+                new ApplicationPreparedEvent(application, new String[0], context));
             context.getEnvironment().getPropertySources()
                 .addFirst(new MapPropertySource("custom-environment-plugin",
                     Map.of("nacos.plugin.datasource-dialect.type", "mysql")));
-            listener.onApplicationEvent(new ApplicationPreparedEvent(
-                new SpringApplicationBuilder().application(), new String[0], context));
+            listener.onApplicationEvent(new ApplicationPreparedEvent(new SpringApplication(),
+                new String[0], context));
             IllegalStateException error =
                 assertThrows(IllegalStateException.class, () -> listener.onApplicationEvent(
-                    new ApplicationPreparedEvent(builder.application(), new String[0], context)));
+                    new ApplicationPreparedEvent(application, new String[0], context)));
             assertTrue(error.getMessage().contains("datasource"));
         }
     }
     
     @SuppressWarnings("unchecked")
     private void initialize(String phase, GenericApplicationContext context) {
-        SpringApplicationBuilder builder =
-            NacosAotInitializer.configure(new SpringApplicationBuilder(), phase);
-        builder.application().getInitializers().stream()
+        SpringApplication application = new SpringApplication();
+        NacosAotInitializer.configure(application, phase);
+        application.getInitializers().stream()
             .filter(AotApplicationContextInitializer.class::isInstance)
             .map(
                 initializer -> (ApplicationContextInitializer<GenericApplicationContext>) initializer)
