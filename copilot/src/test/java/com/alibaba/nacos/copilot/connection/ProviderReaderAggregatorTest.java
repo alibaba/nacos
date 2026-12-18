@@ -185,21 +185,21 @@ class ProviderReaderAggregatorTest {
     
     @Test
     void testEveryConnectionIsValidated() {
-        CopilotModelConnection unavailable = buildConnection("prod-qwen", "qwen-max", true, 10)
-            .withAvailability(false, "no provider");
-        when(connectionValidator.validate(any())).thenReturn(unavailable);
+        CopilotModelConnection invalid = buildConnection("prod-qwen", "qwen-max", true, 10)
+            .withConfigValidity(false, "no provider");
+        when(connectionValidator.validate(any())).thenReturn(invalid);
         ProviderReaderAggregator aggregator = aggregator(
             reader(10, Collections.singletonList(
                 buildConnection("prod-qwen", "qwen-max", true, 10))));
         
         ConnectionTable table = aggregator.readAll(CONTEXT);
         
-        assertFalse(table.get("prod-qwen").isAvailable());
-        assertEquals("no provider", table.get("prod-qwen").getUnavailableReason());
+        assertFalse(table.get("prod-qwen").isConfigValid());
+        assertEquals("no provider", table.get("prod-qwen").getInvalidReason());
     }
     
     @Test
-    void testValidationFailureMarksOnlyThatConnectionUnavailable() {
+    void testValidationFailureMarksOnlyThatConnectionInvalid() {
         when(connectionValidator.validate(any())).thenAnswer(invocation -> {
             CopilotModelConnection connection = invocation.getArgument(0);
             if ("broken".equals(connection.getName())) {
@@ -213,9 +213,9 @@ class ProviderReaderAggregatorTest {
         
         ConnectionTable table = aggregator.readAll(CONTEXT);
         
-        assertFalse(table.get("broken").isAvailable());
-        assertEquals("probe failed", table.get("broken").getUnavailableReason());
-        assertTrue(table.get("prod-qwen").isAvailable());
+        assertFalse(table.get("broken").isConfigValid());
+        assertEquals("probe failed", table.get("broken").getInvalidReason());
+        assertTrue(table.get("prod-qwen").isConfigValid());
     }
     
     @Test

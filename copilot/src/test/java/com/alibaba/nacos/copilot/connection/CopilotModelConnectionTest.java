@@ -56,7 +56,7 @@ class CopilotModelConnectionTest {
         assertEquals("https://my-model.example.com/v1", connection.getBaseUrl());
         assertEquals("/my_endpoint-v1", connection.getEndpointPath());
         assertEquals("Option_Value-2", connection.getOptions().get("option_name"));
-        assertEquals("prodqwen2", connection.withAvailability(false, "no provider").getName());
+        assertEquals("prodqwen2", connection.withConfigValidity(false, "no provider").getName());
     }
     
     @Test
@@ -126,12 +126,12 @@ class CopilotModelConnectionTest {
         
         assertEquals(ConnectionSource.LEGACY, connection.getSource());
         assertEquals(100, connection.getPriority());
-        assertTrue(connection.isAvailable());
-        assertNull(connection.getUnavailableReason());
+        assertTrue(connection.isConfigValid());
+        assertNull(connection.getInvalidReason());
     }
     
     @Test
-    void testWithAvailabilityKeepsOtherFields() {
+    void testWithConfigValidityKeepsOtherFields() {
         CopilotModelConnection connection = CopilotModelConnection.builder()
             .name("prod-qwen")
             .providerId("dashscope")
@@ -140,13 +140,13 @@ class CopilotModelConnectionTest {
             .priority(10)
             .build();
         
-        CopilotModelConnection unavailable = connection.withAvailability(false, "no key");
+        CopilotModelConnection invalid = connection.withConfigValidity(false, "no key");
         
-        assertFalse(unavailable.isAvailable());
-        assertEquals("no key", unavailable.getUnavailableReason());
-        assertEquals("prodqwen", unavailable.getName());
-        assertEquals(ConnectionSource.DEPLOYMENT, unavailable.getSource());
-        assertEquals(10, unavailable.getPriority());
-        assertTrue(connection.isAvailable());
+        assertFalse(invalid.isConfigValid());
+        assertEquals("no key", invalid.getInvalidReason());
+        assertEquals("prodqwen", invalid.getName());
+        assertEquals(ConnectionSource.DEPLOYMENT, invalid.getSource());
+        assertEquals(10, invalid.getPriority());
+        assertTrue(connection.isConfigValid());
     }
 }

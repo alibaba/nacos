@@ -110,8 +110,8 @@ public class DeploymentConfigProviderReader implements ProviderReader {
                     .name(declared)
                     .source(ConnectionSource.DEPLOYMENT)
                     .priority(ORDER)
-                    .available(false)
-                    .unavailableReason("Invalid connection declaration: " + detail)
+                    .configValid(false)
+                    .invalidReason("Invalid connection declaration: " + detail)
                     .build());
             }
         }

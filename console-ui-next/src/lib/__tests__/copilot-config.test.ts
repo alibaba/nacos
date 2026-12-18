@@ -4,7 +4,6 @@ import {
   buildCopilotConfigPayload,
   changedLegacyFields,
   changedSelection,
-  isConnectionUsable,
   isInvalidMaskedApiKeyEdit,
   isSelectionOverriddenByDeployment,
   isStoredSelectionNotEffective,
@@ -16,14 +15,14 @@ const deploymentConnection: CopilotConnectionInfo = {
   name: 'prod-qwen',
   source: 'DEPLOYMENT',
   enabled: true,
-  available: true,
+  configValid: true,
 };
 
 const legacyConnection: CopilotConnectionInfo = {
   name: 'legacy',
   source: 'LEGACY',
   enabled: true,
-  available: true,
+  configValid: true,
   apiKeyConfigured: true,
 };
 
@@ -116,12 +115,6 @@ describe('copilot config payload', () => {
     ).toBe('te******34');
   });
 
-  it('treats only enabled and available connections as usable', () => {
-    expect(isConnectionUsable(deploymentConnection)).toBe(true);
-    expect(isConnectionUsable({ ...deploymentConnection, enabled: false })).toBe(false);
-    expect(isConnectionUsable({ ...deploymentConnection, available: false })).toBe(false);
-  });
-
   it('reports a deployment-owned selection regardless of the stored value', () => {
     expect(
       isSelectionOverriddenByDeployment({
@@ -153,7 +146,7 @@ describe('stored selection preservation', () => {
     expect(resolveInitialSelection({ selectedConnection: 'gone' })).toBe('gone');
     expect(resolveInitialSelection({
       selectedConnection: 'legacy',
-      connections: [{ name: 'legacy', enabled: true, available: false }],
+      connections: [{ name: 'legacy', enabled: true, configValid: false }],
     })).toBe('legacy');
     expect(resolveInitialSelection({})).toBe('');
   });

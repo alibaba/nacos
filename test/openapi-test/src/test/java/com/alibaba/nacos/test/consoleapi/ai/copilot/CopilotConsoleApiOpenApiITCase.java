@@ -36,10 +36,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <ul>
  *     <li>Expected capability: patch-only saves preserve omitted fields and explicit null clears;
  *     Automatic persists a clear declaration. Sequential saves and masked-key round trips preserve
- *     previous updates. Reads expose masked credentials and sanitized connection metadata.</li>
+ *     previous updates. Reads expose masked credentials and sanitized connection metadata with
+ *     a declaration-validity flag and diagnostic.</li>
  *     <li>Boundary/validation: SSE skill/prompt endpoints accept empty bodies as controlled error
  *     events and validate required fields before invoking an LLM provider. Non-editable config
- *     fields are accepted but ignored; invalid selection rejects the whole patch.</li>
+ *     fields are accepted but ignored; a selection that does not name a declared connection
+ *     rejects the whole patch, while a declared but disabled or not runnable connection is
+ *     accepted because usability is decided at call time.</li>
  *     <li>Exception/error handling: malformed config bodies return HTTP 400. Copilot SSE validation
  *     failures complete with an {@code error} event rather than HTTP 500 or a hanging stream.</li>
  * </ul>
@@ -89,13 +92,13 @@ public class CopilotConsoleApiOpenApiITCase extends AiConsoleApiBaseITCase {
             assertTrue(connection.has("name") && connection.has("providerId")
                     && connection.has("source"), "Connection identity and source are required");
             assertTrue(connection.get("enabled").isBoolean(), data.toString());
-            assertTrue(connection.get("available").isBoolean(), data.toString());
+            assertTrue(connection.get("configValid").isBoolean(), data.toString());
             assertTrue(connection.get("apiKeyConfigured").isBoolean(), data.toString());
             assertFalse(connection.has("apiKey"), "Connection metadata must not include apiKey");
             assertFalse(connection.has("options"), "Provider options are not console metadata");
-            if (!connection.get("available").asBoolean()) {
-                assertFalse(connection.path("unavailableReason").asText("").isBlank(),
-                        "Unavailable connections must include a diagnostic reason");
+            if (!connection.get("configValid").asBoolean()) {
+                assertFalse(connection.path("invalidReason").asText("").isBlank(),
+                        "Invalid declarations must include a diagnostic reason");
             }
             if (connection.get("apiKeyConfigured").asBoolean()) {
                 String actualSource = connection.get("actualSource").asText();

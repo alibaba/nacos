@@ -50,8 +50,9 @@ public class CopilotDynamicConfig extends Subscriber<ServerConfigChangeEvent>
     
     private final CopilotAgentManager agentManager;
     
-    // Refreshing re-reads storage and probes connections, so it must not run on the shared
-    // event publisher thread that also serves the other ServerConfigChangeEvent subscribers.
+    // Refreshing re-reads storage and rebuilds the connection table, so it must not run on the
+    // shared event publisher thread that also serves the other ServerConfigChangeEvent
+    // subscribers.
     private final ExecutorService executor = Executors.newSingleThreadExecutor(
         new ThreadFactoryBuilder().daemon(true)
             .nameFormat("nacos-copilot-config-refresh-%d").build());

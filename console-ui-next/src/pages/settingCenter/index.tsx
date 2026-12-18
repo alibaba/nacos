@@ -12,7 +12,6 @@ import {
   buildCopilotConfigPayload,
   changedLegacyFields,
   changedSelection,
-  isConnectionUsable,
   isInvalidMaskedApiKeyEdit,
   isSelectionOverriddenByDeployment,
   isStoredSelectionNotEffective,
@@ -68,7 +67,7 @@ function ConnectionOption({
   connection: CopilotConnectionInfo;
   active: boolean;
   labels: {
-    unavailable: string;
+    invalid: string;
     disabled: string;
     deployment: string;
     legacy: string;
@@ -76,7 +75,6 @@ function ConnectionOption({
     deploymentCredential: string;
   };
 }) {
-  const usable = isConnectionUsable(connection);
   return (
     <label
       htmlFor={`copilot-connection-${connection.name}`}
@@ -85,7 +83,6 @@ function ConnectionOption({
       <RadioGroupItem
         id={`copilot-connection-${connection.name}`}
         value={connection.name}
-        disabled={!usable}
         className="mt-0.5"
       />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -101,8 +98,8 @@ function ConnectionOption({
           {connection.enabled === false && (
             <Badge variant="destructive">{labels.disabled}</Badge>
           )}
-          {connection.available === false && (
-            <Badge variant="destructive">{labels.unavailable}</Badge>
+          {connection.configValid === false && (
+            <Badge variant="destructive">{labels.invalid}</Badge>
           )}
           {connection.actualSource === 'ENVIRONMENT' && (
             <Badge variant="secondary">{labels.environment}</Badge>
@@ -115,8 +112,8 @@ function ConnectionOption({
           <span className="font-mono">{connection.name}</span>
           {connection.providerId && <span>{connection.providerId}</span>}
         </div>
-        {connection.unavailableReason && (
-          <p className="text-xs text-destructive">{connection.unavailableReason}</p>
+        {connection.invalidReason && (
+          <p className="text-xs text-destructive">{connection.invalidReason}</p>
         )}
       </div>
     </label>
@@ -217,7 +214,7 @@ export default function SettingCenterPage() {
   const sourceLabels = {
     deployment: t('settings.sourceDeployment'),
     legacy: t('settings.sourceLegacy'),
-    unavailable: t('settings.connectionUnavailable'),
+    invalid: t('settings.connectionInvalid'),
     disabled: t('settings.connectionDisabled'),
     environment: t('settings.credentialEnvironment'),
     deploymentCredential: t('settings.credentialDeployment'),

@@ -77,13 +77,13 @@ describe('canonical connection IDs', () => {
       selectedConnection: 'prodqwen',
       activeConnection: 'prodqwen',
       connections: [
-        { name: 'alpha', displayName: 'Alpha', enabled: true, available: true },
+        { name: 'alpha', displayName: 'Alpha', enabled: true, configValid: true },
         {
           name: 'prodqwen',
           displayName: 'Prod-Qwen / Production',
           model: 'qwen-turbo',
           enabled: true,
-          available: true,
+          configValid: true,
         },
       ],
     });
@@ -108,7 +108,7 @@ describe('stored and effective selection diagnostics', () => {
       effectiveSelectedConnection: effective,
       selectedConnectionSource: source,
       apiKey: 'st******ey',
-      connections: [{ name: 'prod-qwen', enabled: true, available: true }],
+      connections: [{ name: 'prod-qwen', enabled: true, configValid: true }],
     }, { model: 'qwen-plus' });
 
     expect(html.includes('settings.storedSelectionNotEffective')).toBe(mismatch);
@@ -207,15 +207,23 @@ describe('deprecated legacy editor', () => {
     );
   });
 
-  it('retains automatic selection and disables unusable runtime connections', () => {
+  it('keeps declared connections selectable and reports an invalid declaration', () => {
     const html = renderLoadedSettings({
-      connections: [{ name: 'legacy', source: 'LEGACY', enabled: true, available: false }],
+      connections: [{
+        name: 'legacy',
+        source: 'LEGACY',
+        enabled: true,
+        configValid: false,
+        invalidReason: 'model is required',
+      }],
     });
 
     expect(html).toContain('settings.connectionAutomatic');
     expect(html).toContain('id="copilot-connection-automatic"');
     expect(html).toContain('id="copilot-connection-legacy"');
-    expect(html).toContain('disabled=""');
+    expect(html).toContain('settings.connectionInvalid');
+    expect(html).toContain('model is required');
+    expect(html).not.toContain('disabled=""');
     expect(html).toContain('settings.legacySection');
   });
 });

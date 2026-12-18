@@ -17,16 +17,29 @@
 package com.alibaba.nacos.copilot.connection;
 
 import io.agentscope.core.model.Model;
+import io.agentscope.core.model.ModelCreationContext;
 import io.agentscope.core.model.ModelRegistry;
+import io.agentscope.core.model.transport.HttpTransport;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
  * Bridges a Nacos connection to an AgentScope model.
  *
+ * <p>The guarded HTTP transport is added to the model creation context, so every model built
+ * here enforces the outbound address restriction at call time.
+ *
  * @author nacos
  */
 @Component
 public class CopilotModelResolver {
+    
+    private final HttpTransport httpTransport;
+    
+    @Autowired
+    public CopilotModelResolver(CopilotHttpTransport httpTransport) {
+        this.httpTransport = httpTransport;
+    }
     
     /**
      * Check whether a provider implementation for the connection's model id is on the classpath.
@@ -45,6 +58,8 @@ public class CopilotModelResolver {
      * @return AgentScope model
      */
     public Model resolve(CopilotModelConnection connection) {
-        return ModelRegistry.resolve(connection.getModelId(), connection.toCreationContext());
+        ModelCreationContext context = connection.toCreationContext().toBuilder()
+            .component(HttpTransport.class, httpTransport).build();
+        return ModelRegistry.resolve(connection.getModelId(), context);
     }
 }
