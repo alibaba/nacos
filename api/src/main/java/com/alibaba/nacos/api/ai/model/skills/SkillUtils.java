@@ -524,15 +524,16 @@ public class SkillUtils {
         }
         
         // Delete files before directories
-        Files.walk(directory)
-            .sorted((a, b) -> b.compareTo(a))
-            .forEach(path -> {
-                try {
-                    Files.delete(path);
-                } catch (IOException e) {
-                    throw new RuntimeException("Failed to delete: " + path, e);
-                }
-            });
+        try (java.util.stream.Stream<Path> walk = Files.walk(directory)) {
+            walk.sorted((a, b) -> b.compareTo(a))
+                .forEach(path -> {
+                    try {
+                        Files.delete(path);
+                    } catch (IOException e) {
+                        throw new RuntimeException("Failed to delete: " + path, e);
+                    }
+                });
+        }
     }
     
     /**
@@ -640,3 +641,4 @@ public class SkillUtils {
         }
     }
 }
+
