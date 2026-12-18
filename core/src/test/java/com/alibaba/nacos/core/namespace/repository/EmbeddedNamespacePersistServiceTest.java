@@ -30,6 +30,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
@@ -39,6 +40,7 @@ import org.mockito.quality.Strictness;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -48,6 +50,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -115,9 +118,14 @@ class EmbeddedNamespacePersistServiceTest {
         when(mapperManager.findMapper(anyString(), anyString())).thenReturn(tenantInfoMapper);
         when(tenantInfoMapper.insert(any())).thenReturn("INSERT INTO tenant_info ...");
         
+        long time = 1234567890123L;
         embeddedNamespacePersistService.insertTenantInfoAtomic(kp, namespaceId, namespaceName,
-            namespaceDesc, createRes,
-            System.currentTimeMillis());
+            namespaceDesc, createRes, time);
+        ArgumentCaptor<List<ModifyRequest>> captor = ArgumentCaptor.forClass(List.class);
+        verify(databaseOperate).update(captor.capture());
+        Object[] args = captor.getValue().get(0).getArgs();
+        assertEquals(new Timestamp(time), args[args.length - 2]);
+        assertEquals(new Timestamp(time), args[args.length - 1]);
     }
     
     @SuppressWarnings("unchecked")
