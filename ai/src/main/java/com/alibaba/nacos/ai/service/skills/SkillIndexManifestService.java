@@ -33,6 +33,8 @@ import com.alibaba.nacos.config.server.service.query.model.ConfigQueryChainReque
 import com.alibaba.nacos.config.server.service.query.model.ConfigQueryChainResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.HashMap;
@@ -60,16 +62,47 @@ public class SkillIndexManifestService {
     
     private final SyncEffectService syncEffectService;
     
+    private final SkillModelExtension modelExtension;
+    
+    private final SkillRuntimeQueryExtension runtimeQueryExtension;
+    
     public SkillIndexManifestService(ConfigQueryChainService configQueryChainService,
         ConfigOperationService configOperationService, SyncEffectService syncEffectService) {
+        this(configQueryChainService, configOperationService, syncEffectService,
+            SkillModelExtension.DEFAULT, SkillRuntimeQueryExtension.NOOP);
+    }
+    
+    @Autowired
+    public SkillIndexManifestService(ConfigQueryChainService configQueryChainService,
+        ConfigOperationService configOperationService, SyncEffectService syncEffectService,
+        ObjectProvider<SkillModelExtension> modelExtensionProvider,
+        ObjectProvider<SkillRuntimeQueryExtension> runtimeQueryExtensionProvider) {
+        this(configQueryChainService, configOperationService, syncEffectService,
+            modelExtensionProvider == null ? SkillModelExtension.DEFAULT
+                : modelExtensionProvider.getIfAvailable(() -> SkillModelExtension.DEFAULT),
+            runtimeQueryExtensionProvider == null ? SkillRuntimeQueryExtension.NOOP
+                : runtimeQueryExtensionProvider
+                    .getIfAvailable(() -> SkillRuntimeQueryExtension.NOOP));
+    }
+    
+    public SkillIndexManifestService(ConfigQueryChainService configQueryChainService,
+        ConfigOperationService configOperationService, SyncEffectService syncEffectService,
+        SkillModelExtension modelExtension,
+        SkillRuntimeQueryExtension runtimeQueryExtension) {
         this.configQueryChainService = configQueryChainService;
         this.configOperationService = configOperationService;
         this.syncEffectService = syncEffectService;
+        this.modelExtension =
+            modelExtension != null ? modelExtension : SkillModelExtension.DEFAULT;
+        this.runtimeQueryExtension = runtimeQueryExtension != null ? runtimeQueryExtension
+            : SkillRuntimeQueryExtension.NOOP;
     }
     
     /**
      * Query manifest from server-side config cache.
      *
+     * @param namespaceId namespace ID
+     * @param skillName   skill name
      * @return manifest object, or null if config not found
      */
     public SkillIndexManifest query(String namespaceId, String skillName) {
@@ -81,7 +114,7 @@ public class SkillIndexManifestService {
                 || response.getContent() == null) {
                 return null;
             }
-            return JacksonUtils.toObj(response.getContent(), SkillIndexManifest.class);
+            return JacksonUtils.toObj(response.getContent(), modelExtension.manifestClass());
         } catch (Exception e) {
             LOGGER.warn("Failed to query skill index manifest for {}: {}", skillName,
                 e.getMessage());
@@ -91,11 +124,15 @@ public class SkillIndexManifestService {
     
     /**
      * Get existing manifest or create a new empty one with initialized maps.
+     *
+     * @param namespaceId namespace ID
+     * @param skillName   skill name
+     * @return initialized manifest
      */
     public SkillIndexManifest loadForUpdate(String namespaceId, String skillName) {
         SkillIndexManifest manifest = query(namespaceId, skillName);
         if (manifest == null) {
-            manifest = new SkillIndexManifest();
+            manifest = modelExtension.createManifest();
         }
         if (manifest.getLabels() == null) {
             manifest.setLabels(new HashMap<>(4));
@@ -108,6 +145,11 @@ public class SkillIndexManifestService {
     
     /**
      * Write manifest to Nacos Config. Creates if not exists, updates if already exists.
+     *
+     * @param namespaceId namespace ID
+     * @param skillName   skill name
+     * @param manifest    manifest payload
+     * @throws NacosException if publish fails
      */
     public void write(String namespaceId, String skillName, SkillIndexManifest manifest)
         throws NacosException {
@@ -133,6 +175,10 @@ public class SkillIndexManifestService {
     
     /**
      * Delete manifest from Nacos Config.
+     *
+     * @param namespaceId namespace ID
+     * @param skillName   skill name
+     * @throws NacosException if delete fails
      */
     public void delete(String namespaceId, String skillName) throws NacosException {
         configOperationService.deleteConfig(SkillUtils.SKILL_INDEX_DATA_ID,
@@ -145,6 +191,30 @@ public class SkillIndexManifestService {
     }
     
     /**
+     * Resolve version from manifest using active runtime query extensions before falling back to
+     * standard formal version/label resolution.
+     *
+     * @param manifest the manifest to resolve from
+     * @param version  explicit version (may be blank)
+     * @param label    label to look up (defaults to "latest" if blank)
+     * @return resolved version string, or null if not found
+     */
+    public String resolveVersionFromManifest(SkillIndexManifest manifest, String version,
+        String label) {
+        if (manifest == null) {
+            return null;
+        }
+        if (StringUtils.isBlank(version)) {
+            String extResolved =
+                runtimeQueryExtension.resolveManifestVersion(manifest, version, label);
+            if (StringUtils.isNotBlank(extResolved)) {
+                return extResolved;
+            }
+        }
+        return resolveVersion(manifest, version, label);
+    }
+    
+    /**
      * Resolve version from manifest: explicit version > label lookup > latest label.
      *
      * @param manifest the manifest to resolve from
@@ -153,17 +223,18 @@ public class SkillIndexManifestService {
      * @return resolved version string, or null if not found
      */
     public static String resolveVersion(SkillIndexManifest manifest, String version, String label) {
-        if (manifest == null || manifest.getVersions() == null
-            || manifest.getVersions().isEmpty()) {
+        if (manifest == null) {
             return null;
         }
         if (StringUtils.isNotBlank(version)) {
-            return manifest.getVersions().containsKey(version) ? version : null;
+            return manifest.getVersions() != null && manifest.getVersions().containsKey(version)
+                ? version : null;
         }
         String labelKey = StringUtils.isNotBlank(label) ? label : LABEL_LATEST;
         if (manifest.getLabels() != null) {
             String v = manifest.getLabels().get(labelKey);
-            if (StringUtils.isNotBlank(v) && manifest.getVersions().containsKey(v)) {
+            if (StringUtils.isNotBlank(v) && manifest.getVersions() != null
+                && manifest.getVersions().containsKey(v)) {
                 return v;
             }
         }
