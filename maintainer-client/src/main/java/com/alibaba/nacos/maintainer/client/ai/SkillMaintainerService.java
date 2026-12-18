@@ -482,6 +482,23 @@ public interface SkillMaintainerService {
         throws NacosException;
     
     /**
+     * Publish an approved reviewing version with an optional publish commit message.
+     *
+     * @param namespaceId       namespace ID
+     * @param skillName         skill name
+     * @param version           version
+     * @param updateLatestLabel retained for compatibility and ignored by server
+     * @param commitMsg         optional publish commit message
+     * @return true if publish success
+     * @throws NacosException if fail to publish
+     */
+    @Since("3.3.2")
+    default boolean publish(String namespaceId, String skillName, String version,
+        Boolean updateLatestLabel, String commitMsg) throws NacosException {
+        return publish(namespaceId, skillName, version, updateLatestLabel);
+    }
+    
+    /**
      * Force-publish a skill version, bypassing pipeline validation.
      *
      * @param namespaceId       namespace ID
@@ -495,6 +512,23 @@ public interface SkillMaintainerService {
     boolean forcePublish(String namespaceId, String skillName, String version,
         Boolean updateLatestLabel)
         throws NacosException;
+    
+    /**
+     * Force-publish a skill version with an optional publish commit message.
+     *
+     * @param namespaceId       namespace ID
+     * @param skillName         skill name
+     * @param version           version
+     * @param updateLatestLabel retained for compatibility and ignored by server
+     * @param commitMsg         optional publish commit message
+     * @return true if force-publish success
+     * @throws NacosException if fail to force-publish
+     */
+    @Since("3.3.2")
+    default boolean forcePublish(String namespaceId, String skillName, String version,
+        Boolean updateLatestLabel, String commitMsg) throws NacosException {
+        return forcePublish(namespaceId, skillName, version, updateLatestLabel);
+    }
     
     /**
      * Re-edit a reviewed skill version, transitioning it back to draft status.

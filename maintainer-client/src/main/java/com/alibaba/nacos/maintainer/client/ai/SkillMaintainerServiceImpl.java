@@ -28,11 +28,15 @@ import com.alibaba.nacos.api.model.v2.Result;
 import com.alibaba.nacos.api.utils.json.JsonUtils;
 import com.alibaba.nacos.api.utils.json.NacosTypeReference;
 import com.alibaba.nacos.common.http.HttpRestResult;
+import com.alibaba.nacos.common.spi.NacosServiceLoader;
 import com.alibaba.nacos.common.utils.HttpMethod;
 import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.maintainer.client.constants.Constants;
 import com.alibaba.nacos.maintainer.client.model.HttpRequest;
 
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,12 +48,57 @@ import java.util.Properties;
 public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerService
     implements SkillMaintainerService {
     
+    private final SkillMaintainerModelResolver modelResolver;
+    
     public SkillMaintainerServiceImpl(Properties properties) throws NacosException {
         this(new AiMaintainerHttpContext(properties));
     }
     
     SkillMaintainerServiceImpl(AiMaintainerHttpContext context) {
+        this(context, loadModelResolver());
+    }
+    
+    SkillMaintainerServiceImpl(AiMaintainerHttpContext context,
+        SkillMaintainerModelResolver modelResolver) {
         super(context);
+        this.modelResolver =
+            modelResolver != null ? modelResolver : SkillMaintainerModelResolver.DEFAULT;
+    }
+    
+    private static SkillMaintainerModelResolver loadModelResolver() {
+        Collection<SkillMaintainerModelResolver> resolvers =
+            NacosServiceLoader.load(SkillMaintainerModelResolver.class);
+        SkillMaintainerModelResolver selected = null;
+        for (SkillMaintainerModelResolver candidate : resolvers) {
+            if (candidate == null) {
+                continue;
+            }
+            if (selected == null || candidate.order() < selected.order()) {
+                selected = candidate;
+            }
+        }
+        return selected != null ? selected : SkillMaintainerModelResolver.DEFAULT;
+    }
+    
+    private static ParameterizedType parameterized(final Type rawType,
+        final Type... typeArguments) {
+        return new ParameterizedType() {
+            
+            @Override
+            public Type[] getActualTypeArguments() {
+                return typeArguments.clone();
+            }
+            
+            @Override
+            public Type getRawType() {
+                return rawType;
+            }
+            
+            @Override
+            public Type getOwnerType() {
+                return null;
+            }
+        };
     }
     
     @Override
@@ -63,9 +112,8 @@ public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
                 .setHttpMethod(HttpMethod.GET).setPath(Constants.AdminApiPath.AI_SKILL_ADMIN_PATH)
                 .setParamValue(params).build();
         HttpRestResult<String> restResult = executeSyncHttpRequest(httpRequest);
-        Result<SkillMeta> result =
-            JsonUtils.toObj(restResult.getData(), new NacosTypeReference<Result<SkillMeta>>() {
-            });
+        Type resultType = parameterized(Result.class, modelResolver.skillMetaClass());
+        Result<SkillMeta> result = JsonUtils.toObj(restResult.getData(), resultType);
         return result.getData();
     }
     
@@ -76,7 +124,7 @@ public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
         Map<String, String> params = new HashMap<>(8);
         params.put("namespaceId", namespaceId);
         params.put("skillName", skillName);
-        params.put("version", version);
+        putIfNotBlank(params, "version", version);
         HttpRequest httpRequest =
             buildHttpRequestBuilder(buildRequestResource(namespaceId, skillName))
                 .setHttpMethod(HttpMethod.GET)
@@ -143,9 +191,9 @@ public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
                 .setPath(Constants.AdminApiPath.AI_SKILL_LIST_ADMIN_PATH)
                 .setParamValue(params).build();
         HttpRestResult<String> restResult = executeSyncHttpRequest(httpRequest);
-        Result<Page<SkillSummary>> result = JsonUtils.toObj(restResult.getData(),
-            new NacosTypeReference<Result<Page<SkillSummary>>>() {
-            });
+        Type pageType = parameterized(Page.class, modelResolver.skillSummaryClass());
+        Type resultType = parameterized(Result.class, pageType);
+        Result<Page<SkillSummary>> result = JsonUtils.toObj(restResult.getData(), resultType);
         return result.getData();
     }
     
@@ -196,9 +244,10 @@ public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
             .setPath(Constants.AdminApiPath.AI_SKILL_UPLOAD_PRECHECK_ADMIN_PATH)
             .setParamValue(params).setFileUpload(zipBytes, "skills.zip", "file").build();
         HttpRestResult<String> restResult = executeSyncHttpRequest(httpRequest);
-        Result<List<SkillUploadPrecheckResult>> result = JsonUtils.toObj(restResult.getData(),
-            new NacosTypeReference<Result<List<SkillUploadPrecheckResult>>>() {
-            });
+        Type listType = parameterized(List.class, modelResolver.skillUploadPrecheckResultClass());
+        Type resultType = parameterized(Result.class, listType);
+        Result<List<SkillUploadPrecheckResult>> result =
+            JsonUtils.toObj(restResult.getData(), resultType);
         return result.getData();
     }
     
@@ -311,6 +360,12 @@ public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
     public boolean publish(String namespaceId, String skillName, String version,
         Boolean updateLatestLabel)
         throws NacosException {
+        return publish(namespaceId, skillName, version, updateLatestLabel, null);
+    }
+    
+    @Override
+    public boolean publish(String namespaceId, String skillName, String version,
+        Boolean updateLatestLabel, String commitMsg) throws NacosException {
         namespaceId = resolveNamespace(namespaceId);
         Map<String, String> params = new HashMap<>(8);
         params.put("namespaceId", namespaceId);
@@ -319,6 +374,7 @@ public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
         if (null != updateLatestLabel) {
             params.put("updateLatestLabel", String.valueOf(updateLatestLabel));
         }
+        putIfNotBlank(params, "commitMsg", commitMsg);
         HttpRequest httpRequest =
             buildHttpRequestBuilder(buildRequestResource(namespaceId, skillName))
                 .setHttpMethod(HttpMethod.POST)
@@ -335,6 +391,12 @@ public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
     public boolean forcePublish(String namespaceId, String skillName, String version,
         Boolean updateLatestLabel)
         throws NacosException {
+        return forcePublish(namespaceId, skillName, version, updateLatestLabel, null);
+    }
+    
+    @Override
+    public boolean forcePublish(String namespaceId, String skillName, String version,
+        Boolean updateLatestLabel, String commitMsg) throws NacosException {
         namespaceId = resolveNamespace(namespaceId);
         Map<String, String> params = new HashMap<>(8);
         params.put("namespaceId", namespaceId);
@@ -343,6 +405,7 @@ public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
         if (null != updateLatestLabel) {
             params.put("updateLatestLabel", String.valueOf(updateLatestLabel));
         }
+        putIfNotBlank(params, "commitMsg", commitMsg);
         HttpRequest httpRequest =
             buildHttpRequestBuilder(buildRequestResource(namespaceId, skillName))
                 .setHttpMethod(HttpMethod.POST)
@@ -362,7 +425,7 @@ public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
         Map<String, String> params = new HashMap<>(8);
         params.put("namespaceId", namespaceId);
         params.put("skillName", skillName);
-        params.put("version", version);
+        putIfNotBlank(params, "version", version);
         HttpRequest httpRequest =
             buildHttpRequestBuilder(buildRequestResource(namespaceId, skillName))
                 .setHttpMethod(HttpMethod.POST)
