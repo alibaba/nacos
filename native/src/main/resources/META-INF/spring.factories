@@ -1,0 +1,2 @@
+org.springframework.boot.SpringApplicationRunListener=\
+  com.alibaba.nacos.nativeimage.NacosAotRunListener

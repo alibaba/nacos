@@ -38,7 +38,7 @@
             <fileMode>0755</fileMode>
         </fileSet>
         <fileSet>
-            <directory>../bootstrap/target/native</directory>
+            <directory>../native/target/native</directory>
             <outputDirectory>target/</outputDirectory>
             <includes>
                 <include>nacos-server</include>
@@ -50,7 +50,7 @@
             <fileMode>0755</fileMode>
         </fileSet>
         <fileSet>
-            <directory>../bootstrap/target/native</directory>
+            <directory>../native/target/native</directory>
             <outputDirectory>target/</outputDirectory>
             <includes>
                 <include>aot-manifest.properties</include>

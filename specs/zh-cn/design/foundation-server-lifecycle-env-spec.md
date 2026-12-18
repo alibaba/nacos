@@ -175,10 +175,15 @@ Health、readiness、metrics 和 diagnostics 的可观测形态由
 
 ## 10. 实验性多 Context AOT
 
-Maven `native` 是显式启用的 Bootstrap 构建 profile：独立构建 JVM 准备所有选定 Context，
-编译生成的 Java，并纳入直接生成的字节码与资源。构建工具和测试依赖不得进入应用运行时。
-`release-native` 需要同时启用 `native`，打包适用于构建平台的 Bootstrap 可执行程序；普通
-构建和 JVM 启动脚本保持不变。插件实现、驱动及其 Native 元数据必须进入构建 classpath。
+Native Server 支持位于独立的 `nacos-native` Maven 模块。`bootstrap` 不包含 Native 专属代码与
+配置，保持原有标准启动和多 Context 编排；`nacos-native` 通过 Spring Boot 现有扩展机制接入（在
+`META-INF/spring.factories` 注册的 `SpringApplicationRunListener` 为每个应用源配置生成的初始化器和
+索引校验），不在 `bootstrap` 中暴露公共桥接。初始化器在运行监听器构造时选取，早于分配运行时资源的
+启动回调；索引一致性校验仍等待 Context 准备完成。Maven `native` 是 `nacos-native` 的显式 profile：
+独立构建 JVM 准备所有选定 Context，编译生成的 Java，并纳入直接生成的字节码与资源。构建工具和
+测试依赖不得进入应用运行时。`distribution` 的 `native` profile 依赖 `nacos-native`，而默认 JVM
+构建和发行包不会引入它。`release-native` 需要同时启用 `native`，打包适用于构建平台的可执行程序；
+普通构建和 JVM 启动脚本保持不变。插件实现、驱动及其 Native 元数据必须进入构建 classpath。
 内嵌 Derby 必须显式选择实验性运行时类加载，不能在默认构建中静默开启。
 
 AOT 是显式开启的构建/运行模式。普通 JVM 未开启 AOT 时必须保持原有启动、条件 Bean、
@@ -211,22 +216,22 @@ AOT 是显式开启的构建/运行模式。普通 JVM 未开启 AOT 时必须�
   JVM 的请求绑定逻辑，独立 Console 到 Native Server 的代理请求必须使用相同契约。
 - 内嵌 Derby 在运行时将 SQL 编译为新类；JVM AOT 可用不代表其能在不支持运行时类定义的传统
   Native Image 中使用。必须分别记录实测 GraalVM 版本及实验参数，不得为绕过该限制改变普通
-  JVM 的存储行为。详见 [AOT 实验说明](../../../bootstrap/README-AOT.md)。
+  JVM 的存储行为。详见 [AOT 实验说明](../../../native/README-AOT.md)。
 - 回归覆盖普通 JVM（含默认 merged）、JVM AOT、外部数据源插件和独立扩展协议端口。
   Native 编译成功、进程启动成功和接口成功是三个独立检查点，不得相互替代。嵌入式存储还必须
   保留数据重启，验证检查点/日志恢复及持久化认证，不得仅以空数据库首次启动作为验收依据。
 
 ### 10.1 内置可达性元数据
 
-Bootstrap 为默认 Server 组合内置 GraalVM 可达性元数据，Native 构建无需操作者先对 Server 做追踪。
+`nacos-native` 为默认 Server 组合内置 GraalVM 可达性元数据，Native 构建无需操作者先对 Server 做追踪。
 
-- 位置与格式。元数据是 Bootstrap 资源中 `META-INF/native-image/` 下一组 GraalVM 统一格式的
+- 位置与格式。元数据是 `nacos-native` 资源中 `META-INF/native-image/` 下一组 GraalVM 统一格式的
   `reachability-metadata.json`，每个归属方一个文件：
-  `com.alibaba.nacos/nacos-bootstrap` 存放 Nacos 自身构建的内容，每个第三方构件使用它自己的
+  `com.alibaba.nacos/nacos-native` 存放 Nacos 自身构建的内容，每个第三方构件使用它自己的
   `<groupId>/<artifactId>/<version>/` 目录，`jdk/runtime` 存放 JDK 的类。条目的归属方是 Native
   classpath 上包含该类或资源的 jar 所属的构件。目录上的版本号即该 jar 的版本，因此版本升级不可能
   静默复用另一个版本的条目。`native` profile
-  将这些文件作为 Bootstrap 类的一部分读取。普通 JVM 不得读取它们，JVM 产物契约也不得依赖它们。
+  将这些文件作为 `nacos-native` 类的一部分读取。普通 JVM 不得读取它们，JVM 产物契约也不得依赖它们。
 - 范围。覆盖静态分析和 Spring AOT 看不到的动态访问，对象为 `native` profile 逐个选定的插件（MySQL 与
   PostgreSQL 数据源插件及其驱动，以及默认的鉴权和控制插件）、gRPC payload 与模型类、SPI provider、资源与资源包，依据是独立 Server 的
   OpenAPI、Java SDK 和 Maintainer SDK 集成测试所实际执行的路径，以及这些测试覆盖不到、在各自独立

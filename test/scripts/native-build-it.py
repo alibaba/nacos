@@ -98,7 +98,7 @@ def main():
     work = args.work_dir or Path(tempfile.mkdtemp(prefix="nacos-native-build-it-"))
     work.mkdir(parents=True, exist_ok=True)
     work = work.resolve()
-    native = root / "bootstrap/target/native"
+    native = root / "native/target/native"
     results = []
     command = [args.maven, "-B", *args.maven_arg, "-Dmaven.test.skip=true"]
 
@@ -112,6 +112,7 @@ def main():
             assert failure in output, name
         results.append({"case": name, "passed": True})
         print(name + " PASS", flush=True)
+        return output
 
     def configuration(name, platform, registry):
         path = work / (name + ".properties")
@@ -135,12 +136,20 @@ def main():
             shutil.copy2(source, derby / source.name)
     assert len(list(derby.glob("*.jar"))) == 4, "Run after the release-nacos install"
     derby_plugins = "-Dnacos.native.plugins=" + str(derby)
-    common = ["-Pnative,!dev", "-pl", "bootstrap", "-DskipNativeBuild=true", "package"]
+    common = ["-Pnative,!dev", "-pl", "native", "-DskipNativeBuild=true", "package"]
     saved = work / "previous-native-output"
     assert not saved.exists(), "Use a fresh work directory"
     if native.exists():
         shutil.move(native, saved)
     try:
+        ordinary = run("ordinary-reactor", ["-Prelease-nacos,!dev", "validate"])
+        assert "[INFO] nacos-native " not in ordinary
+        reactor = run("native-reactor", ["-Pnative,!dev", "-pl", "distribution", "-am", "validate"])
+        assert reactor.index("[INFO] nacos-bootstrap ") < reactor.index("[INFO] nacos-native ")
+        assert reactor.index("[INFO] nacos-native ") < reactor.index("[INFO] nacos-distribution ")
+        run("native-module-checks", ["-f", "native/pom.xml", "-P!native,!dev",
+            "test", "apache-rat:check", "checkstyle:check", "spotbugs:check", "spotless:check",
+            "-Dmaven.test.skip=false"])
         run("merged-derby", common + [configuration("derby", "derby", True),
             "-Dnacos.native.standalone=true", "-Dnacos.native.derby.experimental=true",
             derby_plugins])
@@ -152,7 +161,8 @@ def main():
         runtime = shlex.split((native / "classpath.args").read_text())[1]
         assert not any(part in runtime for part in ("test-classes", "tool-classes", "/junit/", "/mockito/"))
         assert list((native / "classes").rglob("*__CoreApplicationContextInitializer.class"))
-        assert not (native / "classes/com/alibaba/nacos/bootstrap/NacosNativeBuild.class").exists()
+        assert not (native / "classes/com/alibaba/nacos/nativeimage/NacosNativeBuild.class").exists()
+        assert str(root / "bootstrap/target/classes") in runtime.split(os.pathsep)
 
         source = work / "CustomDialect.java"
         source.write_text("package sample; public final class CustomDialect extends "
@@ -229,7 +239,22 @@ def main():
         with zipfile.ZipFile(jar) as archive:
             assert not any("NacosNativeBuild" in name or "nacos/aot/initializers.properties" in name
                            for name in archive.namelist())
-        assert not (root / "bootstrap/target/classes/META-INF/nacos/aot/initializers.properties").exists()
+        assert not (root / "native/target/classes/META-INF/nacos/aot/initializers.properties").exists()
+        native_jars = [jar for jar in (root / "native/target").glob("nacos-native-*.jar")
+                       if not jar.name.endswith(("-sources.jar", "-javadoc.jar"))]
+        assert len(native_jars) == 1, native_jars
+        with zipfile.ZipFile(native_jars[0]) as archive:
+            names = archive.namelist()
+            assert "com/alibaba/nacos/nativeimage/NacosAotRunListener.class" in names
+            assert "com/alibaba/nacos/nativeimage/NacosAotInitializer.class" in names
+            assert "com/alibaba/nacos/core/aot/NacosFormBeanRegistrationAotProcessor.class" in names
+            assert "META-INF/spring.factories" in names
+            assert "META-INF/spring/aot.factories" in names
+            assert "META-INF/native-image/com.alibaba.nacos/nacos-native/reachability-metadata.json" in names
+            assert not any("NacosNativeBuild" in name
+                           or "NacosApplicationAotProcessor" in name
+                           or "nacos/aot/initializers.properties" in name
+                           for name in names)
         check_launcher(root, work)
         results.append({"case": "ordinary-artifact-and-launcher", "passed": True})
     finally:
