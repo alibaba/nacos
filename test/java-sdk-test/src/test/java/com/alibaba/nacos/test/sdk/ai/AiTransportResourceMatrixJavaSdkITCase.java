@@ -107,6 +107,24 @@ class AiTransportResourceMatrixJavaSdkITCase extends JavaSdkBaseITCase {
     private static final String PROTOCOL_A2A = "a2a";
 
     @Test
+    void shouldDownloadSkillPublishedFromMultipartDraft() throws Exception {
+        AiMaintainerService maintainer = createAiMaintainerService();
+        String name = randomServiceName("multipart-skill");
+        String card = skillCard(name, AgentTransportMode.HTTP);
+        maintainer.skill().createDraft(Constants.DEFAULT_NAMESPACE_ID, name, null, VERSION,
+                card, "create");
+        addCleanup(() -> maintainer.skill().deleteSkill(Constants.DEFAULT_NAMESPACE_ID, name));
+        String updated = card.replace("Skill transport matrix", "更新 + & %");
+        maintainer.skill().updateDraft(Constants.DEFAULT_NAMESPACE_ID, updated, true, "edit");
+        maintainer.skill().forcePublish(Constants.DEFAULT_NAMESPACE_ID, name, VERSION, true);
+        grantClientReadVisibility(Constants.DEFAULT_NAMESPACE_ID, "skill", name);
+
+        AiService client = createAiService(AgentTransportMode.HTTP);
+        byte[] zip = client.skill().downloadSkillZipByVersion(name, VERSION);
+        assertTrue(skillMarkdown(zip).contains("更新 + & %"));
+    }
+
+    @Test
     void shouldKeepFiveAiResourcesCorrectInGrpcMode() throws Exception {
         verifyResourceMatrix(AgentTransportMode.GRPC);
     }

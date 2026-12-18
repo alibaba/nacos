@@ -604,3 +604,11 @@ This is one Covered helper family (strict/effective scenario coverage both 1/1 =
 existing service-interface coverage totals stay unchanged. No HTTP endpoint, wire schema,
 old subscription or migration lifecycle is changed. Existing OpenAPI A2A publication and
 Maintainer/migration suites remain the HTTP and historical regression surfaces.
+
+## Multipart Skill drafts (#16161)
+
+`AiTransportResourceMatrixJavaSdkITCase#shouldDownloadSkillPublishedFromMultipartDraft`
+
+Use the existing Skill draft methods to create, update and publish a Skill.
+Verify that the Java client reads the updated Unicode content from the
+versioned ZIP.

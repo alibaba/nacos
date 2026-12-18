@@ -289,6 +289,28 @@ class AiMaintainerServiceMaintainerSdkITCase extends MaintainerSdkBaseITCase {
     }
     
     @Test
+    void shouldRoundTripMultipartSkillDraft() throws Exception {
+        AiMaintainerService maintainer = createAiMaintainerService();
+        String name = randomMaintainerName("multipart-skill");
+        Skill skill = buildSkill(name, "Multipart draft", VERSION);
+        // 900 KB of UTF-8 text would exceed the 2 MiB form limit after percent-encoding.
+        String original = skill.getSkillMd() + "中".repeat(300_000) + " + & % =\n";
+        skill.setSkillMd(original);
+        assertEquals(VERSION, maintainer.skill().createDraft(NAMESPACE_ID, name, null,
+                VERSION, JacksonUtils.toJson(skill), "创建 + &"));
+        addCleanup(() -> maintainer.skill().deleteSkill(NAMESPACE_ID, name));
+        assertEquals(original, maintainer.skill().getSkillVersionDetail(NAMESPACE_ID, name,
+                VERSION).getSkillMd());
+
+        String updated = original + "更新草稿\n";
+        skill.setSkillMd(updated);
+        assertTrue(maintainer.skill().updateDraft(NAMESPACE_ID, JacksonUtils.toJson(skill),
+                false, "编辑 %"));
+        assertEquals(updated, maintainer.skill().getSkillVersionDetail(NAMESPACE_ID, name,
+                VERSION).getSkillMd());
+    }
+
+    @Test
     void shouldManageSkillAndAgentSpecLifecycle() throws Exception {
         AiMaintainerService maintainerService = createAiMaintainerService();
         

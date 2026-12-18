@@ -238,7 +238,8 @@ public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
             buildHttpRequestBuilder(buildRequestResource(namespaceId, skillName))
                 .setHttpMethod(HttpMethod.POST)
                 .setPath(Constants.AdminApiPath.AI_SKILL_ADMIN_PATH + "/draft")
-                .setParamValue(params).build();
+                .setParamValue(params)
+                .setMultipartForm(StringUtils.isNotBlank(skillCard)).build();
         HttpRestResult<String> restResult = executeSyncHttpRequest(httpRequest);
         Result<String> result =
             JsonUtils.toObj(restResult.getData(), new NacosTypeReference<Result<String>>() {
@@ -261,7 +262,8 @@ public class SkillMaintainerServiceImpl extends AbstractAiDelegateMaintainerServ
         HttpRequest httpRequest = buildHttpRequestBuilder(buildRequestResource(namespaceId, null))
             .setHttpMethod(HttpMethod.PUT)
             .setPath(Constants.AdminApiPath.AI_SKILL_ADMIN_PATH + "/draft")
-            .setParamValue(params).build();
+            .setParamValue(params)
+            .setMultipartForm(StringUtils.isNotBlank(skillCard)).build();
         HttpRestResult<String> restResult = executeSyncHttpRequest(httpRequest);
         Result<String> result =
             JsonUtils.toObj(restResult.getData(), new NacosTypeReference<Result<String>>() {

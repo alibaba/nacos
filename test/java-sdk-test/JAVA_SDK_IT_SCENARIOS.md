@@ -485,3 +485,11 @@ Old peers that discard unknown Skill fields do not gain support; end-to-end pres
 
 Builder scenario coverage: 1 Covered / 1 surface; strict 100%, effective 100%.
 This local helper surface does not add a service interface to the registry denominator.
+
+## Multipart Skill drafts (#16161)
+
+`AiTransportResourceMatrixJavaSdkITCase#shouldDownloadSkillPublishedFromMultipartDraft`
+
+Use the existing Skill draft methods to create, update and publish a Skill.
+Verify that the Java client reads the updated Unicode content from the
+versioned ZIP.

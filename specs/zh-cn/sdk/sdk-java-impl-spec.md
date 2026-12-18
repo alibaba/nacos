@@ -402,6 +402,12 @@ boolean publishConfig(String dataId, String groupName, String namespaceId,
 - `agentSpec()`：AgentSpec 管理；
 - `pipeline()`：Pipeline 管理。
 
+当 `skillCard` 非空白时，Java Maintainer SDK 使用 `multipart/form-data` 发送 Skill
+的 `createDraft` 和 `updateDraft` 请求，所有草稿参数均作为 UTF-8 文本字段写入请求体。
+直接调用 SDK 和通过远程 Console 调用时，编码均由 SDK 内部选择。未提供 `skillCard`
+或其值为空白时（包括仅基于已有版本创建草稿），沿用 URL 编码。ZIP 上传和其他操作
+保持原有编码方式。
+
 Agent 管理委托为 `agent()`，返回 `AgentMaintainerService`，并与 Agent Admin HTTP
 API 一一映射。实例不绑定 namespace；各操作提供显式 namespace 形式，以及使用默认
 namespace `public` 的便利重载。Agent Request 和 Command 对象不包含 `namespaceId`；
