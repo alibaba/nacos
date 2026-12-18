@@ -5,8 +5,12 @@ import { Loader2 } from 'lucide-react';
 import {
   authApi,
   type UserItem,
-  type VisibilityAuthorizationRequest,
 } from '@/api/auth';
+import {
+  submitVisibilityAction,
+  type VisibilityAction,
+  type VisibilityOperation,
+} from '@/components/ai/visibility-authorization';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -26,9 +30,6 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
-type VisibilityAction = VisibilityAuthorizationRequest['action'];
-type VisibilityOperation = 'grant' | 'revoke';
-
 interface VisibilityAuthorizationDialogProps {
   open: boolean;
   namespaceId: string;
@@ -36,23 +37,6 @@ interface VisibilityAuthorizationDialogProps {
   resourceName: string;
   onOpenChange: (open: boolean) => void;
   onSuccess?: () => void | Promise<void>;
-}
-
-function getErrorMessage(error: unknown): string {
-  const response = (error as { response?: { data?: { data?: unknown; message?: unknown } } })
-    ?.response;
-  const detail = response?.data?.data;
-  if (typeof detail === 'string' && detail.trim()) {
-    return detail;
-  }
-  const message = response?.data?.message;
-  if (typeof message === 'string' && message.trim()) {
-    return message;
-  }
-  if (error instanceof Error && error.message.trim()) {
-    return error.message;
-  }
-  return '';
 }
 
 function unwrapPageItems<T>(response: unknown): T[] {
@@ -101,33 +85,27 @@ export function VisibilityAuthorizationDialog({
   }, [fetchUsers, open]);
 
   const handleSubmit = async () => {
-    const grantee = username.trim();
-    if (!grantee) {
-      setError(t('common.visibilityAuthorization.usernameRequired'));
-      return;
-    }
-
     setSubmitting(true);
     setError('');
     try {
-      const request: VisibilityAuthorizationRequest = {
+      const submitted = await submitVisibilityAction({
         namespaceId,
         resourceType,
         resourceName,
-        username: grantee,
+        username,
         action,
-      };
-      if (operation === 'grant') {
-        await authApi.grantVisibility(request);
-      } else {
-        await authApi.revokeVisibility(request);
+        operation,
+        grant: authApi.grantVisibility,
+        revoke: authApi.revokeVisibility,
+        onSuccess,
+        onClose: () => onOpenChange(false),
+        onError: setError,
+        usernameRequiredMessage: t('common.visibilityAuthorization.usernameRequired'),
+        failureMessage: t('common.requestFailed'),
+      });
+      if (submitted) {
+        toast.success(t(`common.visibilityAuthorization.${operation}Success`));
       }
-      toast.success(t(`common.visibilityAuthorization.${operation}Success`));
-      await onSuccess?.();
-      onOpenChange(false);
-    } catch (e) {
-      const message = getErrorMessage(e) || t('common.requestFailed');
-      setError(message);
     } finally {
       setSubmitting(false);
     }

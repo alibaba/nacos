@@ -74,6 +74,7 @@ to reject anonymous callers even when the anonymous AI switch is enabled.
 | Check | Evidence |
 | --- | --- |
 | Detail read | Correct target data for permitted callers; a controlled 404 hides non-visible resources. ARD authentication rejection is 401; Nacos HTTP authentication rejection is 403. |
+| Owner identity | Fixture creation asserts the governance detail exposes the creator's username for every resource type, including Prompt. Permitted non-owners also read the same owner value from detail responses, and from list responses for Agent, Prompt, Skill and AgentSpec (the MCP list contract omits `owner`). |
 | List/count/pages | Exact-name filtering, visible total and first/second page contents; forbidden resources do not contribute to totals. Anonymous callers use filtered ARD listing or the opted-in AgentSpec Admin list. |
 | Search | Resource-specific Client Search for authenticated users and ARD Search for anonymous users; bounded waiting for asynchronous projection. AgentSpec Search is not opted in for anonymous access and must reject it. |
 | Label write | A distinct label persists for allowed writers; denied writes return 403 and leave labels unchanged, verified by an administrator. |
@@ -95,8 +96,10 @@ per-check and per-account-row results. Do not enable parallel execution against 
 ## Coverage Limits
 
 - The Prompt scope API creates and transitions PRIVATE/PUBLIC fixtures through the ordinary
-  HTTP contract. Prompt management responses expose scope and owner after the visibility
-  change; owner-only grant management exercises the creator identity.
+  HTTP contract. Prompt governance detail and list responses expose the creator's owner value,
+  including when a permitted non-owner reads a PUBLIC Prompt; owner-only grant management
+  exercises the creator identity. Prompt no longer skips the owner assertion applied to the
+  other resource types.
 - The account matrix directly checks labels, scope transitions and deletion as write paths. It
   does not claim exhaustive account-by-account coverage of draft editing, reviewed publication,
   forced publication, online/offline transitions, runtime endpoint ownership or every Console
