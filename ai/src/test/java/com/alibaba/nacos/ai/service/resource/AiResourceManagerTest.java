@@ -3216,6 +3216,91 @@ class AiResourceManagerTest {
         verify(aiResourceVersionPersistService).delete(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1");
     }
     
+    @Test
+    void revertMoveToReviewingRestoresDraftPointerAndStatusWithIdBoundCas() throws NacosException {
+        AiResource observedMeta = buildMeta("res");
+        observedMeta.setId(42L);
+        
+        AiResource reviewingMeta = buildMeta("res");
+        reviewingMeta.setId(42L);
+        reviewingMeta.setMetaVersion(2L);
+        reviewingMeta.setVersionInfo("{\"reviewingVersion\":\"v1\",\"labels\":{},\"onlineCnt\":0}");
+        
+        AiResourceVersion reviewingRow = new AiResourceVersion();
+        reviewingRow.setVersion("v1");
+        reviewingRow.setStatus(AiResourceConstants.VERSION_STATUS_REVIEWING);
+        
+        when(aiResourceVersionPersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1"))
+            .thenReturn(reviewingRow);
+        when(aiResourcePersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE))
+            .thenReturn(reviewingMeta);
+        when(aiResourcePersistService.updateMetaCas(eq(42L), eq(NAMESPACE_ID), eq("res"),
+            eq(RESOURCE_TYPE), eq(2L), any())).thenReturn(true);
+        
+        boolean reverted = manager.revertMoveToReviewing(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1",
+            AiResourceConstants.VERSION_STATUS_DRAFT, null, observedMeta);
+        
+        assertTrue(reverted);
+        ArgumentCaptor<AiResource> updatedCaptor = ArgumentCaptor.forClass(AiResource.class);
+        verify(aiResourcePersistService).updateMetaCas(eq(42L), eq(NAMESPACE_ID), eq("res"),
+            eq(RESOURCE_TYPE), eq(2L), updatedCaptor.capture());
+        ResourceVersionInfo nextInfo = AiResourceManager.requireVersionInfo(
+            updatedCaptor.getValue());
+        assertEquals("v1", nextInfo.getEditingVersion());
+        assertNull(nextInfo.getReviewingVersion());
+        verify(aiResourceVersionPersistService).updateStatus(NAMESPACE_ID, "res", RESOURCE_TYPE,
+            "v1", AiResourceConstants.VERSION_STATUS_DRAFT);
+    }
+    
+    @Test
+    void revertMoveToReviewingRestoresReviewedStatusWithoutMutatingMeta() throws NacosException {
+        AiResourceVersion reviewingRow = new AiResourceVersion();
+        reviewingRow.setVersion("v1");
+        reviewingRow.setStatus(AiResourceConstants.VERSION_STATUS_REVIEWING);
+        when(aiResourceVersionPersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1"))
+            .thenReturn(reviewingRow);
+        
+        boolean reverted = manager.revertMoveToReviewing(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1",
+            AiResourceConstants.VERSION_STATUS_REVIEWED, null, null);
+        
+        assertTrue(reverted);
+        verify(aiResourceVersionPersistService).updateStatus(NAMESPACE_ID, "res", RESOURCE_TYPE,
+            "v1", AiResourceConstants.VERSION_STATUS_REVIEWED);
+        verify(aiResourcePersistService, never()).updateMetaCas(anyString(), anyString(),
+            anyString(), anyLong(), any());
+    }
+    
+    @Test
+    void revertMoveToReviewingSkipsWhenPipelineStartedOrResourceRecreated() throws NacosException {
+        AiResourceVersion activePipelineRow = new AiResourceVersion();
+        activePipelineRow.setVersion("v1");
+        activePipelineRow.setStatus(AiResourceConstants.VERSION_STATUS_REVIEWING);
+        activePipelineRow.setPublishPipelineInfo("{\"executionId\":\"exec-1\"}");
+        when(aiResourceVersionPersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1"))
+            .thenReturn(activePipelineRow);
+        
+        assertFalse(manager.revertMoveToReviewing(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1",
+            AiResourceConstants.VERSION_STATUS_DRAFT, null, null));
+        
+        AiResourceVersion reviewingRow = new AiResourceVersion();
+        reviewingRow.setVersion("v1");
+        reviewingRow.setStatus(AiResourceConstants.VERSION_STATUS_REVIEWING);
+        when(aiResourceVersionPersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1"))
+            .thenReturn(reviewingRow);
+        AiResource observedMeta = buildMeta("res");
+        observedMeta.setId(42L);
+        AiResource recreatedMeta = buildMeta("res");
+        recreatedMeta.setId(99L);
+        recreatedMeta.setVersionInfo("{\"reviewingVersion\":\"v1\",\"labels\":{},\"onlineCnt\":0}");
+        when(aiResourcePersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE))
+            .thenReturn(recreatedMeta);
+        
+        assertFalse(manager.revertMoveToReviewing(NAMESPACE_ID, "res", RESOURCE_TYPE, "v1",
+            AiResourceConstants.VERSION_STATUS_DRAFT, null, observedMeta));
+        verify(aiResourceVersionPersistService, never()).updateStatus(anyString(), anyString(),
+            anyString(), anyString(), anyString());
+    }
+    
     // ---- Helper ----
     
     private static AiResource buildMeta(String name) {

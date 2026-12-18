@@ -33,11 +33,14 @@ import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillUploadVersionC
 import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillVersionDraftContext;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
 import com.alibaba.nacos.api.ai.model.skills.SkillUploadPrecheckResult;
+import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecutionResult;
 import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecutionStatus;
 import com.alibaba.nacos.plugin.ai.pipeline.model.PublishPipelineResourceType;
+import com.alibaba.nacos.plugin.ai.pipeline.model.ResourceFileContent;
+import com.alibaba.nacos.plugin.ai.pipeline.model.SkillPipelineContext;
 import com.alibaba.nacos.sys.env.EnvUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -327,6 +330,165 @@ class VersionedSkillDraftLifecycleHandlerTest {
             new SkillVersionDraftContext(NS, SKILL_NAME, "1.0.0", meta, info);
         handler.redraft(validRedraft, support);
         verify(resourceManager).doRedraft(NS, SKILL_NAME, TYPE, "1.0.0");
+    }
+    
+    @Test
+    void testSubmitMissingStorageFileFailsBeforeMovingToReviewing() throws Exception {
+        AiResource meta = buildMeta("s-missing", "0.0.1", null);
+        ResourceVersionInfo info = buildVersionInfo("0.0.1", null);
+        AiResourceVersion draftRow = new AiResourceVersion();
+        draftRow.setVersion("0.0.1");
+        draftRow.setStatus(AiResourceConstants.VERSION_STATUS_DRAFT);
+        draftRow.setStorage("{\"files\":[\"SKILL.md\"]}");
+        
+        when(resourceManager.resolveSubmitTarget(info, "0.0.1", TYPE, "s-missing"))
+            .thenReturn("0.0.1");
+        when(resourceManager.prepareSubmitVersion(NS, "s-missing", TYPE, "0.0.1"))
+            .thenReturn(draftRow);
+        when(support.loadSkillFromStorage(NS, "s-missing", "0.0.1", "{\"files\":[\"SKILL.md\"]}"))
+            .thenThrow(new NacosException(NacosException.NOT_FOUND, "SKILL.md missing"));
+        
+        SkillVersionDraftContext ctx =
+            new SkillVersionDraftContext(NS, "s-missing", "0.0.1", meta, info);
+        NacosException ex = assertThrows(NacosException.class, () -> handler.submit(ctx, support));
+        assertEquals(NacosException.NOT_FOUND, ex.getErrCode());
+        
+        verify(resourceManager, never()).moveToReviewing(anyString(), anyString(), anyString(),
+            anyString(), any(), any());
+        verify(resourceManager, never()).runPipelineExecution(anyString(), anyString(), anyString(),
+            anyString(), any(), any(), any());
+    }
+    
+    @Test
+    void testSubmitReloadsUpdatedStorageAfterMoveToReviewing() throws Exception {
+        ResourceVersionInfo info = buildVersionInfo("0.0.1", null);
+        String oldStorage = "{\"files\":[\"SKILL.md\"],\"contentMd5\":\"old\"}";
+        String newStorage = "{\"files\":[\"SKILL.md\"],\"contentMd5\":\"new\"}";
+        
+        AiResourceVersion initialRow = new AiResourceVersion();
+        initialRow.setVersion("0.0.1");
+        initialRow.setStatus(AiResourceConstants.VERSION_STATUS_DRAFT);
+        initialRow.setStorage(oldStorage);
+        
+        AiResourceVersion updatedRow = new AiResourceVersion();
+        updatedRow.setVersion("0.0.1");
+        updatedRow.setStatus(AiResourceConstants.VERSION_STATUS_REVIEWING);
+        updatedRow.setStorage(newStorage);
+        
+        Skill oldSkill = buildSkill("s-concurrent");
+        oldSkill.setSkillMd("old-md");
+        Skill newSkill = buildSkill("s-concurrent");
+        newSkill.setSkillMd("new-md");
+        ResourceFileContent newFile = new ResourceFileContent();
+        newFile.setFilePath("SKILL.md");
+        newFile.setContent("new-md");
+        
+        when(resourceManager.resolveSubmitTarget(info, "0.0.1", TYPE, "s-concurrent"))
+            .thenReturn("0.0.1");
+        when(resourceManager.prepareSubmitVersion(NS, "s-concurrent", TYPE, "0.0.1"))
+            .thenReturn(initialRow);
+        when(support.loadSkillFromStorage(NS, "s-concurrent", "0.0.1", oldStorage))
+            .thenReturn(oldSkill);
+        when(resourceManager.findVersion(NS, "s-concurrent", TYPE, "0.0.1"))
+            .thenReturn(updatedRow);
+        when(support.loadSkillFromStorage(NS, "s-concurrent", "0.0.1", newStorage))
+            .thenReturn(newSkill);
+        when(support.buildPipelineFiles(newSkill)).thenReturn(Collections.singletonList(newFile));
+        when(pipelineExecutor.isPipelineAvailable(PublishPipelineResourceType.SKILL))
+            .thenReturn(true);
+        when(resourceManager.runPipelineExecution(eq(NS), eq("s-concurrent"), eq(TYPE), eq("0.0.1"),
+            any(SkillPipelineContext.class), eq(pipelineExecutor), any(PipelineCallback.class)))
+            .thenReturn(true);
+        
+        AiResource meta = buildMeta("s-concurrent", "0.0.1", null);
+        SkillVersionDraftContext ctx =
+            new SkillVersionDraftContext(NS, "s-concurrent", "0.0.1", meta, info);
+        assertEquals("0.0.1", handler.submit(ctx, support));
+        
+        ArgumentCaptor<SkillPipelineContext> ctxCaptor =
+            ArgumentCaptor.forClass(SkillPipelineContext.class);
+        verify(resourceManager).runPipelineExecution(eq(NS), eq("s-concurrent"), eq(TYPE),
+            eq("0.0.1"), ctxCaptor.capture(), eq(pipelineExecutor), any(PipelineCallback.class));
+        assertEquals("new-md", ctxCaptor.getValue().getFiles().get(0).getContent());
+    }
+    
+    @Test
+    void testSubmitRollsBackToDraftWhenPostLockReloadFails() throws Exception {
+        ResourceVersionInfo info = buildVersionInfo("0.0.1", null);
+        String oldStorage = "{\"files\":[\"SKILL.md\"],\"contentMd5\":\"old\"}";
+        String brokenStorage = "{\"files\":[\"SKILL.md\",\"gone.txt\"],\"contentMd5\":\"new\"}";
+        
+        AiResourceVersion initialRow = new AiResourceVersion();
+        initialRow.setVersion("0.0.1");
+        initialRow.setStatus(AiResourceConstants.VERSION_STATUS_DRAFT);
+        initialRow.setStorage(oldStorage);
+        
+        AiResourceVersion reviewingRow = new AiResourceVersion();
+        reviewingRow.setVersion("0.0.1");
+        reviewingRow.setStatus(AiResourceConstants.VERSION_STATUS_REVIEWING);
+        reviewingRow.setStorage(brokenStorage);
+        
+        AiResource meta = buildMeta("s-rollback-draft", "0.0.1", null);
+        meta.setId(42L);
+        
+        when(resourceManager.resolveSubmitTarget(info, "0.0.1", TYPE, "s-rollback-draft"))
+            .thenReturn("0.0.1");
+        when(resourceManager.prepareSubmitVersion(NS, "s-rollback-draft", TYPE, "0.0.1"))
+            .thenReturn(initialRow);
+        when(support.loadSkillFromStorage(NS, "s-rollback-draft", "0.0.1", oldStorage))
+            .thenReturn(buildSkill("s-rollback-draft"));
+        when(resourceManager.findVersion(NS, "s-rollback-draft", TYPE, "0.0.1"))
+            .thenReturn(reviewingRow);
+        when(support.loadSkillFromStorage(NS, "s-rollback-draft", "0.0.1", brokenStorage))
+            .thenThrow(new NacosException(NacosException.NOT_FOUND, "gone.txt missing"));
+        when(resourceManager.revertMoveToReviewing(NS, "s-rollback-draft", TYPE, "0.0.1",
+            AiResourceConstants.VERSION_STATUS_DRAFT, null, meta)).thenReturn(true);
+        
+        SkillVersionDraftContext ctx =
+            new SkillVersionDraftContext(NS, "s-rollback-draft", "0.0.1", meta, info);
+        NacosException ex = assertThrows(NacosException.class, () -> handler.submit(ctx, support));
+        assertEquals(NacosException.NOT_FOUND, ex.getErrCode());
+        
+        verify(resourceManager).revertMoveToReviewing(NS, "s-rollback-draft", TYPE, "0.0.1",
+            AiResourceConstants.VERSION_STATUS_DRAFT, null, meta);
+    }
+    
+    @Test
+    void testSubmitRollsBackToReviewedWhenPostLockReloadFails() throws Exception {
+        ResourceVersionInfo info = buildVersionInfo(null, "0.0.1");
+        String oldStorage = "{\"files\":[\"SKILL.md\"],\"contentMd5\":\"old\"}";
+        String brokenStorage = "{\"files\":[\"SKILL.md\",\"gone.txt\"],\"contentMd5\":\"new\"}";
+        
+        AiResourceVersion initialRow = new AiResourceVersion();
+        initialRow.setVersion("0.0.1");
+        initialRow.setStatus(AiResourceConstants.VERSION_STATUS_REVIEWED);
+        initialRow.setStorage(oldStorage);
+        
+        AiResourceVersion reviewingRow = new AiResourceVersion();
+        reviewingRow.setVersion("0.0.1");
+        reviewingRow.setStatus(AiResourceConstants.VERSION_STATUS_REVIEWING);
+        reviewingRow.setStorage(brokenStorage);
+        
+        AiResource meta = buildMeta("s-rollback-reviewed", null, "0.0.1");
+        when(resourceManager.resolveSubmitTarget(info, "0.0.1", TYPE, "s-rollback-reviewed"))
+            .thenReturn("0.0.1");
+        when(resourceManager.prepareSubmitVersion(NS, "s-rollback-reviewed", TYPE, "0.0.1"))
+            .thenReturn(initialRow);
+        when(support.loadSkillFromStorage(NS, "s-rollback-reviewed", "0.0.1", oldStorage))
+            .thenReturn(buildSkill("s-rollback-reviewed"));
+        when(resourceManager.findVersion(NS, "s-rollback-reviewed", TYPE, "0.0.1"))
+            .thenReturn(reviewingRow);
+        when(support.loadSkillFromStorage(NS, "s-rollback-reviewed", "0.0.1", brokenStorage))
+            .thenThrow(new NacosException(NacosException.NOT_FOUND, "gone.txt missing"));
+        when(resourceManager.revertMoveToReviewing(NS, "s-rollback-reviewed", TYPE, "0.0.1",
+            AiResourceConstants.VERSION_STATUS_REVIEWED, null, meta)).thenReturn(true);
+        
+        SkillVersionDraftContext ctx =
+            new SkillVersionDraftContext(NS, "s-rollback-reviewed", "0.0.1", meta, info);
+        assertThrows(NacosException.class, () -> handler.submit(ctx, support));
+        
+        verify(resourceManager).revertMoveToReviewing(NS, "s-rollback-reviewed", TYPE, "0.0.1",
+            AiResourceConstants.VERSION_STATUS_REVIEWED, null, meta);
     }
     
     private static Skill buildSkill(String name) {

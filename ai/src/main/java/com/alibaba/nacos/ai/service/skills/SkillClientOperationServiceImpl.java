@@ -117,11 +117,14 @@ public class SkillClientOperationServiceImpl implements SkillClientOperationServ
         // Step 1: Resolve target version up-front so we can short-circuit on MD5 match without
         // loading the full skill bytes. Manifest absence here is treated as not-found and falls
         // through to skillOperationService.querySkill which raises a consistent error message.
+        // Explicit version always takes highest precedence over label/extension fallback resolution.
         String resolvedVersion = resolveVersionFromManifest(namespaceId, name, version, label);
-        String fallbackVersion = runtimeQueryExtension.resolveClientFallbackVersion(namespaceId,
-            name, version, label, resourceManager, aiResourceVersionPersistService);
-        if (StringUtils.isNotBlank(fallbackVersion)) {
-            resolvedVersion = fallbackVersion;
+        if (StringUtils.isBlank(version)) {
+            String fallbackVersion = runtimeQueryExtension.resolveClientFallbackVersion(namespaceId,
+                name, version, label, resourceManager, aiResourceVersionPersistService);
+            if (StringUtils.isNotBlank(fallbackVersion)) {
+                resolvedVersion = fallbackVersion;
+            }
         }
         
         // Step 2: Read the published content MD5 directly from the version row's storage JSON.

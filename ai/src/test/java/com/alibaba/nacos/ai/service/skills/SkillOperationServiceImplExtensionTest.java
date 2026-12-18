@@ -601,6 +601,79 @@ class SkillOperationServiceImplExtensionTest {
         assertEquals("s", recovered.getName());
     }
     
+    @Test
+    void testQuerySkillPrefersExplicitVersionOverDirectExtensionLoad() throws Exception {
+        AiResource meta = buildMeta("skill-explicit", null, null);
+        when(resourceManager.findMeta(NS, "skill-explicit", TYPE)).thenReturn(meta);
+        SkillIndexManifest manifest = new SkillIndexManifest();
+        manifest.setLabels(Collections.singletonMap("latest", "1.0.0"));
+        manifest.setVersions(
+            Collections.singletonMap("1.0.0", Collections.singletonList("SKILL.md")));
+        when(manifestService.query(NS, "skill-explicit")).thenReturn(manifest);
+        AiResourceVersion v1 = new AiResourceVersion();
+        v1.setVersion("1.0.0");
+        v1.setStorage("{\"provider\":\"nacos_config\",\"files\":[\"SKILL.md\"]}");
+        when(resourceManager.findVersion(NS, "skill-explicit", TYPE, "1.0.0")).thenReturn(v1);
+        when(mockStorage.get(any(StorageKey.class)))
+            .thenReturn("---\nname: skill-explicit\ndescription: v1\n---\nbody"
+                .getBytes(StandardCharsets.UTF_8));
+        
+        SkillRuntimeQueryExtension directExt = new SkillRuntimeQueryExtension() {
+            
+            @Override
+            public Skill loadDirectIfApplicable(String namespaceId, String skillName,
+                String version, String label, AiResource m, SkillDraftSupport support) {
+                if ("canary".equals(label)) {
+                    Skill canary = new Skill();
+                    canary.setName("wrong-canary");
+                    return canary;
+                }
+                return null;
+            }
+        };
+        SkillOperationServiceImpl extSvc = new SkillOperationServiceImpl(aiResourcePersistService,
+            aiResourceVersionPersistService, publishPipelineExecutor, manifestService,
+            resourceManager, SkillDraftModeRouter.createDefault(), SkillModelExtension.DEFAULT,
+            SkillDraftGovernanceExtension.NOOP, directExt);
+        
+        Skill result = extSvc.querySkill(NS, "skill-explicit", "1.0.0", "canary");
+        assertEquals("skill-explicit", result.getName());
+        assertEquals("v1", result.getDescription());
+    }
+    
+    @Test
+    void testPrecheckAndUploadShareFilteredCandidatesWhilePreservingRawParsedVersion()
+        throws Exception {
+        SkillDraftGovernanceExtension skipExt = new SkillDraftGovernanceExtension() {
+            
+            @Override
+            public boolean shouldSkipUploadVersionCandidate(String rawVersion) {
+                return "9.9.9".equals(rawVersion);
+            }
+        };
+        SkillOperationServiceImpl skipSvc = new SkillOperationServiceImpl(aiResourcePersistService,
+            aiResourceVersionPersistService, publishPipelineExecutor, manifestService,
+            resourceManager, SkillDraftModeRouter.createDefault(), SkillModelExtension.DEFAULT,
+            skipExt, SkillRuntimeQueryExtension.NOOP);
+        
+        byte[] zip = buildZip(Collections.singletonMap("s-skip/SKILL.md",
+            "---\nname: s-skip\ndescription: d\nversion: 9.9.9\n---\nbody"));
+        when(resourceManager.findMeta(NS, "s-skip", TYPE)).thenReturn(null);
+        
+        List<SkillUploadPrecheckResult> prechecks = skipSvc.precheckUploadSkillFromZip(NS, zip);
+        assertEquals(1, prechecks.size());
+        assertEquals("9.9.9", prechecks.get(0).getParsedVersion());
+        assertEquals("0.0.1", prechecks.get(0).getTargetVersion());
+        assertEquals(SkillUploadPrecheckResult.PRECHECK_CODE_VERSION_ADJUSTED,
+            prechecks.get(0).getPrecheckCode());
+        
+        String uploaded = skipSvc.uploadSkillFromZip(
+            SkillUploadRequest.builder().namespaceId(NS).zipBytes(zip).overwrite(false).build());
+        assertEquals("s-skip", uploaded);
+        verify(resourceManager).insertVersionRow(eq(NS), eq("s-skip"), eq(TYPE), anyString(),
+            eq(AiResourceConstants.VERSION_STATUS_DRAFT), eq("0.0.1"), anyString(), anyString());
+    }
+    
     private static AiResource buildMeta(String name, String editing, String reviewing) {
         AiResource meta = new AiResource();
         meta.setNamespaceId(NS);

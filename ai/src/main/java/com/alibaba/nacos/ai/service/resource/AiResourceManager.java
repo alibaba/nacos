@@ -934,6 +934,79 @@ public class AiResourceManager {
     }
     
     /**
+     * Conditionally revert a {@link #moveToReviewing} transition when submit fails before a
+     * pipeline execution starts.
+     *
+     * <p>Only reverts when the version row is still in {@code reviewing} status with an unchanged
+     * {@code publishPipelineInfo} and, for {@code draft} rollbacks, when the same resource still
+     * points {@code reviewingVersion} to {@code version} with no {@code editingVersion}.</p>
+     *
+     * @param namespaceId          namespace ID
+     * @param name                 resource name
+     * @param type                 resource type
+     * @param version              version that entered reviewing
+     * @param previousStatus       status observed prior to {@link #moveToReviewing}
+     * @param previousPipelineInfo pipeline info observed prior to {@link #moveToReviewing}
+     * @param observedMeta         meta observed prior to {@link #moveToReviewing} (optional, used
+     *                             for resource identity binding when {@code id} is present)
+     * @return {@code true} if status was reverted, {@code false} if skipped due to concurrent state
+     *         changes
+     * @throws NacosException if CAS update fails
+     */
+    public boolean revertMoveToReviewing(String namespaceId, String name, String type,
+        String version, String previousStatus, String previousPipelineInfo,
+        AiResource observedMeta) throws NacosException {
+        AiResourceVersion current = aiResourceVersionPersistService.find(namespaceId, name, type,
+            version);
+        if (!isReviewingVersion(current)
+            || !StringUtils.equals(current.getPublishPipelineInfo(), previousPipelineInfo)) {
+            return false;
+        }
+        if (AiResourceConstants.VERSION_STATUS_DRAFT.equalsIgnoreCase(previousStatus)) {
+            AiResource latestMeta = aiResourcePersistService.find(namespaceId, name, type);
+            if (latestMeta == null || (observedMeta != null && observedMeta.getId() != null
+                && !Objects.equals(observedMeta.getId(), latestMeta.getId()))) {
+                return false;
+            }
+            ResourceVersionInfo latestInfo = requireVersionInfo(latestMeta);
+            if (!StringUtils.equals(latestInfo.getReviewingVersion(), version)
+                || StringUtils.isNotBlank(latestInfo.getEditingVersion())) {
+                return false;
+            }
+            AiResourceCasContext casContext = observedMeta != null && observedMeta.getId() != null
+                ? AiResourceCasContext.builder().expectedResourceId(observedMeta.getId()).build()
+                : null;
+            try {
+                updateVersionInfoCas(namespaceId, latestMeta, latestInfo, info -> {
+                    if (!StringUtils.equals(info.getReviewingVersion(), version)
+                        || StringUtils.isNotBlank(info.getEditingVersion())) {
+                        throw new RollbackAbortedException();
+                    }
+                    info.setReviewingVersion(null);
+                    info.setEditingVersion(version);
+                    return info;
+                }, null, casContext);
+            } catch (RollbackAbortedException ignored) {
+                return false;
+            }
+            aiResourceVersionPersistService.updateStatus(namespaceId, name, type, version,
+                AiResourceConstants.VERSION_STATUS_DRAFT);
+            return true;
+        }
+        if (AiResourceConstants.VERSION_STATUS_REVIEWED.equalsIgnoreCase(previousStatus)) {
+            aiResourceVersionPersistService.updateStatus(namespaceId, name, type, version,
+                AiResourceConstants.VERSION_STATUS_REVIEWED);
+            return true;
+        }
+        return false;
+    }
+    
+    private static final class RollbackAbortedException extends RuntimeException {
+        
+        private static final long serialVersionUID = 1L;
+    }
+    
+    /**
      * Write an IN_PROGRESS pipeline info record for a version.
      */
     public void writePipelineInfoInProgress(String namespaceId, String name, String type,

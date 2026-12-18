@@ -326,6 +326,8 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             resolveUploadVersionCandidates(skill, null);
         SkillUploadVersionCandidate parsedVersion =
             resolvePrimaryUploadVersionCandidate(uploadVersions);
+        List<SkillUploadVersionCandidate> effectiveVersions =
+            filterUploadVersionCandidates(uploadVersions);
         
         if (meta == null) {
             SkillDraftModeContext modeContext =
@@ -341,7 +343,7 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             modelExtension.decorateUploadPrecheckResult(result, namespaceId, name, null, null, mode,
                 resourceManager);
             SkillPrecheckContext precheckContext = new SkillPrecheckContext(namespaceId, name,
-                entryPath, skill, null, null, uploadVersions, parsedVersion, mode, result);
+                entryPath, skill, null, null, effectiveVersions, parsedVersion, mode, result);
             return draftModeRouter.getHandler(mode).precheckUpload(precheckContext, draftSupport);
         }
         
@@ -378,7 +380,7 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         modelExtension.decorateUploadPrecheckResult(result, namespaceId, name, meta, info, mode,
             resourceManager);
         SkillPrecheckContext precheckContext = new SkillPrecheckContext(namespaceId, name,
-            entryPath, skill, meta, info, uploadVersions, parsedVersion, mode, result);
+            entryPath, skill, meta, info, effectiveVersions, parsedVersion, mode, result);
         return draftModeRouter.getHandler(mode).precheckUpload(precheckContext, draftSupport);
     }
     
@@ -458,13 +460,7 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         String uploadAction, String commitMsg, boolean autoPublishIfNew) throws NacosException {
         String name = skill.getName();
         List<SkillUploadVersionCandidate> effectiveVersions =
-            new ArrayList<>(uploadVersions.size());
-        for (SkillUploadVersionCandidate candidate : uploadVersions) {
-            if (governanceExtension.shouldSkipUploadVersionCandidate(candidate.getRawVersion())) {
-                continue;
-            }
-            effectiveVersions.add(candidate);
-        }
+            filterUploadVersionCandidates(uploadVersions);
         for (SkillUploadVersionCandidate candidate : effectiveVersions) {
             governanceExtension.validateExternalVersion(candidate.getRawVersion());
         }
@@ -587,6 +583,19 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         addUploadVersionCandidate(candidates, resolveVersionFromSkillMetaJson(skill), "_meta.json");
         addUploadVersionCandidate(candidates, targetVersion, "targetVersion parameter");
         return candidates;
+    }
+    
+    private List<SkillUploadVersionCandidate> filterUploadVersionCandidates(
+        List<SkillUploadVersionCandidate> uploadVersions) {
+        List<SkillUploadVersionCandidate> effectiveVersions =
+            new ArrayList<>(uploadVersions.size());
+        for (SkillUploadVersionCandidate candidate : uploadVersions) {
+            if (governanceExtension.shouldSkipUploadVersionCandidate(candidate.getRawVersion())) {
+                continue;
+            }
+            effectiveVersions.add(candidate);
+        }
+        return effectiveVersions;
     }
     
     private static void addUploadVersionCandidate(List<SkillUploadVersionCandidate> candidates,
@@ -1308,10 +1317,12 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                 "Skill not found: " + name);
         }
         resourceManager.ensureReadableOrNotFound(meta, "Skill not found: " + name);
-        Skill directSkill = runtimeQueryExtension.loadDirectIfApplicable(namespaceId, name, version,
-            label, meta, draftSupport);
-        if (directSkill != null) {
-            return directSkill;
+        if (StringUtils.isBlank(version)) {
+            Skill directSkill = runtimeQueryExtension.loadDirectIfApplicable(namespaceId, name,
+                version, label, meta, draftSupport);
+            if (directSkill != null) {
+                return directSkill;
+            }
         }
         
         SkillIndexManifest manifest = manifestService.query(namespaceId, name);

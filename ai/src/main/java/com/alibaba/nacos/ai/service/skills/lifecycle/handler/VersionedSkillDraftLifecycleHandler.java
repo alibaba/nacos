@@ -308,19 +308,42 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
             return target;
         }
         
+        String previousStatus = versionRow.getStatus();
+        String previousPipelineInfo = versionRow.getPublishPipelineInfo();
+        
+        // Verify storage file completeness before transitioning to REVIEWING so missing files
+        // fail fast without stranding the draft in REVIEWING status.
+        Skill skill = support.loadSkillFromStorage(namespaceId, name, target,
+            versionRow.getStorage());
+        
         support.resourceManager()
             .moveToReviewing(namespaceId, name, RESOURCE_TYPE_SKILL, target, meta, info);
         support.refreshFrontMatter(namespaceId, name, null);
         
-        Skill skill = support.loadSkillFromStorage(namespaceId, name, target,
-            versionRow.getStorage());
-        SkillPipelineContext pipelineCtx = new SkillPipelineContext();
-        pipelineCtx.setNamespaceId(namespaceId);
-        pipelineCtx.setResourceName(name);
-        pipelineCtx.setVersion(target);
-        pipelineCtx.setFiles(support.buildPipelineFiles(skill));
+        SkillPipelineContext pipelineCtx;
+        try {
+            // Re-check storage descriptor after locking into REVIEWING so concurrent draft edits
+            // between prepareSubmitVersion and moveToReviewing are reflected in the reviewed files.
+            AiResourceVersion lockedVersion = support.resourceManager()
+                .findVersion(namespaceId, name, RESOURCE_TYPE_SKILL, target);
+            if (lockedVersion != null
+                && !StringUtils.equals(lockedVersion.getStorage(), versionRow.getStorage())) {
+                skill = support.loadSkillFromStorage(namespaceId, name, target,
+                    lockedVersion.getStorage());
+                versionRow = lockedVersion;
+            }
+            pipelineCtx = new SkillPipelineContext();
+            pipelineCtx.setNamespaceId(namespaceId);
+            pipelineCtx.setResourceName(name);
+            pipelineCtx.setVersion(target);
+            pipelineCtx.setFiles(support.buildPipelineFiles(skill));
+            support.governanceExtension().beforePipelineAvailabilityCheck(namespaceId);
+        } catch (NacosException | RuntimeException ex) {
+            rollbackSubmitBeforePipeline(namespaceId, name, target, previousStatus,
+                previousPipelineInfo, meta, support);
+            throw ex;
+        }
         
-        support.governanceExtension().beforePipelineAvailabilityCheck(namespaceId);
         if (!support.publishPipelineExecutor().isPipelineAvailable(pipelineCtx.getResourceType())) {
             if (StringUtils.isNotBlank(versionRow.getPublishPipelineInfo())) {
                 support.resourceManager()
@@ -532,6 +555,20 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
             RESOURCE_TYPE_SKILL, isNewSkill ? skill.getDescription() : null, null, version,
             existedMeta, isNewSkill);
         support.refreshFrontMatter(namespaceId, skillName, version);
+    }
+    
+    private void rollbackSubmitBeforePipeline(String namespaceId, String name, String target,
+        String previousStatus, String previousPipelineInfo, AiResource observedMeta,
+        SkillDraftSupport support) {
+        try {
+            if (support.resourceManager().revertMoveToReviewing(namespaceId, name,
+                RESOURCE_TYPE_SKILL, target, previousStatus, previousPipelineInfo, observedMeta)) {
+                support.refreshFrontMatter(namespaceId, name, null);
+            }
+        } catch (Exception rollbackEx) {
+            LOGGER.warn("Failed to rollback skill {}@{} after pre-pipeline submit error: {}", name,
+                target, rollbackEx.getMessage());
+        }
     }
     
     private void onSkillPipelineComplete(String namespaceId, String name, String version,
