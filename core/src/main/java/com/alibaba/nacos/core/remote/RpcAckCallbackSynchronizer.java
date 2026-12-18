@@ -22,8 +22,8 @@ import com.alibaba.nacos.api.remote.response.Response;
 import com.alibaba.nacos.core.remote.thirdparty.clhm.ConcurrentLinkedHashMap;
 import com.alibaba.nacos.core.utils.Loggers;
 
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeoutException;
 
 /**
@@ -44,12 +44,17 @@ public class RpcAckCallbackSynchronizer {
             .build();
     
     /**
-     * notify  ack.
+     * Complete the pending push identified by the connection and request IDs.
      *
      * @param connectionId connectionId
      * @param response     response
      */
     public static void ackNotify(String connectionId, Response response) {
+        String requestId = response.getRequestId();
+        // An ACK without an ID cannot match a push. ConcurrentHashMap also rejects null keys.
+        if (requestId == null || requestId.isEmpty()) {
+            return;
+        }
         
         Map<String, DefaultRequestFuture> stringDefaultPushFutureMap =
             CALLBACK_CONTEXT.get(connectionId);
@@ -58,18 +63,18 @@ public class RpcAckCallbackSynchronizer {
             Loggers.REMOTE_DIGEST
                 .warn("Ack receive on a outdated connection ,connection id={},requestId={} ",
                     connectionId,
-                    response.getRequestId());
+                    requestId);
             return;
         }
         
         DefaultRequestFuture currentCallback =
-            stringDefaultPushFutureMap.remove(response.getRequestId());
+            stringDefaultPushFutureMap.remove(requestId);
         if (currentCallback == null) {
             
             Loggers.REMOTE_DIGEST
                 .warn("Ack receive on a outdated request ,connection id={},requestId={} ",
                     connectionId,
-                    response.getRequestId());
+                    requestId);
             return;
         }
         
@@ -117,13 +122,16 @@ public class RpcAckCallbackSynchronizer {
     }
     
     /**
-     * init context of connectionId if necessary.
+     * Return the request callbacks for this connection, creating the map on first use.
      *
      * @param connectionId connectionId
+     * @return the shared callback map for this connection
      */
     public static Map<String, DefaultRequestFuture> initContextIfNecessary(String connectionId) {
         if (!CALLBACK_CONTEXT.containsKey(connectionId)) {
-            Map<String, DefaultRequestFuture> context = new HashMap<>(128);
+            // Push threads register callbacks before the stream serializes their writes.
+            // The outer map protects connection entries only.
+            Map<String, DefaultRequestFuture> context = new ConcurrentHashMap<>(128);
             Map<String, DefaultRequestFuture> stringDefaultRequestFutureMap = CALLBACK_CONTEXT
                 .putIfAbsent(connectionId, context);
             return stringDefaultRequestFutureMap == null ? context : stringDefaultRequestFutureMap;
