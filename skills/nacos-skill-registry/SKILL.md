@@ -76,19 +76,58 @@ Check if nacos-cli is installed:
 which nacos-cli
 ```
 
-If not found, install it using the official installer script:
+If not found, install it using the official installer script. Do not pipe the remote script directly into a shell. Download it to a unique temporary file, let the user inspect the script, and run it only after the user explicitly confirms.
 
-**Linux / macOS:**
+**Linux / macOS — download, inspect, and verify:**
 
 ```bash
-curl -fsSL https://nacos.io/nacos-installer.sh | sudo bash -s -- --cli
+INSTALLER="$(mktemp "${TMPDIR:-/tmp}/nacos-installer.XXXXXX")"
+if curl -fsSL https://nacos.io/nacos-installer.sh -o "$INSTALLER"; then
+    less "$INSTALLER"
+    # If the official Nacos source publishes a checksum for the installer script, verify it, e.g.:
+    # sha256sum "$INSTALLER"  # on macOS: shasum -a 256 "$INSTALLER"
+else
+    echo "Download failed" >&2
+    rm -f "$INSTALLER"
+    INSTALLER=""
+fi
 ```
 
-**Windows (PowerShell):**
+**Windows (PowerShell) — download, inspect, and verify:**
 
 ```powershell
-iwr -UseBasicParsing https://nacos.io/nacos-installer.ps1 -OutFile $env:TEMP\nacos-installer.ps1; & $env:TEMP\nacos-installer.ps1 -cli; Remove-Item $env:TEMP\nacos-installer.ps1
+$Installer = Join-Path $env:TEMP ("nacos-installer-" + [guid]::NewGuid().ToString("N") + ".ps1")
+try {
+    iwr -UseBasicParsing https://nacos.io/nacos-installer.ps1 -OutFile $Installer -ErrorAction Stop
+    Get-Content $Installer
+    # If the official Nacos source publishes a checksum for the installer script, verify it, e.g.:
+    # Get-FileHash $Installer -Algorithm SHA256
+} catch {
+    Write-Error "Download failed: $_"
+    Remove-Item $Installer -ErrorAction SilentlyContinue
+    $Installer = $null
+}
 ```
+
+Stop if the download fails or if the checksum does not match a trusted official value; in either case do not execute the script. Ask the user to review the downloaded script and explicitly confirm before executing it.
+
+**Linux / macOS — install nacos-cli only after user confirmation (same shell session, using `$INSTALLER`):**
+
+```bash
+bash "$INSTALLER" --cli
+rm -f "$INSTALLER"
+```
+
+**Windows (PowerShell) — install nacos-cli only after user confirmation (same PowerShell session, using `$Installer`):**
+
+```powershell
+& $Installer -cli
+Remove-Item $Installer
+```
+
+When guiding the user through these steps, stop after downloading the script and wait for the user to review it and explicitly confirm before executing it. Do not run the script automatically, and avoid elevated privileges (`sudo` or an Administrator shell) unless the user confirms they are necessary; the installer installs under the user's home directory by default.
+
+Installer script checksums and nacos-cli release artifact checksums are different: the `checksums.txt` attached to `nacos-cli` GitHub releases covers the CLI release archives, not the installer scripts. Do not use CLI release checksums to verify `nacos-installer.sh` or `nacos-installer.ps1`; only verify an installer script against a checksum published by the official Nacos source, when available.
 
 ### Step 2: Resolve Configuration (Profile)
 
