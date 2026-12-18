@@ -19,11 +19,15 @@ package com.alibaba.nacos.maintainer.client.ai;
 import com.alibaba.nacos.api.PropertyKeyConst;
 import com.alibaba.nacos.api.ai.model.skills.BatchUploadItemResult;
 import com.alibaba.nacos.api.ai.model.skills.BatchUploadResult;
+import com.alibaba.nacos.api.ai.model.skills.SkillMeta;
+import com.alibaba.nacos.api.ai.model.skills.SkillSummary;
 import com.alibaba.nacos.api.ai.model.skills.SkillUploadPrecheckResult;
 import com.alibaba.nacos.api.exception.NacosException;
+import com.alibaba.nacos.api.model.Page;
 import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.api.model.v2.Result;
 import com.alibaba.nacos.common.http.HttpRestResult;
+import com.alibaba.nacos.common.spi.NacosServiceLoader;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.maintainer.client.constants.Constants;
 import com.alibaba.nacos.maintainer.client.model.HttpRequest;
@@ -37,17 +41,25 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
+import org.mockito.MockedStatic;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -370,5 +382,190 @@ class SkillMaintainerServiceImplTest {
         
         boolean actual = skillService.changeOnlineStatus("public", "testSkill", null, "v1", false);
         assertTrue(actual);
+    }
+    
+    @Test
+    @DisplayName("custom SkillMaintainerModelResolver should deserialize DTO subclasses")
+    void testCustomModelResolverDeserializesSubclasses() throws Exception {
+        Properties properties = new Properties();
+        properties.put(PropertyKeyConst.SERVER_ADDR, "127.0.0.1:8848");
+        AiMaintainerHttpContext httpContext = new AiMaintainerHttpContext(properties);
+        Field proxyField = AiMaintainerHttpContext.class.getDeclaredField("clientHttpProxy");
+        proxyField.setAccessible(true);
+        proxyField.set(httpContext, clientHttpProxy);
+        
+        SkillMaintainerModelResolver customResolver = new SkillMaintainerModelResolver() {
+            
+            @Override
+            public Class<? extends SkillMeta> skillMetaClass() {
+                return ExtendedSkillMeta.class;
+            }
+            
+            @Override
+            public Class<? extends SkillSummary> skillSummaryClass() {
+                return ExtendedSkillSummary.class;
+            }
+            
+            @Override
+            public Class<? extends SkillUploadPrecheckResult> skillUploadPrecheckResultClass() {
+                return ExtendedSkillUploadPrecheckResult.class;
+            }
+        };
+        SkillMaintainerServiceImpl customService =
+            new SkillMaintainerServiceImpl(httpContext, customResolver);
+        
+        HttpRestResult<String> metaResp = new HttpRestResult<>();
+        metaResp.setData("{\"code\":0,\"message\":\"success\","
+            + "\"data\":{\"name\":\"s1\",\"customTag\":\"meta-tag\"}}");
+        when(clientHttpProxy.executeSyncHttpRequest(any(HttpRequest.class))).thenReturn(metaResp);
+        SkillMeta meta = customService.getSkillMeta("public", "s1");
+        assertTrue(meta instanceof ExtendedSkillMeta);
+        assertEquals("meta-tag", ((ExtendedSkillMeta) meta).getCustomTag());
+        
+        HttpRestResult<String> listResp = new HttpRestResult<>();
+        listResp.setData("{\"code\":0,\"message\":\"success\","
+            + "\"data\":{\"totalCount\":1,\"pageNumber\":1,\"pagesAvailable\":1,"
+            + "\"pageItems\":[{\"name\":\"s1\",\"customTag\":\"summary-tag\"}]}}");
+        when(clientHttpProxy.executeSyncHttpRequest(any(HttpRequest.class))).thenReturn(listResp);
+        Page<SkillSummary> page = customService.listSkills("public", "s1", "blur", 1, 10);
+        assertEquals(1, page.getPageItems().size());
+        assertTrue(page.getPageItems().get(0) instanceof ExtendedSkillSummary);
+        assertEquals("summary-tag",
+            ((ExtendedSkillSummary) page.getPageItems().get(0)).getCustomTag());
+        
+        HttpRestResult<String> precheckResp = new HttpRestResult<>();
+        precheckResp.setData("{\"code\":0,\"message\":\"success\","
+            + "\"data\":[{\"skillName\":\"s1\",\"customTag\":\"precheck-tag\"}]}");
+        when(clientHttpProxy.executeSyncHttpRequest(any(HttpRequest.class)))
+            .thenReturn(precheckResp);
+        java.util.List<SkillUploadPrecheckResult> prechecks =
+            customService.precheckUploadSkillFromZip("public", "zip".getBytes());
+        assertEquals(1, prechecks.size());
+        assertTrue(prechecks.get(0) instanceof ExtendedSkillUploadPrecheckResult);
+        assertEquals("precheck-tag",
+            ((ExtendedSkillUploadPrecheckResult) prechecks.get(0)).getCustomTag());
+    }
+    
+    @Test
+    @DisplayName("publish and forcePublish should forward commitMsg")
+    void testPublishAndForcePublishCommitMsg() throws NacosException {
+        HttpRestResult<String> mockRestResult = new HttpRestResult<>();
+        mockRestResult
+            .setData(JacksonUtils.toJson(new Result<>(ErrorCode.SUCCESS.getCode(), "ok")));
+        when(clientHttpProxy.executeSyncHttpRequest(any(HttpRequest.class)))
+            .thenReturn(mockRestResult);
+        
+        assertTrue(skillService.publish("public", "testSkill", "1.0.0", true, "release 1"));
+        assertTrue(skillService.forcePublish("public", "testSkill", "1.0.1", true, "hotfix 1"));
+        
+        ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(clientHttpProxy, org.mockito.Mockito.times(2))
+            .executeSyncHttpRequest(captor.capture());
+        assertEquals("release 1", captor.getAllValues().get(0).getParamValues().get("commitMsg"));
+        assertEquals("hotfix 1", captor.getAllValues().get(1).getParamValues().get("commitMsg"));
+    }
+    
+    @Test
+    @DisplayName("modelResolver SPI loading selects lowest order, ignores nulls, and falls back to DEFAULT")
+    void testModelResolverLoadingAndFallback() throws Exception {
+        assertEquals(0, SkillMaintainerModelResolver.DEFAULT.order());
+        assertEquals(SkillMeta.class, SkillMaintainerModelResolver.DEFAULT.skillMetaClass());
+        assertEquals(SkillSummary.class, SkillMaintainerModelResolver.DEFAULT.skillSummaryClass());
+        assertEquals(SkillUploadPrecheckResult.class,
+            SkillMaintainerModelResolver.DEFAULT.skillUploadPrecheckResultClass());
+        
+        Properties properties = new Properties();
+        properties.put(PropertyKeyConst.SERVER_ADDR, "127.0.0.1:8848");
+        AiMaintainerHttpContext httpContext = new AiMaintainerHttpContext(properties);
+        
+        Field resolverField = SkillMaintainerServiceImpl.class.getDeclaredField("modelResolver");
+        resolverField.setAccessible(true);
+        
+        SkillMaintainerServiceImpl fallbackService =
+            new SkillMaintainerServiceImpl(httpContext, null);
+        assertSame(SkillMaintainerModelResolver.DEFAULT, resolverField.get(fallbackService));
+        
+        SkillMaintainerModelResolver lowPriority = new SkillMaintainerModelResolver() {
+            
+            @Override
+            public int order() {
+                return 10;
+            }
+        };
+        SkillMaintainerModelResolver highPriority = new SkillMaintainerModelResolver() {
+            
+            @Override
+            public int order() {
+                return -10;
+            }
+        };
+        SkillMaintainerModelResolver midPriority = new SkillMaintainerModelResolver() {
+            
+            @Override
+            public int order() {
+                return 5;
+            }
+        };
+        
+        try (MockedStatic<NacosServiceLoader> loaderMock = mockStatic(NacosServiceLoader.class)) {
+            loaderMock.when(() -> NacosServiceLoader.load(SkillMaintainerModelResolver.class))
+                .thenReturn(Arrays.asList(null, lowPriority, highPriority, midPriority));
+            SkillMaintainerServiceImpl spiService = new SkillMaintainerServiceImpl(httpContext);
+            assertSame(highPriority, resolverField.get(spiService));
+            
+            loaderMock.when(() -> NacosServiceLoader.load(SkillMaintainerModelResolver.class))
+                .thenReturn(Collections.emptyList());
+            SkillMaintainerServiceImpl defaultSpiService =
+                new SkillMaintainerServiceImpl(httpContext);
+            assertSame(SkillMaintainerModelResolver.DEFAULT, resolverField.get(defaultSpiService));
+        }
+        
+        Method paramMethod = SkillMaintainerServiceImpl.class.getDeclaredMethod("parameterized",
+            Type.class, Type[].class);
+        paramMethod.setAccessible(true);
+        ParameterizedType pt = (ParameterizedType) paramMethod.invoke(null, Result.class,
+            new Type[] {SkillMeta.class});
+        assertEquals(Result.class, pt.getRawType());
+        assertEquals(1, pt.getActualTypeArguments().length);
+        assertNull(pt.getOwnerType());
+    }
+    
+    static class ExtendedSkillMeta extends SkillMeta {
+        
+        private String customTag;
+        
+        public String getCustomTag() {
+            return customTag;
+        }
+        
+        public void setCustomTag(String customTag) {
+            this.customTag = customTag;
+        }
+    }
+    
+    static class ExtendedSkillSummary extends SkillSummary {
+        
+        private String customTag;
+        
+        public String getCustomTag() {
+            return customTag;
+        }
+        
+        public void setCustomTag(String customTag) {
+            this.customTag = customTag;
+        }
+    }
+    
+    static class ExtendedSkillUploadPrecheckResult extends SkillUploadPrecheckResult {
+        
+        private String customTag;
+        
+        public String getCustomTag() {
+            return customTag;
+        }
+        
+        public void setCustomTag(String customTag) {
+            this.customTag = customTag;
+        }
     }
 }
