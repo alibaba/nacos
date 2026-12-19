@@ -242,6 +242,12 @@ public class ClientHttpProxy implements Closeable {
                 buildMultipartForm(paramValues, boundary), request.getHttpMethod(), String.class);
         }
         
+        if (request.getFormBody() != null) {
+            httpHeaders.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+            return nacosRestTemplate.exchange(url, httpConfig, httpHeaders, Query.EMPTY,
+                request.getFormBody(), request.getHttpMethod(), String.class);
+        }
+        
         Query query = Query.newInstance().initParams(paramValues);
         switch (request.getHttpMethod()) {
             case HttpMethod.GET:

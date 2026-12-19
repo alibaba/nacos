@@ -72,6 +72,9 @@ Current in-scope maintained surfaces: 11.
 
 ## Config detail schema (#15853)
 
+The configuration publish suite checks that omitted tags and description are
+preserved on an update, and explicitly empty values clear them.
+
 `ConfigMaintainerServiceMaintainerSdkITCase.shouldQueryConfigHistory` verifies
 that current, historical, and previous-version detail models expose null schema
 when publishing through the Maintainer SDK, whose publish interface has no

@@ -164,6 +164,29 @@ class ConfigMaintainerServiceMaintainerSdkITCase extends MaintainerSdkBaseITCase
     }
 
     @Test
+    void shouldClearConfigMetadataWhenPublishingEmptyValues() throws Exception {
+        ConfigMaintainerService service = createConfigMaintainerService();
+        String dataId = randomDataId("clear-publish-metadata");
+        String group = randomGroup("config");
+        String namespaceId = Constants.DEFAULT_NAMESPACE_ID;
+        addCleanup(() -> service.deleteConfig(dataId, group, namespaceId));
+
+        assertTrue(service.publishConfig(dataId, group, namespaceId, "initial=true",
+                null, null, "old-tag", "old description", "properties"));
+        assertTrue(service.publishConfig(dataId, group, namespaceId, "updated=true"));
+        ConfigDetailInfo unchanged = service.getConfig(dataId, group, namespaceId);
+        assertEquals("old-tag", unchanged.getConfigTags());
+        assertEquals("old description", unchanged.getDesc());
+
+        assertTrue(service.publishConfig(dataId, group, namespaceId, "restored=true",
+                null, null, "", "", "properties"));
+        ConfigDetailInfo restored = service.getConfig(dataId, group, namespaceId);
+        assertConfigDetail(restored, dataId, group, namespaceId, "restored=true");
+        assertTrue(restored.getConfigTags() == null || restored.getConfigTags().isEmpty());
+        assertEquals("", restored.getDesc());
+    }
+
+    @Test
     void shouldPublishAndOverwriteBeforeCasWithMetadataAndMessage() throws Exception {
         ConfigMaintainerService service = createConfigMaintainerService();
         String dataId = randomDataId("cas-publish");

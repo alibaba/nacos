@@ -31,6 +31,7 @@ import com.alibaba.nacos.api.model.v2.Result;
 import com.alibaba.nacos.api.utils.json.JsonUtils;
 import com.alibaba.nacos.api.utils.json.NacosTypeReference;
 import com.alibaba.nacos.common.http.HttpRestResult;
+import com.alibaba.nacos.common.http.param.Query;
 import com.alibaba.nacos.common.utils.HttpMethod;
 import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.maintainer.client.constants.Constants;
@@ -164,7 +165,16 @@ public class NacosConfigMaintainerServiceImpl extends AbstractCoreMaintainerServ
         RequestResource resource = buildRequestResource(namespaceId, groupName, dataId);
         HttpRequest.Builder builder =
             buildRequestWithResource(resource).setHttpMethod(HttpMethod.POST)
-                .setPath(Constants.AdminApiPath.CONFIG_ADMIN_PATH).setParamValue(params);
+                .setPath(Constants.AdminApiPath.CONFIG_ADMIN_PATH);
+        if ("".equals(configTags) || "".equals(desc)) {
+            // Preserve explicitly empty metadata fields so a publish can clear them.
+            params.entrySet().removeIf(entry -> entry.getValue() == null
+                || (entry.getValue().isEmpty() && !"configTags".equals(entry.getKey())
+                    && !"desc".equals(entry.getKey())));
+            builder.setFormBody(Query.newInstance().initParams(params));
+        } else {
+            builder.setParamValue(params);
+        }
         if (StringUtils.isNotBlank(betaIps)) {
             Map<String, String> headers = Collections.singletonMap("betaIps", betaIps);
             builder.addHeader(headers);
