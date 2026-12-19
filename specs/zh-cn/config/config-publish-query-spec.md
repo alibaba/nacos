@@ -122,7 +122,12 @@ Executor 和队列边界由[任务执行规范](../design/foundation-task-execut
   国际化文案提示找不到源配置，并建议刷新列表；
 - Maintainer SDK 的 `cloneConfigWithResult` 返回完整克隆结果；无法提供完整结果的实现返回
   `SERVER_NOT_IMPLEMENTED`，已有返回 Map 的克隆方法保留原有语义。
-- 导入和导出必须保留配置类型、描述、应用名、group、dataId、内容和加密语义。
+- 导入和导出必须保留配置类型、描述、应用名、group、dataId、内容、配置标签和加密语义。
+  V3 导出的归档条目使用显式空字符串表示无标签配置。覆盖时，归档条目省略 `configTags` 或
+  使用 YAML null 值则保留目标标签，空字符串清空标签，非空值替换标签。
+- Admin 和 Console 导入在写入任何配置之前，按现有配置标签约束校验归档中的所有条目
+  （最多 5 个标签，单个标签最多 64 个字符）。标签非法时返回 `METADATA_ILLEGAL`，
+  `succCount = 0`。校验通过后，在持久化前对完全相同的标签保序去重，保留首次出现的标签。
 - 当导出通过存储 ID 选择配置时，导出结果必须限制在请求中归一化后的 `namespaceId` 内。
 - 当前导出 API 中的 `ids` 选择器属于已废弃并待移除的兼容路径；后续导出选择应基于
   `namespaceId`、`groupName`、`dataId` 身份，而不是持久化 ID。

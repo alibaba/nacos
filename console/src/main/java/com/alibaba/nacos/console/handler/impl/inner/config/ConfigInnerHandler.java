@@ -50,6 +50,7 @@ import com.alibaba.nacos.config.server.service.repository.ConfigInfoPersistServi
 import com.alibaba.nacos.config.server.service.trace.ConfigTraceService;
 import com.alibaba.nacos.config.server.utils.GroupKey;
 import com.alibaba.nacos.config.server.utils.GroupKey2;
+import com.alibaba.nacos.config.server.utils.ParamUtils;
 import com.alibaba.nacos.config.server.utils.ResponseUtil;
 import com.alibaba.nacos.config.server.utils.TimeUtils;
 import com.alibaba.nacos.config.server.utils.YamlParserUtil;
@@ -267,6 +268,8 @@ public class ConfigInnerHandler implements ConfigHandler {
             configMetadataItem.setDesc(ci.getDesc());
             configMetadataItem.setGroup(ci.getGroup());
             configMetadataItem.setType(ci.getType());
+            configMetadataItem
+                .setConfigTags(ci.getConfigTags() == null ? StringUtils.EMPTY : ci.getConfigTags());
             configMetadataItems.add(configMetadataItem);
             Pair<String, String> pair =
                 EncryptionHandler.decryptHandler(ci.getDataId(), ci.getEncryptedDataKey(),
@@ -380,6 +383,13 @@ public class ConfigInnerHandler implements ConfigHandler {
                 failedData.put("succCount", 0);
                 return Result.failure(ErrorCode.METADATA_ILLEGAL, failedData);
             }
+            try {
+                configExportItem.setConfigTags(
+                    ParamUtils.normalizeImportConfigTags(configExportItem.getConfigTags()));
+            } catch (NacosException e) {
+                failedData.put("succCount", 0);
+                return Result.failure(ErrorCode.METADATA_ILLEGAL, failedData);
+            }
         }
         
         List<ZipUtils.ZipItem> zipItemList = unziped.getZipItemList();
@@ -435,6 +445,7 @@ public class ConfigInnerHandler implements ConfigHandler {
             ci.setType(configExportItem.getType());
             ci.setDesc(configExportItem.getDesc());
             ci.setAppName(configExportItem.getAppName());
+            ci.setConfigTags(configExportItem.getConfigTags());
             ci.setTenant(namespace);
             ci.setEncryptedDataKey(pair.getFirst());
             ci.setCreateUser(srcUser);

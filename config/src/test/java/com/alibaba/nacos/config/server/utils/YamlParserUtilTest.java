@@ -95,6 +95,22 @@ class YamlParserUtilTest {
     }
     
     @Test
+    void testLoadConfigTagsDistinguishesMissingNullAndEmptyValues() {
+        String metadata = "metadata:\n- dataId: testData1\n  group: testGroup1\n  type: text\n";
+        assertNull(loadConfigTags(metadata));
+        assertNull(loadConfigTags(metadata + "  configTags: null\n"));
+        assertNull(loadConfigTags(metadata + "  configTags: ~\n"));
+        assertEquals("", loadConfigTags(metadata + "  configTags: ''\n"));
+        assertEquals("null", loadConfigTags(metadata + "  configTags: 'null'\n"));
+        assertEquals("blue", loadConfigTags(metadata + "  configTags: blue\n"));
+    }
+    
+    private String loadConfigTags(String metadata) {
+        return YamlParserUtil.loadObject(metadata, ConfigMetadata.class).getMetadata().get(0)
+            .getConfigTags();
+    }
+    
+    @Test
     void testNotSupportType() {
         assertThrows(ConstructorException.class, () -> {
             YamlParserUtil.loadObject("name: test", YamlTest.class);
