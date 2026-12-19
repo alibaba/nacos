@@ -2,7 +2,9 @@
  * Strip YAML frontmatter (--- ... ---) from the beginning of a markdown string.
  */
 export function stripFrontmatter(md: string): string {
-  return md.replace(/^---[\s\S]*?---\s*/, '');
+  // Both delimiters must be whole lines: a `---` inside a frontmatter value
+  // (e.g. description: "Split on ---") must not end the frontmatter early.
+  return md.replace(/^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/, '');
 }
 
 /**
@@ -65,7 +67,7 @@ export function prepareSkillMarkdownPreview(md: string): string {
   return result.join('\n');
 }
 
-const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---/;
+const FRONTMATTER_RE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?=\r?\n|$)/;
 
 /**
  * Parse simple key-value pairs from YAML frontmatter.
@@ -75,7 +77,7 @@ export function parseFrontmatter(md: string): Record<string, string> {
   const match = md.match(FRONTMATTER_RE);
   if (!match) return {};
   const result: Record<string, string> = {};
-  for (const line of match[1].split(/\r?\n/)) {
+  for (const line of (match[1] || '').split(/\r?\n/)) {
     const idx = line.indexOf(':');
     if (idx > 0) {
       const key = line.slice(0, idx).trim();
@@ -100,7 +102,7 @@ export function updateFrontmatterField(md: string, field: string, value: string)
     // No frontmatter — prepend one
     return `---\n${field}: ${value}\n---\n\n${md}`;
   }
-  const lines = match[1].split(/\r?\n/);
+  const lines = match[1] ? match[1].split(/\r?\n/) : [];
   let found = false;
   const updated = lines.map((line) => {
     const idx = line.indexOf(':');
