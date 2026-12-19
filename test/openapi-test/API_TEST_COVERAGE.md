@@ -246,7 +246,9 @@ unit tests cover actual disk round trips; they do not prove cross-OS migration
 or all-filesystem writability. Batch delete and export-by-id scenarios verify
 that storage IDs remain scoped by the requested namespace, and clone
 scenarios verify that storage IDs are resolved only within the requested source
-namespace before writing to the target namespace. Config, history, and capacity
+namespace before writing to the target namespace. The clone Console API tests
+also verify that a deleted source returns a business failure with zero writes.
+Config, history, and capacity
 responses also verify that storage IDs remain JSON strings. Removed pre-3.0 compatibility
 migration paths, including empty-tenant storage migration and legacy
 `config_info_beta` / `config_info_tag` old-table migration, are not counted as
