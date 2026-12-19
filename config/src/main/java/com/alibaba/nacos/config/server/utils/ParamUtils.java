@@ -24,7 +24,10 @@ import com.alibaba.nacos.common.utils.StringUtils;
 import org.springframework.http.HttpStatus;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * Parameter validity check util.
@@ -215,6 +218,21 @@ public class ParamUtils {
                     "invalid param");
             }
         }
+    }
+    
+    /**
+     * Validate and remove duplicate config tags from an imported archive.
+     *
+     * @param configTags config tags from archive metadata
+     * @return config tags with duplicates removed in their original order
+     * @throws NacosException if the config tags are invalid
+     */
+    public static String normalizeImportConfigTags(String configTags) throws NacosException {
+        if (StringUtils.isEmpty(configTags)) {
+            return configTags;
+        }
+        checkParam(Collections.singletonMap(CONFIG_TAGS, configTags));
+        return Arrays.stream(configTags.split(",")).distinct().collect(Collectors.joining(","));
     }
     
     /**

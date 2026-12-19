@@ -113,7 +113,12 @@ Executor 和队列边界由[任务执行规范](../design/foundation-task-execut
 - 克隆将选中的配置复制到目标 namespace，并可选择目标 group 或目标 dataId；
 - 克隆中的源配置 ID 只能在归一化后的源 namespace 内解析，克隆结果写入归一化后的目标
   namespace；缺省源 namespace 时默认等于目标 namespace，以保持同 namespace 克隆兼容；
-- 导入和导出必须保留配置类型、描述、应用名、group、dataId、内容和加密语义。
+- 导入和导出必须保留配置类型、描述、应用名、group、dataId、内容、配置标签和加密语义。
+  V3 导出的归档条目使用显式空字符串表示无标签配置。覆盖时，归档条目省略 `configTags` 或
+  使用 YAML null 值则保留目标标签，空字符串清空标签，非空值替换标签。
+- Admin 和 Console 导入在写入任何配置之前，按现有配置标签约束校验归档中的所有条目
+  （最多 5 个标签，单个标签最多 64 个字符）。标签非法时返回 `METADATA_ILLEGAL`，
+  `succCount = 0`。校验通过后，在持久化前对完全相同的标签保序去重，保留首次出现的标签。
 - 当导出通过存储 ID 选择配置时，导出结果必须限制在请求中归一化后的 `namespaceId` 内。
 - 当前导出 API 中的 `ids` 选择器属于已废弃并待移除的兼容路径；后续导出选择应基于
   `namespaceId`、`groupName`、`dataId` 身份，而不是持久化 ID。

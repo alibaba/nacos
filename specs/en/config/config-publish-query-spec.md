@@ -144,7 +144,16 @@ Import, export, and clone are management operations:
   omitted source namespace defaults to the target namespace for same-namespace
   compatibility;
 - import and export must preserve config type, description, app name, group,
-  dataId, content, and encryption semantics.
+  dataId, content, configuration tags, and encryption semantics. Exported V3
+  archive entries represent untagged configs with an explicit empty string.
+  On overwrite, an omitted or YAML null `configTags` preserves existing tags,
+  an empty string clears them, and a non-empty value replaces them.
+- Admin and Console import validate every archive entry against the existing
+  config tag limits (at most 5 tags, each at most 64 characters) before any
+  configuration is written. Invalid tags return `METADATA_ILLEGAL` with
+  `succCount = 0`. After validation, duplicate tags are removed before
+  persistence, retaining the first occurrence of each exact tag value in its
+  original order.
 - when export selects configs by storage ID, the exported result must be scoped
   to the normalized request `namespaceId`.
 - the `ids` selector on current export APIs is a deprecated compatibility path

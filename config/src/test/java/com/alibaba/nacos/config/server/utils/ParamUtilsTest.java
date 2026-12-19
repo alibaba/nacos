@@ -26,6 +26,7 @@ import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -33,11 +34,31 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 class ParamUtilsTest {
+    
+    @Test
+    void testNormalizeImportConfigTags() throws NacosException {
+        assertNull(ParamUtils.normalizeImportConfigTags(null));
+        assertEquals("", ParamUtils.normalizeImportConfigTags(""));
+        assertEquals("green,blue", ParamUtils.normalizeImportConfigTags("green,blue,green"));
+        String tagsAtLimit = "a,b,c,d," + String.join("", Collections.nCopies(64, "x"));
+        assertEquals(tagsAtLimit, ParamUtils.normalizeImportConfigTags(tagsAtLimit));
+    }
+    
+    @Test
+    void testNormalizeImportConfigTagsRejectsInvalidTags() {
+        assertThrows(NacosException.class,
+            () -> ParamUtils.normalizeImportConfigTags("a,b,c,d,e,f"));
+        assertThrows(NacosException.class,
+            () -> ParamUtils.normalizeImportConfigTags("a,a,a,a,a,a"));
+        String tooLongTag = String.join("", Collections.nCopies(65, "x"));
+        assertThrows(NacosException.class, () -> ParamUtils.normalizeImportConfigTags(tooLongTag));
+    }
     
     @Test
     void testIsValid() {

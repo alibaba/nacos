@@ -480,16 +480,17 @@ public class ExternalConfigInfoPersistServiceImpl implements ConfigInfoPersistSe
                 configInfo.getEncryptedDataKey() == null ? StringUtils.EMPTY
                     : configInfo.getEncryptedDataKey());
             String type = determineConfigType(configInfo);
-            if (configAdvanceInfo == null) {
-                configAdvanceInfo = new HashMap<>(16);
+            Map<String, Object> itemAdvanceInfo = configAdvanceInfo == null
+                ? new HashMap<>(4) : new HashMap<>(configAdvanceInfo);
+            itemAdvanceInfo.put("type", type);
+            itemAdvanceInfo.put("desc", configInfo.getDesc());
+            if (configInfo.getConfigTags() != null) {
+                itemAdvanceInfo.put("config_tags", configInfo.getConfigTags());
             }
-            configAdvanceInfo.put("type", type);
-            configAdvanceInfo.put("desc", configInfo.getDesc());
             boolean success;
             try {
                 ConfigOperateResult configOperateResult =
-                    addConfigInfo(srcIp, srcUser, configInfo2Save,
-                        configAdvanceInfo);
+                    addConfigInfo(srcIp, srcUser, configInfo2Save, itemAdvanceInfo);
                 success = configOperateResult.isSuccess();
             } catch (DataIntegrityViolationException ive) {
                 success = false;
@@ -524,7 +525,7 @@ public class ExternalConfigInfoPersistServiceImpl implements ConfigInfoPersistSe
                     skipData.add(skipItem);
                 } else if (SameConfigPolicy.OVERWRITE.equals(policy)) {
                     succCount++;
-                    updateConfigInfo(configInfo2Save, srcIp, srcUser, configAdvanceInfo);
+                    updateConfigInfo(configInfo2Save, srcIp, srcUser, itemAdvanceInfo);
                 }
             }
         }

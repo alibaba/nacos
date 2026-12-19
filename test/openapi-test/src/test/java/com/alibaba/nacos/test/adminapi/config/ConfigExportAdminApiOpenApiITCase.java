@@ -19,6 +19,7 @@ package com.alibaba.nacos.test.adminapi.config;
 import com.alibaba.nacos.api.config.ConfigType;
 import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.common.http.param.Query;
+import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.config.server.constant.Constants;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
@@ -75,6 +76,65 @@ public class ConfigExportAdminApiOpenApiITCase extends ConfigAdminApiBaseITCase 
         assertTrue(metadata.contains("dataId: " + dataId), metadata);
         assertTrue(metadata.contains("group: " + groupName), metadata);
         assertTrue(metadata.contains("type: text"), metadata);
+        assertTrue(metadata.contains("configTags: ''"), metadata);
+    }
+
+    @Test
+    public void testExportAndImportRetainTagsPerConfig() throws Exception {
+        String namespaceId = randomNamespaceId("import-tags");
+        String group = randomGroupName("archive-tags");
+        String taggedDataId = randomDataId("archive-tagged");
+        String untaggedDataId = randomDataId("archive-untagged");
+        String tags = "blue";
+        createNamespace(namespaceId);
+        addCleanup(() -> deleteNamespaceQuietly(namespaceId));
+        publishConfig(taggedDataId, group, "", "tagged content", ConfigType.TEXT.getType(), "", tags);
+        addCleanup(() -> deleteConfigQuietly(taggedDataId, group, ""));
+        publishConfig(untaggedDataId, group, "", "untagged content");
+        addCleanup(() -> deleteConfigQuietly(untaggedDataId, group, ""));
+        addCleanup(() -> deleteConfigQuietly(taggedDataId, group, namespaceId));
+        addCleanup(() -> deleteConfigQuietly(untaggedDataId, group, namespaceId));
+        String taggedId = queryConfig(taggedDataId, group, "").get("data").get("id").asText();
+        String untaggedId = queryConfig(untaggedDataId, group, "").get("data").get("id").asText();
+
+        ByteResponse archive = getRawBytes(ADMIN_CONFIG_EXPORT_PATH,
+                Query.newInstance().addParam("ids", taggedId + "," + untaggedId));
+        assertEquals(200, archive.code());
+        HttpResponse imported = postMultipartRaw(ADMIN_CONFIG_IMPORT_PATH,
+                Query.newInstance().addParam("namespaceId", namespaceId).addParam("policy", "ABORT"),
+                "file", "tagged-configs.zip", "application/zip", archive.body());
+        assertEquals(200, imported.code(), imported.body());
+        JsonNode result = JacksonUtils.toObj(imported.body());
+        assertSuccess(result);
+        assertEquals(2, result.get("data").get("succCount").asInt());
+
+        JsonNode tagged = queryConfig(taggedDataId, group, namespaceId).get("data");
+        JsonNode untagged = queryConfig(untaggedDataId, group, namespaceId).get("data");
+        assertEquals(tags, tagged.path("configTags").asText(""), tagged.toString());
+        assertEquals("", untagged.path("configTags").asText(""), untagged.toString());
+
+        publishConfig(taggedDataId, group, namespaceId, "old tagged content",
+                ConfigType.TEXT.getType(), "", "existing");
+        publishConfig(untaggedDataId, group, namespaceId, "old untagged content",
+                ConfigType.TEXT.getType(), "", "existing");
+        HttpResponse overwritten = postMultipartRaw(ADMIN_CONFIG_IMPORT_PATH,
+                Query.newInstance().addParam("namespaceId", namespaceId).addParam("policy", "OVERWRITE"),
+                "file", "tagged-configs.zip", "application/zip", archive.body());
+        assertEquals(200, overwritten.code(), overwritten.body());
+        JsonNode overwriteResult = JacksonUtils.toObj(overwritten.body());
+        assertSuccess(overwriteResult);
+        assertEquals(2, overwriteResult.get("data").get("succCount").asInt());
+        tagged = queryConfig(taggedDataId, group, namespaceId).get("data");
+        untagged = queryConfig(untaggedDataId, group, namespaceId).get("data");
+        assertEquals("tagged content", tagged.path("content").asText(), tagged.toString());
+        assertEquals(tags, tagged.path("configTags").asText(""), tagged.toString());
+        assertEquals("untagged content", untagged.path("content").asText(""), untagged.toString());
+        assertEquals("", untagged.path("configTags").asText(""), untagged.toString());
+
+        JsonNode matches = getJsonOk(ADMIN_CONFIG_LIST_PATH, listQuery("", group, namespaceId, 1, 10)
+                .addParam("configTags", "blue")).get("data");
+        assertEquals(1, matches.get("totalCount").asInt(), matches.toString());
+        assertEquals(taggedDataId, matches.get("pageItems").get(0).get("dataId").asText());
     }
 
     @Test
