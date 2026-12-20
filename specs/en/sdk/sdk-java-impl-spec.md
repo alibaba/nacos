@@ -185,6 +185,9 @@ SDK instead of `ConfigService`.
 The selector overload of `getServicesOfServer` is deprecated and remains only as
 a compatibility surface.
 
+Within a service group, Naming batch deregistration matches instances by cluster,
+IP, and port. A blank or omitted cluster defaults to `DEFAULT`.
+
 ### 5.3 AiService Resource Interfaces
 
 The root interface also provides default `getAgentDiscoveryCapability() throws NacosException`,

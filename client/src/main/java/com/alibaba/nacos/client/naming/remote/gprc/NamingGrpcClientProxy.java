@@ -67,6 +67,7 @@ import com.alibaba.nacos.common.remote.client.RpcClientFactory;
 import com.alibaba.nacos.common.remote.client.ServerListFactory;
 import com.alibaba.nacos.common.remote.client.grpc.GrpcClientConfig;
 import com.alibaba.nacos.common.utils.CollectionUtils;
+import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.api.utils.json.JsonUtils;
 
 import java.util.ArrayList;
@@ -230,8 +231,7 @@ public class NamingGrpcClientProxy extends AbstractNamingClientProxy {
                 deRegisterInstanceMap.entrySet().iterator();
             while (it.hasNext()) {
                 Instance deRegisterInstance = it.next().getKey();
-                // only compare Ip & Port because redoInstance's instanceId or serviceName might be null but deRegisterInstance's might not be null.
-                if (compareIpAndPort(deRegisterInstance, redoInstance)) {
+                if (sameInstanceAddress(deRegisterInstance, redoInstance)) {
                     needRetained = false;
                     // clear current entry to speed up next redoInstance comparing.
                     it.remove();
@@ -245,9 +245,14 @@ public class NamingGrpcClientProxy extends AbstractNamingClientProxy {
         return retainInstances;
     }
     
-    private boolean compareIpAndPort(Instance deRegisterInstance, Instance redoInstance) {
-        return ((deRegisterInstance.getIp().equals(redoInstance.getIp()))
-            && (deRegisterInstance.getPort() == redoInstance.getPort()));
+    private boolean sameInstanceAddress(Instance requested, Instance registered) {
+        String requestedCluster = StringUtils.defaultIfBlank(requested.getClusterName(),
+            Constants.DEFAULT_CLUSTER_NAME);
+        String registeredCluster = StringUtils.defaultIfBlank(registered.getClusterName(),
+            Constants.DEFAULT_CLUSTER_NAME);
+        return requested.getIp().equals(registered.getIp())
+            && requested.getPort() == registered.getPort()
+            && requestedCluster.equals(registeredCluster);
     }
     
     /**

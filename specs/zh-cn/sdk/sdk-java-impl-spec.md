@@ -160,6 +160,9 @@ context，而不是修改请求 payload 或让无关 SDK 调用失败。默认 N
 
 `getServicesOfServer` 的 selector overload 已废弃，仅作为兼容面保留。
 
+同一服务和分组内，Naming 批量注销按集群、IP 和端口匹配实例。集群为空或省略时使用
+`DEFAULT`。
+
 ### 5.3 AiService 资源子接口
 
 根接口还提供 default `getAgentDiscoveryCapability() throws NacosException`，返回已有
