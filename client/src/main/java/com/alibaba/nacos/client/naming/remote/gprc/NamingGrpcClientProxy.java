@@ -26,6 +26,7 @@ import com.alibaba.nacos.api.naming.pojo.Instance;
 import com.alibaba.nacos.api.naming.pojo.ListView;
 import com.alibaba.nacos.api.naming.pojo.Service;
 import com.alibaba.nacos.api.naming.pojo.ServiceInfo;
+import com.alibaba.nacos.api.naming.pojo.builder.InstanceBuilder;
 import com.alibaba.nacos.api.naming.remote.NamingRemoteConstants;
 import com.alibaba.nacos.api.naming.remote.request.AbstractNamingRequest;
 import com.alibaba.nacos.api.naming.remote.request.BatchInstanceRequest;
@@ -167,15 +168,28 @@ public class NamingGrpcClientProxy extends AbstractNamingClientProxy {
     private void registerServiceForEphemeral(String serviceName, String groupName,
         Instance instance)
         throws NacosException {
-        redoService.cacheInstanceForRedo(serviceName, groupName, instance);
-        doRegisterService(serviceName, groupName, instance);
+        Instance snapshot = snapshotInstance(instance);
+        redoService.cacheInstanceForRedo(serviceName, groupName, snapshot);
+        doRegisterService(serviceName, groupName, snapshot);
     }
     
     @Override
     public void batchRegisterService(String serviceName, String groupName, List<Instance> instances)
         throws NacosException {
-        redoService.cacheInstanceForRedo(serviceName, groupName, instances);
-        doBatchRegisterService(serviceName, groupName, instances);
+        List<Instance> snapshot = instances.stream().map(NamingGrpcClientProxy::snapshotInstance)
+            .collect(Collectors.toList());
+        redoService.cacheInstanceForRedo(serviceName, groupName, snapshot);
+        doBatchRegisterService(serviceName, groupName, snapshot);
+    }
+    
+    private static Instance snapshotInstance(Instance instance) {
+        Map<String, String> metadata = instance.getMetadata();
+        return InstanceBuilder.newBuilder().setInstanceId(instance.getInstanceId())
+            .setIp(instance.getIp()).setPort(instance.getPort()).setWeight(instance.getWeight())
+            .setHealthy(instance.isHealthy()).setEnabled(instance.isEnabled())
+            .setEphemeral(instance.isEphemeral()).setClusterName(instance.getClusterName())
+            .setServiceName(instance.getServiceName())
+            .setMetadata(metadata == null ? null : new HashMap<>(metadata)).build();
     }
     
     @Override
