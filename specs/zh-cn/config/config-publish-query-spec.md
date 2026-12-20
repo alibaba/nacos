@@ -110,6 +110,8 @@ Executor 和队列边界由[任务执行规范](../design/foundation-task-execut
 
 - 导出打包配置内容和元数据；
 - 导入要求元数据和内容互相匹配，应用请求指定的同名配置策略，并为成功写入发布变更事件；
+- V3 Admin 和 Console 导入在缺少上传文件时返回 `DATA_EMPTY`，归档元数据缺失、为空或格式错误时
+  返回 `METADATA_ILLEGAL`。这两类错误均通过标准 V3 结果结构返回；
 - 克隆将选中的配置复制到目标 namespace，并可选择目标 group 或目标 dataId；
 - 克隆中的源配置 ID 只能在归一化后的源 namespace 内解析，克隆结果写入归一化后的目标
   namespace；缺省源 namespace 时默认等于目标 namespace，以保持同 namespace 克隆兼容；

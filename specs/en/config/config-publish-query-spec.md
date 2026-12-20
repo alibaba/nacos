@@ -137,6 +137,9 @@ Import, export, and clone are management operations:
 - export packages config content plus metadata;
 - import requires metadata and content to agree, applies the requested
   same-config policy, and publishes change events for successful writes;
+- V3 Admin and Console import return `DATA_EMPTY` for a missing upload and
+  `METADATA_ILLEGAL` for missing, empty, or malformed archive metadata. Both
+  errors use the standard V3 result envelope;
 - clone copies selected configs into a target namespace and optionally target
   group or target dataId;
 - clone source config IDs must be resolved only in the normalized source

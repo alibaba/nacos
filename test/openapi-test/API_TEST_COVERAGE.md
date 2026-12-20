@@ -222,7 +222,10 @@ mapping and cache branches.
 
 Config scenario rows cover the current 3.3 Config model. Blank or omitted
 namespace inputs are expected to use `public`, and beta/tag gray behavior is
-verified through the current gray model. The existing Config Admin publish row
+verified through the current gray model. The Config Admin and Console import
+cases assert `DATA_EMPTY` for missing uploads and `METADATA_ILLEGAL` for missing,
+empty, or malformed archive metadata in the V3 result envelope.
+The existing Config Admin publish row
 retains ordinary create-or-update publish and matching/stale `casMd5` header
 scenarios. Stale CAS retains existing HTTP 500 / `RESOURCE_CONFLICT` without
 changing stored content or metadata.
