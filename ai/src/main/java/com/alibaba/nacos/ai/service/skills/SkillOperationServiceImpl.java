@@ -1308,10 +1308,12 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                 "Skill not found: " + name);
         }
         resourceManager.ensureReadableOrNotFound(meta, "Skill not found: " + name);
-        Skill directSkill = runtimeQueryExtension.loadDirectIfApplicable(namespaceId, name, version,
-            label, meta, draftSupport);
-        if (directSkill != null) {
-            return directSkill;
+        if (StringUtils.isBlank(version)) {
+            Skill directSkill = runtimeQueryExtension.loadDirectIfApplicable(namespaceId, name,
+                version, label, meta, draftSupport);
+            if (directSkill != null) {
+                return directSkill;
+            }
         }
         
         SkillIndexManifest manifest = manifestService.query(namespaceId, name);
@@ -1962,10 +1964,9 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             StorageKey key = NacosConfigAiResourceStorage.buildStorageKey(provider, namespaceId,
                 skillName, version, filePath);
             byte[] bytes = storageRouter.route(key).get(key);
+            governanceExtension.validateStorageFile(key, bytes);
             if (bytes == null) {
-                throw new NacosException(NacosException.NOT_FOUND,
-                    "Skill content file not found: " + skillName + "@" + version + "/"
-                        + filePath);
+                continue;
             }
             String fileContent = new String(bytes, StandardCharsets.UTF_8);
             if (SKILL_MD_RESOURCE_NAME.equals(filePath)) {

@@ -298,6 +298,79 @@ class SkillClientOperationServiceImplTest {
             any(), any());
     }
     
+    @Test
+    void querySkillShouldPreferExplicitVersionOverExtensionLabelFallback() throws NacosException {
+        java.util.concurrent.atomic.AtomicInteger fallbackCalls =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+        SkillRuntimeQueryExtension extension = new SkillRuntimeQueryExtension() {
+            
+            @Override
+            public String resolveManifestVersion(SkillIndexManifest manifest, String version,
+                String label) {
+                return "canary".equals(label) ? "CANARY" : null;
+            }
+            
+            @Override
+            public String resolveClientFallbackVersion(String namespaceId, String skillName,
+                String version, String label, AiResourceManager resourceManager,
+                AiResourceVersionPersistService versionPersistService) {
+                fallbackCalls.incrementAndGet();
+                return "canary".equals(label) ? "CANARY" : null;
+            }
+        };
+        SkillClientOperationServiceImpl extendedService = new SkillClientOperationServiceImpl(
+            skillOperationService, manifestService, aiResourceVersionPersistService, null,
+            extension);
+        when(manifestService.query("public", "skill-a")).thenReturn(manifest("1.0.0"));
+        when(aiResourceVersionPersistService.find("public", "skill-a",
+            Constants.Skills.RESOURCE_TYPE_SKILL, "1.0.0"))
+            .thenReturn(versionRow("{\"contentMd5\":\"md5-v1\"}"));
+        
+        // 1. Explicit version + special label (304 path): explicit version wins, no fallback call
+        SkillQueryResult explicitNotModified = extendedService.querySkill("public", "skill-a",
+            "1.0.0", "canary", "md5-v1");
+        assertTrue(explicitNotModified.isNotModified());
+        assertEquals("1.0.0", explicitNotModified.getResolvedVersion());
+        assertEquals("md5-v1", explicitNotModified.getMd5());
+        assertEquals(0, fallbackCalls.get());
+        verify(aiResourceVersionPersistService, never()).find("public", "skill-a",
+            Constants.Skills.RESOURCE_TYPE_SKILL, "CANARY");
+        
+        // 2. Explicit version + special label (200 path): content, version, and MD5 stay consistent
+        Skill v1Skill = newSkill();
+        when(skillOperationService.querySkill("public", "skill-a", "1.0.0", "canary"))
+            .thenReturn(v1Skill);
+        SkillQueryResult explicitLoaded = extendedService.querySkill("public", "skill-a",
+            "1.0.0", "canary", "md5-other");
+        assertFalse(explicitLoaded.isNotModified());
+        assertSame(v1Skill, explicitLoaded.getSkill());
+        assertEquals("1.0.0", explicitLoaded.getResolvedVersion());
+        assertEquals("md5-v1", explicitLoaded.getMd5());
+        assertEquals(0, fallbackCalls.get());
+        
+        // 3. Non-existent explicit version + special label: must NOT fall back to CANARY
+        when(skillOperationService.querySkill("public", "skill-a", "9.9.9", "canary"))
+            .thenThrow(new NacosApiException(NacosException.NOT_FOUND,
+                com.alibaba.nacos.api.model.v2.ErrorCode.RESOURCE_NOT_FOUND,
+                "Skill version not found"));
+        NacosApiException notFound = assertThrows(NacosApiException.class,
+            () -> extendedService.querySkill("public", "skill-a", "9.9.9", "canary", "md5-canary"));
+        assertEquals(NacosException.NOT_FOUND, notFound.getErrCode());
+        assertEquals(0, fallbackCalls.get());
+        
+        // 4. Blank version + special label: fallback MUST still run even when manifest resolved
+        // CANARY so extension visibility/enablement checks execute prior to 304 short-circuit
+        when(aiResourceVersionPersistService.find("public", "skill-a",
+            Constants.Skills.RESOURCE_TYPE_SKILL, "CANARY"))
+            .thenReturn(versionRow("{\"contentMd5\":\"md5-canary\"}"));
+        SkillQueryResult labelNotModified = extendedService.querySkill("public", "skill-a",
+            null, "canary", "md5-canary");
+        assertTrue(labelNotModified.isNotModified());
+        assertEquals("CANARY", labelNotModified.getResolvedVersion());
+        assertEquals("md5-canary", labelNotModified.getMd5());
+        assertEquals(1, fallbackCalls.get());
+    }
+    
     private static SkillIndexManifest manifest(String version) {
         SkillIndexManifest manifest = new SkillIndexManifest();
         manifest.setLabels(Map.of("latest", version));

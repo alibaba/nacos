@@ -601,6 +601,170 @@ class SkillOperationServiceImplExtensionTest {
         assertEquals("s", recovered.getName());
     }
     
+    @Test
+    void testDefaultSkipsMissingStorageFileAndReadsZeroByteFile() throws Exception {
+        SkillDraftSupport defaultSupport =
+            (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
+        when(mockStorage.get(any(StorageKey.class))).thenAnswer(inv -> {
+            StorageKey key = inv.getArgument(0);
+            if (key.getKey().endsWith("SKILL.md")) {
+                return "---\nname: s-default\ndescription: ok\n---\nbody"
+                    .getBytes(StandardCharsets.UTF_8);
+            }
+            if (key.getKey().endsWith("empty.txt")) {
+                return new byte[0];
+            }
+            return null;
+        });
+        
+        Skill loaded = defaultSupport.loadSkillFromStorage(NS, "s-default", "1.0.0",
+            "{\"provider\":\"nacos_config\",\"files\":[\"SKILL.md\",\"missing.txt\","
+                + "\"empty.txt\"]}");
+        assertEquals("s-default", loaded.getName());
+        assertEquals("ok", loaded.getDescription());
+        assertEquals(1, loaded.getResource().size());
+        SkillResource emptyRes = loaded.getResource().values().iterator().next();
+        assertEquals("empty.txt", emptyRes.getName());
+        assertEquals("", emptyRes.getContent());
+    }
+    
+    @Test
+    void testValidateStorageFileNotFoundTriggersRecoveryAndNonNotFoundPropagates()
+        throws Exception {
+        java.util.concurrent.atomic.AtomicInteger recoverCalls =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+        SkillDraftGovernanceExtension strictGov = new SkillDraftGovernanceExtension() {
+            
+            @Override
+            public void validateStorageFile(StorageKey storageKey, byte[] content)
+                throws NacosException {
+                if (content == null) {
+                    throw new NacosException(NacosException.NOT_FOUND,
+                        "Skill content file not found: " + storageKey.getKey());
+                }
+            }
+            
+            @Override
+            public Skill recoverOnStorageFileNotFound(String namespaceId, String skillName,
+                String version, String failedStorageJson, NacosException cause,
+                SkillStorageLoader loader) throws NacosException {
+                recoverCalls.incrementAndGet();
+                return loader.load("1.0.0", "nacos_config",
+                    Collections.singletonList("SKILL.md"), failedStorageJson);
+            }
+        };
+        SkillOperationServiceImpl strictSvc = new SkillOperationServiceImpl(
+            aiResourcePersistService, aiResourceVersionPersistService, publishPipelineExecutor,
+            manifestService, resourceManager, SkillDraftModeRouter.createDefault(),
+            SkillModelExtension.DEFAULT, strictGov, SkillRuntimeQueryExtension.NOOP);
+        SkillDraftSupport strictSupport =
+            (SkillDraftSupport) ReflectionTestUtils.getField(strictSvc, "draftSupport");
+        
+        // First read returns null -> validateStorageFile throws NOT_FOUND -> recover reloads
+        when(mockStorage.get(any(StorageKey.class)))
+            .thenReturn(null)
+            .thenReturn("---\nname: s-strict\ndescription: recovered\n---\nbody"
+                .getBytes(StandardCharsets.UTF_8));
+        Skill recovered = strictSupport.loadSkillFromStorage(NS, "s-strict", "1.0.0",
+            "{\"provider\":\"nacos_config\",\"files\":[\"SKILL.md\"]}");
+        assertEquals("s-strict", recovered.getName());
+        assertEquals("recovered", recovered.getDescription());
+        assertEquals(1, recoverCalls.get());
+        
+        // Non-NOT_FOUND exception from validateStorageFile propagates without recovery
+        SkillDraftGovernanceExtension errorGov = new SkillDraftGovernanceExtension() {
+            
+            @Override
+            public void validateStorageFile(StorageKey storageKey, byte[] content)
+                throws NacosException {
+                throw new NacosException(NacosException.SERVER_ERROR, "corrupted");
+            }
+            
+            @Override
+            public Skill recoverOnStorageFileNotFound(String namespaceId, String skillName,
+                String version, String failedStorageJson, NacosException cause,
+                SkillStorageLoader loader) throws NacosException {
+                recoverCalls.incrementAndGet();
+                throw cause;
+            }
+        };
+        SkillOperationServiceImpl errorSvc = new SkillOperationServiceImpl(
+            aiResourcePersistService, aiResourceVersionPersistService, publishPipelineExecutor,
+            manifestService, resourceManager, SkillDraftModeRouter.createDefault(),
+            SkillModelExtension.DEFAULT, errorGov, SkillRuntimeQueryExtension.NOOP);
+        SkillDraftSupport errorSupport =
+            (SkillDraftSupport) ReflectionTestUtils.getField(errorSvc, "draftSupport");
+        when(mockStorage.get(any(StorageKey.class))).thenReturn(new byte[0]);
+        NacosException ex = assertThrows(NacosException.class,
+            () -> errorSupport.loadSkillFromStorage(NS, "s-err", "1.0.0",
+                "{\"provider\":\"nacos_config\",\"files\":[\"SKILL.md\"]}"));
+        assertEquals(NacosException.SERVER_ERROR, ex.getErrCode());
+        assertEquals(1, recoverCalls.get());
+    }
+    
+    @Test
+    void testQuerySkillPrefersExplicitVersionOverDirectExtensionAndDoesNotFallbackWhenMissing()
+        throws Exception {
+        AiResource meta = buildMeta("skill-explicit", null, null);
+        when(resourceManager.findMeta(NS, "skill-explicit", TYPE)).thenReturn(meta);
+        SkillIndexManifest manifest = new SkillIndexManifest();
+        manifest.setLabels(Collections.singletonMap("latest", "1.0.0"));
+        manifest.setVersions(
+            Collections.singletonMap("1.0.0", Collections.singletonList("SKILL.md")));
+        when(manifestService.query(NS, "skill-explicit")).thenReturn(manifest);
+        AiResourceVersion v1 = new AiResourceVersion();
+        v1.setVersion("1.0.0");
+        v1.setStorage("{\"provider\":\"nacos_config\",\"files\":[\"SKILL.md\"]}");
+        when(resourceManager.findVersion(NS, "skill-explicit", TYPE, "1.0.0")).thenReturn(v1);
+        when(mockStorage.get(any(StorageKey.class)))
+            .thenReturn("---\nname: skill-explicit\ndescription: v1\n---\nbody"
+                .getBytes(StandardCharsets.UTF_8));
+        
+        java.util.concurrent.atomic.AtomicInteger directCalls =
+            new java.util.concurrent.atomic.AtomicInteger(0);
+        SkillRuntimeQueryExtension directExt = new SkillRuntimeQueryExtension() {
+            
+            @Override
+            public Skill loadDirectIfApplicable(String namespaceId, String skillName,
+                String version, String label, AiResource m, SkillDraftSupport support) {
+                directCalls.incrementAndGet();
+                if ("canary".equals(label)) {
+                    Skill canary = new Skill();
+                    canary.setName("wrong-canary");
+                    return canary;
+                }
+                return null;
+            }
+            
+            @Override
+            public String resolveManifestVersion(SkillIndexManifest m, String version,
+                String label) {
+                return "canary".equals(label) ? "1.0.0" : null;
+            }
+        };
+        SkillOperationServiceImpl extSvc = new SkillOperationServiceImpl(aiResourcePersistService,
+            aiResourceVersionPersistService, publishPipelineExecutor, manifestService,
+            resourceManager, SkillDraftModeRouter.createDefault(), SkillModelExtension.DEFAULT,
+            SkillDraftGovernanceExtension.NOOP, directExt);
+        
+        // Explicit existing version + special label -> explicit version wins, direct load skipped
+        Skill result = extSvc.querySkill(NS, "skill-explicit", "1.0.0", "canary");
+        assertEquals("skill-explicit", result.getName());
+        assertEquals("v1", result.getDescription());
+        assertEquals(0, directCalls.get());
+        
+        // Non-existent explicit version + special label -> must throw NOT_FOUND without fallback
+        NacosApiException notFound = assertThrows(NacosApiException.class,
+            () -> extSvc.querySkill(NS, "skill-explicit", "9.9.9", "canary"));
+        assertEquals(NacosException.NOT_FOUND, notFound.getErrCode());
+        assertEquals(0, directCalls.get());
+        
+        // Blank version + special label -> extension direct load still executes
+        Skill canary = extSvc.querySkill(NS, "skill-explicit", null, "canary");
+        assertEquals("wrong-canary", canary.getName());
+        assertEquals(1, directCalls.get());
+    }
+    
     private static AiResource buildMeta(String name, String editing, String reviewing) {
         AiResource meta = new AiResource();
         meta.setNamespaceId(NS);

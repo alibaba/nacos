@@ -19,6 +19,7 @@ package com.alibaba.nacos.ai.service.skills.lifecycle;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
+import com.alibaba.nacos.plugin.ai.storage.model.StorageKey;
 
 import java.util.List;
 import java.util.Map;
@@ -104,6 +105,22 @@ public interface SkillDraftGovernanceExtension {
      */
     default String resolvePhysicalStorageVersion(String logicalVersion, String storageJson) {
         return logicalVersion;
+    }
+    
+    /**
+     * Optional hook invoked right after reading a single file from storage and before deciding
+     * whether to skip a missing ({@code null}) payload.
+     *
+     * <p>Community Nacos uses a no-op default and keeps its legacy skip behavior when
+     * {@code content} is {@code null}. Extensions requiring strict file-completeness checks may
+     * throw {@link NacosException} with {@link NacosException#NOT_FOUND} so callers can either fail
+     * fast or trigger {@link #recoverOnStorageFileNotFound}.</p>
+     *
+     * @param storageKey storage key that was read
+     * @param content    raw file bytes returned by storage, may be {@code null} or empty
+     * @throws NacosException if validation fails
+     */
+    default void validateStorageFile(StorageKey storageKey, byte[] content) throws NacosException {
     }
     
     /**
