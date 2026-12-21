@@ -415,20 +415,28 @@ reports every dynamic access without metadata, and each report names the exact c
 field. The reports about lambda-proxy classes and about names that do not exist can be ignored, as
 described above.
 
-## Build integration tests
+## Continuous integration checks
 
-After the ordinary `release-nacos` install, run `python3 test/scripts/native-build-it.py` with
-`JAVA_HOME` pointing to JDK 17+. This CI check uses `skipNativeBuild=true` only to omit the Native
-compiler; it executes real multi-context AOT generation and generated-source compilation on the
-ordinary JDK. It verifies merged Derby, MySQL Server and PostgreSQL Console preparation, the plugin set
-that the Native profile selects, an external SPI JAR in a directory with spaces, incremental configuration/Context replacement, explicit Derby
-opt-in, release rejection for skipped/dry builds, and launcher argument handling. It also checks
-that the ordinary JVM server JAR and classes are not contaminated by generated AOT/build tools.
-It also verifies ordinary root-reactor exclusion and Native distribution dependency ordering, and runs
-the isolated Native module's unit tests and static checks. Logs are retained in the printed temporary
-directory; `--work-dir` selects a fresh directory.
+Routine CI uses Maven and GitHub Actions directly, without a standalone build-integration script. It
+runs four checks:
 
-These build integration tests do not establish database or Native runtime compatibility. The
+- Unit tests and the RAT, Checkstyle, SpotBugs and Spotless checks for `nacos-native`, explicitly,
+  because the ordinary JVM reactor excludes this module.
+- One `prepare-package` build for `-Pnative,!dev -pl native` with MySQL selected and the default merged
+  deployment after the ordinary `release-nacos` install. It does not rely on a preinstalled
+  `nacos-native` artifact; successful generation and compilation of the core, web and console
+  initializers is the check.
+- A lightweight shell check that the existing JVM server artifact stays unchanged during Native
+  preparation and contains no `nacos-native` dependency, Native build helpers or generated AOT index.
+- The H2 standalone Native integration tests in `.github/workflows/native-it.yml`, described below,
+  which cover the full Native build, packaging, startup and the applicable OpenAPI, Java SDK and
+  Maintainer SDK suites. That job already covers H2, so the ordinary JVM CI job does not build it again.
+
+Routine CI does not cover invalid arguments, experimental Derby, custom plugins, additional deployment
+combinations or simulated launcher arguments. Users building customized images validate their own
+combinations. The production build safeguards remain in place.
+
+The Maven build and isolation checks do not establish database or Native runtime compatibility. The
 [Native integration tests](#native-integration-tests) run the HTTP/SDK suites against the packaged
 executable. Persistence restarts are validated separately, as described below.
 

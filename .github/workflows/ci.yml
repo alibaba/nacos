@@ -83,16 +83,67 @@ jobs:
         run: mvnd -B clean compile apache-rat:check checkstyle:check spotbugs:check spotless:check -e -Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.transfer.Slf4jMavenTransferListener=warn
       - name: "Build and Test with Maven Daemon"
         run: mvnd -B '-Prelease-nacos,!dev' clean install -Drat.skip=true -Dspotbugs.skip=true -DtrimStackTrace=false -U -e -Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.transfer.Slf4jMavenTransferListener=warn
-      - name: "Verify Native Build Integration on JDK"
-        run: python3 test/scripts/native-build-it.py --maven mvnd --work-dir "$RUNNER_TEMP/nacos-native-build-it"
-      - name: "Upload Native Build Integration Diagnostics"
+      - name: "Check nacos-native with Maven Daemon"
+        run: mvnd -B -f native/pom.xml '-P!native,!dev' clean test apache-rat:check checkstyle:check spotbugs:check spotless:check -Dmaven.test.skip=false -e -Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.transfer.Slf4jMavenTransferListener=warn
+      - name: "Prepare MySQL Native AOT and Verify JVM Artifact Isolation"
+        shell: bash
+        run: |
+          set -euo pipefail
+          JVM_ARTIFACT="bootstrap/target/nacos-server.jar"
+          JVM_ARCHIVE="$(find distribution/target -maxdepth 1 -name 'nacos-server-*.tar.gz' ! -name '*native*' -print -quit)"
+          if [ -z "$JVM_ARCHIVE" ]; then
+            echo "JVM distribution archive not found under distribution/target" >&2
+            exit 1
+          fi
+          JAR_SHA_BEFORE="$(sha256sum "$JVM_ARTIFACT" | awk '{print $1}')"
+          ARCHIVE_SHA_BEFORE="$(sha256sum "$JVM_ARCHIVE" | awk '{print $1}')"
+
+          printf 'spring.sql.init.platform=mysql\n' > "$RUNNER_TEMP/nacos-native-mysql.properties"
+          mvnd -B '-Pnative,!dev' -pl native prepare-package \
+            -Dnacos.native.config="$RUNNER_TEMP/nacos-native-mysql.properties" \
+            -Dmaven.test.skip=true \
+            -e -Dorg.slf4j.simpleLogger.log.org.apache.maven.cli.transfer.Slf4jMavenTransferListener=warn
+
+          if [ "$JAR_SHA_BEFORE" != "$(sha256sum "$JVM_ARTIFACT" | awk '{print $1}')" ]; then
+            echo "Native preparation modified the JVM server artifact: $JVM_ARTIFACT" >&2
+            exit 1
+          fi
+          if [ "$ARCHIVE_SHA_BEFORE" != "$(sha256sum "$JVM_ARCHIVE" | awk '{print $1}')" ]; then
+            echo "Native preparation modified the JVM distribution archive: $JVM_ARCHIVE" >&2
+            exit 1
+          fi
+
+          FORBIDDEN_ENTRY='(^|/)nacos-native(-[^/]*)?\.jar$|NacosNativeBuild|NacosApplicationAotProcessor|META-INF/nacos/aot/initializers\.properties'
+          jar tf "$JVM_ARTIFACT" > "$RUNNER_TEMP/nacos-jvm-jar-entries.txt"
+          JAR_MATCHES="$(grep -E "$FORBIDDEN_ENTRY" "$RUNNER_TEMP/nacos-jvm-jar-entries.txt" || true)"
+          if [ -n "$JAR_MATCHES" ]; then
+            echo "JVM server artifact contains Native dependency, build helper or generated AOT index:" >&2
+            printf '%s\n' "$JAR_MATCHES" >&2
+            exit 1
+          fi
+          tar -tzf "$JVM_ARCHIVE" > "$RUNNER_TEMP/nacos-jvm-archive-entries.txt"
+          ARCHIVE_MATCHES="$(grep -E "$FORBIDDEN_ENTRY" "$RUNNER_TEMP/nacos-jvm-archive-entries.txt" || true)"
+          if [ -n "$ARCHIVE_MATCHES" ]; then
+            echo "JVM distribution archive contains Native dependency, build helper or generated AOT index:" >&2
+            printf '%s\n' "$ARCHIVE_MATCHES" >&2
+            exit 1
+          fi
+          if [ -e native/target/classes/META-INF/nacos/aot/initializers.properties ]; then
+            echo "Generated AOT index leaked into nacos-native main classes" >&2
+            exit 1
+          fi
+      - name: "Upload Native Build Diagnostics"
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: native-build-it-diagnostics
+          name: native-build-diagnostics
           path: |
-            ${{ runner.temp }}/nacos-native-build-it/*.log
-            ${{ runner.temp }}/nacos-native-build-it/results.json
+            native/target/surefire-reports/
+            native/target/checkstyle-result.xml
+            native/target/spotbugsXml.xml
+            native/target/native/aot-manifest.properties
+            native/target/native/options.args
+            native/target/native/classpath.args
           if-no-files-found: ignore
       - name: "Upload coverage to Codecov"
         uses: codecov/codecov-action@v5

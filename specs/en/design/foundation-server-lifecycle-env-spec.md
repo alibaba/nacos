@@ -289,6 +289,15 @@ loading behavior, without requiring AOT artifacts or validating their manifest.
   compilation, process startup and API success are separate validation gates. Embedded-storage
   validation must also restart with existing data, covering checkpoint/log recovery and persisted
   authentication rather than accepting only a fresh database.
+- Routine CI explicitly runs the `nacos-native` unit tests and the RAT, Checkstyle, SpotBugs and
+  Spotless checks, performs one MySQL `prepare-package` AOT build with the default merged deployment
+  after the JVM install, and checks that the existing JVM artifact stays unchanged during Native
+  preparation and contains no `nacos-native` dependency, Native build helpers or generated AOT
+  index. The H2 standalone Native integration tests in `.github/workflows/native-it.yml` cover the
+  full Native build, packaging, startup and the applicable OpenAPI, Java SDK and Maintainer SDK
+  suites; routine CI does not repeat the H2 build. Invalid arguments, experimental Derby, custom
+  plugins, additional deployment combinations and launcher simulation are validated by users of
+  customized configurations, while production safeguards remain in place.
 
 Implicit `NacosForm` parameters on HTTP Controllers must receive binding metadata during AOT
 processing, including inherited and optional property accessors. Registration must not depend only

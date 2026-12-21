@@ -220,6 +220,13 @@ AOT 是显式开启的构建/运行模式。普通 JVM 未开启 AOT 时必须�
 - 回归覆盖普通 JVM（含默认 merged）、JVM AOT、外部数据源插件和独立扩展协议端口。
   Native 编译成功、进程启动成功和接口成功是三个独立检查点，不得相互替代。嵌入式存储还必须
   保留数据重启，验证检查点/日志恢复及持久化认证，不得仅以空数据库首次启动作为验收依据。
+- 常规 CI 显式运行 `nacos-native` 的单元测试以及 RAT、Checkstyle、SpotBugs、Spotless 检查，
+  在 JVM 安装后以 MySQL 和默认 merged 部署执行一次 `prepare-package` AOT 构建，并检查现有
+  JVM 产物在 Native 准备期间保持不变且不包含 `nacos-native` 依赖、Native 构建辅助类或生成的
+  AOT 索引。`.github/workflows/native-it.yml` 中的 H2 单机 Native 集成测试覆盖完整 Native
+  构建、打包、启动及适用的 OpenAPI、Java SDK 和 Maintainer SDK 套件；常规 CI 不重复执行 H2
+  构建。非法参数、实验性 Derby、自定义插件、其他部署组合和启动脚本模拟由自定义配置的使用者
+  验证，生产构建保护保持不变。
 
 ### 10.1 内置可达性元数据
 
