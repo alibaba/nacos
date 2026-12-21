@@ -2169,6 +2169,20 @@ class SkillOperationServiceImplTest {
                 && "".equals(v.getDesc())));
     }
     
+    @Test
+    void testCreateDraftSkipsNullResource() throws NacosException {
+        Skill skill = createValidSkill();
+        Map<String, SkillResource> resources = new HashMap<>();
+        resources.put("assets::missing.snippet", null);
+        skill.setResource(resources);
+        
+        skillOperationService.createDraft("test-ns", skill.getName(), null, "1.0.0", skill, null);
+        
+        verify(storage, times(1)).save(argThat(key -> key.getKey().endsWith(":SKILL.md")),
+            eq(skill.getSkillMd().getBytes(StandardCharsets.UTF_8)));
+        verify(storage, times(1)).save(any(StorageKey.class), any(byte[].class));
+    }
+    
     @ParameterizedTest
     @ValueSource(strings = {"# test", "test", "  \n", "# 中文\n"})
     void testCreateDraftEncodesUnmarkedSnippetBeforeStorageAndDigest(String content)

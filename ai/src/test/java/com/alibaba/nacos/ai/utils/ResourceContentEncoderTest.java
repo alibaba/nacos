@@ -156,6 +156,18 @@ class ResourceContentEncoderTest {
     }
     
     @Test
+    void shouldPreserveNullAndEmptyResourceContent() throws NacosApiException {
+        SkillResource resource = new SkillResource();
+        resource.setName("config.snippet");
+        for (String content : Arrays.asList(null, "")) {
+            resource.setContent(content);
+            ResourceContentEncoder.normalizeSkillResource(resource);
+            assertEquals(content, resource.getContent());
+            assertNull(resource.getMetadata());
+        }
+    }
+    
+    @Test
     void shouldPreserveAlreadyEncodedBinaryAndPlainText() throws NacosApiException {
         SkillResource image = new SkillResource();
         image.setName("logo.png");
