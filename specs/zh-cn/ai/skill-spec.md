@@ -107,6 +107,10 @@ Skill 定义为“一个目录，至少包含一个 `SKILL.md` 文件”。Nacos
   仍是包内容的事实来源。
 - 标准包根目录可以包含可选的 `scripts/`、`references/` 与 `assets/` 目录。
   Nacos 将这些文件作为 Skill resource 存储和分发。
+- 通过 `skillCard` 创建或更新草稿时，必须像 ZIP 上传一样保留原始文件字节。
+  未标记编码的资源内容按 UTF-8 文本处理，即使其内容恰好符合 Base64 格式。
+  标记为 `metadata.encoding=base64` 的资源已经编码。写入文件和计算版本摘要前，
+  应统一资源编码。
 - 普通资源文件允许零字节或仅含空白。存储、读取和下载必须保留文件及原内容，不得将空内容视为文件缺失。
 - 上传解析必须忽略平台生成的 ZIP 元数据文件，例如 macOS 的 `.DS_Store`、
   `._*` AppleDouble 文件和 `__MACOSX/` 目录；这些文件不得作为 Skill resource

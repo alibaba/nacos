@@ -16,8 +16,13 @@
 
 package com.alibaba.nacos.ai.utils;
 
+import com.alibaba.nacos.api.ai.model.skills.SkillResource;
+import com.alibaba.nacos.api.exception.api.NacosApiException;
+import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.common.utils.StringUtils;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Collections;
@@ -31,9 +36,7 @@ import java.util.Set;
  *
  * <p>Decision policy: a file is treated as plain text only when its name (or extension)
  * matches the text whitelist; everything else is encoded as Base64 with metadata
- * {@code encoding=base64}. The detection contract used at download time
- * ({@code metadata.encoding == "base64"}) is unchanged, so legacy resources written
- * without metadata continue to be decoded as UTF-8 text.
+ * {@code encoding=base64}. Skill storage reconstructs that marker from the file name on read.
  *
  * @author nacos
  */
@@ -152,6 +155,46 @@ public final class ResourceContentEncoder {
         Map<String, Object> metadata = new HashMap<>(2);
         metadata.put(METADATA_ENCODING, METADATA_ENCODING_BASE64);
         return new EncodedContent(Base64.getEncoder().encodeToString(data), metadata);
+    }
+    
+    /**
+     * Align a Skill resource with the encoding inferred from its name on read.
+     * Only explicit metadata identifies Base64 input, even when plain text looks like Base64.
+     *
+     * @param resource resource to normalize before storage
+     * @throws NacosApiException if declared Base64 content cannot be decoded for a text file
+     */
+    public static void normalizeSkillResource(SkillResource resource) throws NacosApiException {
+        String content = resource.getContent();
+        if (content == null || content.isEmpty()) {
+            return;
+        }
+        Map<String, Object> metadata = resource.getMetadata();
+        boolean base64 = metadata != null
+            && METADATA_ENCODING_BASE64.equals(metadata.get(METADATA_ENCODING));
+        if (base64 == isBinary(resource.getName())) {
+            return;
+        }
+        Map<String, Object> updated = metadata == null ? new HashMap<>() : new HashMap<>(metadata);
+        if (base64) {
+            // A resource may have been renamed from a binary extension to a text extension.
+            try {
+                byte[] bytes = Base64.getDecoder().decode(content);
+                resource.setContent(
+                    StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
+            } catch (IllegalArgumentException | CharacterCodingException e) {
+                throw new NacosApiException(NacosApiException.INVALID_PARAM,
+                    ErrorCode.PARAMETER_VALIDATE_ERROR,
+                    "Invalid Base64 or UTF-8 content for text resource: " + resource.getName());
+            }
+            updated.remove(METADATA_ENCODING);
+        } else {
+            EncodedContent encoded =
+                encode(content.getBytes(StandardCharsets.UTF_8), resource.getName());
+            resource.setContent(encoded.getContent());
+            updated.putAll(encoded.getMetadata());
+        }
+        resource.setMetadata(updated.isEmpty() ? null : updated);
     }
     
     private static String stripDirectory(String name) {

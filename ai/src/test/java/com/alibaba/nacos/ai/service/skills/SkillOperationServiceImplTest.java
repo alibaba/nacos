@@ -35,6 +35,7 @@ import com.alibaba.nacos.ai.service.resource.AiResourceManager;
 import com.alibaba.nacos.ai.service.resource.PublishPipelineInfo;
 import com.alibaba.nacos.ai.service.skills.mode.SkillDraftMode;
 import com.alibaba.nacos.ai.service.skills.mode.SkillDraftModeRouter;
+import com.alibaba.nacos.ai.utils.SkillContentDigestUtils;
 import com.alibaba.nacos.api.ai.model.skills.BatchUploadItemResult;
 import com.alibaba.nacos.api.ai.model.skills.BatchUploadResult;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
@@ -76,8 +77,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -2164,6 +2167,32 @@ class SkillOperationServiceImplTest {
         verify(aiResourceVersionPersistService)
             .insert(argThat(v -> v != null && "2.1.3".equals(v.getVersion())
                 && "".equals(v.getDesc())));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"# test", "test", "  \n", "# 中文\n"})
+    void testCreateDraftEncodesUnmarkedSnippetBeforeStorageAndDigest(String content)
+        throws NacosException {
+        Skill skill = createValidSkill();
+        SkillResource resource = new SkillResource();
+        resource.setName("config.snippet");
+        resource.setType("assets");
+        resource.setContent(content);
+        resource.setMetadata(Map.of("custom", "preserved"));
+        skill.setResource(Map.of("assets/config.snippet", resource));
+        
+        skillOperationService.createDraft("test-ns", skill.getName(), null, "1.0.0", skill, null);
+        
+        String expected =
+            Base64.getEncoder().encodeToString(content.getBytes(StandardCharsets.UTF_8));
+        verify(storage).save(argThat(key -> key.getKey().endsWith(":assets/config.snippet")),
+            eq(expected.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(expected, resource.getContent());
+        assertEquals("preserved", resource.getMetadata().get("custom"));
+        assertEquals("base64", resource.getMetadata().get("encoding"));
+        String digest = SkillContentDigestUtils.computeContentMd5(skill);
+        verify(aiResourceVersionPersistService)
+            .insert(argThat(v -> v.getStorage().contains(digest)));
     }
     
     @Test

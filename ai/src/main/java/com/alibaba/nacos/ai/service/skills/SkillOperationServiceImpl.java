@@ -48,6 +48,7 @@ import com.alibaba.nacos.ai.storage.AiResourceStorageUtils;
 import com.alibaba.nacos.ai.storage.NacosConfigAiResourceStorage;
 import com.alibaba.nacos.ai.utils.AiResourceVersionStorageJsonUtil;
 import com.alibaba.nacos.ai.utils.ExecutorUtils;
+import com.alibaba.nacos.ai.utils.ResourceContentEncoder;
 import com.alibaba.nacos.ai.utils.SkillContentDigestUtils;
 import com.alibaba.nacos.ai.utils.SkillRequestUtil;
 import com.alibaba.nacos.ai.utils.SkillZipParser;
@@ -1849,6 +1850,14 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     
     private List<String> writeSkillToStorage(String namespaceId, Skill skill, String version,
         String provider) throws NacosException {
+        // The version digest is computed from this same Skill after the storage writes.
+        if (skill.getResource() != null) {
+            for (SkillResource resource : skill.getResource().values()) {
+                if (resource != null) {
+                    ResourceContentEncoder.normalizeSkillResource(resource);
+                }
+            }
+        }
         String skillName = skill.getName();
         List<String> files = new ArrayList<>();
         

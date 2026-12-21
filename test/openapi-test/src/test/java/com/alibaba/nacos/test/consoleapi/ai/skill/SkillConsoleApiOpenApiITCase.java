@@ -162,6 +162,36 @@ public class SkillConsoleApiOpenApiITCase extends AiConsoleApiBaseITCase {
     }
 
     @Test
+    public void testSkillCardResourceDownloadAfterCreateAndUpdate() throws Exception {
+        String name = randomAiName("skill");
+        String version = "1.0.0";
+        Map<String, String> form = skillQueryForm(name);
+        form.put("targetVersion", version);
+        form.put("skillCard", snippetCard(name, "# test"));
+        postFormOk(CONSOLE_SKILL_PATH + "/draft", form);
+        addCleanup(() -> deleteSkillQuietly(name));
+        assertSnippetDownload(name, version, "# test");
+
+        form.remove("targetVersion");
+        form.put("skillCard", snippetCard(name, "test"));
+        putFormOk(CONSOLE_SKILL_PATH + "/draft", form);
+        assertSnippetDownload(name, version, "test");
+    }
+
+    private String snippetCard(String name, String content) {
+        return JacksonUtils.toJson(Map.of("name", name, "description", "snippet test",
+                "skillMd", "---\nname: " + name + "\ndescription: snippet test\n---\nRead the snippet.\n",
+                "resource", Map.of("assets::config.snippet",
+                        Map.of("type", "assets", "name", "config.snippet", "content", content))));
+    }
+
+    private void assertSnippetDownload(String name, String version, String expected) throws Exception {
+        ByteResponse zip = getRawBytes(CONSOLE_SKILL_VERSION_DOWNLOAD_PATH, skillVersionQuery(name, version));
+        assertEquals(200, zip.code());
+        assertEquals(expected, unzipTextEntries(zip.body()).get(name + "/assets/config.snippet"));
+    }
+
+    @Test
     public void testSkillForkSubmitAndDeleteDraft() throws Exception {
         String skillName = randomAiName("skill-submit");
         postFormOk(CONSOLE_SKILL_PATH + "/draft",

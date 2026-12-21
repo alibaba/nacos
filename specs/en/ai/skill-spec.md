@@ -131,6 +131,11 @@ Standard-compatible Skill packages follow these rules:
 - Standard package roots may include optional `scripts/`, `references/`, and
   `assets/` directories. Nacos stores and distributes these files as Skill
   resources.
+- Draft creation and updates through `skillCard` must preserve the same file
+  bytes as ZIP uploads. Resource content without an encoding marker is UTF-8
+  text, even when it looks like Base64. A resource marked with
+  `metadata.encoding=base64` is already encoded. Normalize resources before
+  writing files and computing the version digest.
 - Ordinary resource files may be zero-byte or whitespace-only. Storage, reads,
   and downloads must preserve the files and their content instead of treating
   empty content as a missing file.
