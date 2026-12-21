@@ -36,6 +36,8 @@ import com.alibaba.nacos.test.sdk.JavaSdkBaseITCase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -266,6 +268,33 @@ public class NamingServiceJavaSdkITCase extends JavaSdkBaseITCase {
             return !containsInstance(current, first.getPort())
                     && containsInstance(current, second.getPort());
         });
+    }
+
+    @ParameterizedTest
+    @CsvSource({"WEST, WEST", "DEFAULT,"})
+    public void testBatchDeregisterMatchesCluster(String registeredCluster, String clusterToRemove) throws Exception {
+        NamingService namingService = createNamingService();
+        String serviceName = randomServiceName("batch-cluster");
+        String groupName = randomGroup("naming");
+        int port = randomPort();
+        Instance retained = buildInstance(port, "EAST");
+        Instance target = buildInstance(port, registeredCluster);
+        List<Instance> instances = Arrays.asList(retained, target);
+        addCleanup(() -> cleanupBatchInstances(namingService, serviceName, groupName, instances));
+
+        namingService.batchRegisterInstance(serviceName, groupName, instances);
+        waitUntil("both clusters should have an instance at the same address",
+                () -> namingService.getAllInstances(serviceName, groupName, false).size() == 2);
+
+        Instance queriedTarget = namingService.getAllInstances(serviceName, groupName, false).stream()
+                .filter(instance -> registeredCluster.equals(instance.getClusterName()))
+                .findFirst().orElseThrow();
+        queriedTarget.setClusterName(clusterToRemove);
+        namingService.batchDeregisterInstance(serviceName, groupName, Collections.singletonList(queriedTarget));
+
+        waitUntil("only one instance should remain after deregistration",
+                () -> namingService.getAllInstances(serviceName, groupName, false).size() == 1);
+        assertEquals("EAST", namingService.getAllInstances(serviceName, groupName, false).get(0).getClusterName());
     }
 
     @Test
