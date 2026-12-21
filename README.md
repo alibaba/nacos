@@ -75,6 +75,22 @@ startup.cmd -m standalone
 
 For more details, see [quick-start.](https://nacos.io/docs/latest/quickstart/quick-start/)
 
+### Collect server logs from a container
+
+The official JVM image uses `conf/nacos-logback.xml` by default. To collect application logs
+with Docker, Kubernetes or ECS, mount the [console configuration](distribution/conf/nacos-logback-console.xml)
+over that file. When running Docker from the unpacked server directory, insert the following
+option before the image name in your existing `docker run` command.
+
+```sh
+--mount type=bind,src="$(pwd)/conf/nacos-logback-console.xml",dst=/home/nacos/conf/nacos-logback.xml,readonly
+```
+
+Logback sends ERROR events to stderr and other enabled levels to stdout. Use `docker logs <container>`
+to see the logger name for each event, including Config and Naming logs. This configuration replaces
+the server's rolling Logback files. JVM GC and Tomcat access logs retain their own settings.
+Remove the mount and recreate the container to restore the default logging configuration.
+
 ## Quick start for other open-source projects:
 * [Quick start with Nacos command and console](https://nacos.io/docs/latest/quickstart/quick-start/)
 
