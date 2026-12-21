@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mockClient = {
+  get: vi.fn(() => Promise.resolve({ data: { pageItems: [] } })),
   post: vi.fn(() => Promise.resolve({ data: 'ok' })),
   delete: vi.fn(() => Promise.resolve({ data: 'ok' })),
 };
@@ -12,6 +13,17 @@ const { authApi } = await import('../auth');
 describe('auth visibility API', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it('can request user suggestions without a global error toast', async () => {
+    const params = { pageNo: 1, pageSize: 500, search: 'blur' };
+
+    await authApi.listUsers(params, { silentError: true });
+
+    expect(mockClient.get).toHaveBeenCalledWith('v3/auth/user/list', {
+      params,
+      silentError: true,
+    });
   });
 
   it('grants visibility through the plugin-owned endpoint', async () => {
