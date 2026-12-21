@@ -21,19 +21,28 @@ import com.alibaba.nacos.ai.constant.Constants;
 import com.alibaba.nacos.ai.event.SkillDownloadEvent;
 import com.alibaba.nacos.ai.model.AiResource;
 import com.alibaba.nacos.ai.model.AiResourceVersion;
-import com.alibaba.nacos.api.ai.model.skills.BatchUploadItemResult;
-import com.alibaba.nacos.api.ai.model.skills.BatchUploadResult;
 import com.alibaba.nacos.ai.model.skills.SkillIndexManifest;
 import com.alibaba.nacos.ai.pipeline.PublishPipelineExecutor;
-import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecutionResult;
-import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecutionStatus;
 import com.alibaba.nacos.ai.service.VisibilityHelper;
-import com.alibaba.nacos.ai.service.search.AiResourceIndexMaintenanceService;
 import com.alibaba.nacos.ai.service.repository.AiResourcePersistService;
 import com.alibaba.nacos.ai.service.repository.AiResourceVersionPersistService;
 import com.alibaba.nacos.ai.service.repository.QueryCondition;
 import com.alibaba.nacos.ai.service.resource.AiResourceManager;
 import com.alibaba.nacos.ai.service.resource.ResourceVersionInfo;
+import com.alibaba.nacos.ai.service.search.AiResourceIndexMaintenanceService;
+import com.alibaba.nacos.ai.service.skills.lifecycle.SkillDraftGovernanceExtension;
+import com.alibaba.nacos.ai.service.skills.lifecycle.SkillDraftSupport;
+import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillCreateDraftContext;
+import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillDraftContext;
+import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillPrecheckContext;
+import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillPublishContext;
+import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillUpdateDraftContext;
+import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillUploadContext;
+import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillUploadVersionCandidate;
+import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillVersionDraftContext;
+import com.alibaba.nacos.ai.service.skills.mode.SkillDraftMode;
+import com.alibaba.nacos.ai.service.skills.mode.SkillDraftModeContext;
+import com.alibaba.nacos.ai.service.skills.mode.SkillDraftModeRouter;
 import com.alibaba.nacos.ai.service.trace.AiResourceTraceService;
 import com.alibaba.nacos.ai.storage.AiResourceStorageUtils;
 import com.alibaba.nacos.ai.storage.NacosConfigAiResourceStorage;
@@ -42,17 +51,20 @@ import com.alibaba.nacos.ai.utils.ExecutorUtils;
 import com.alibaba.nacos.ai.utils.SkillContentDigestUtils;
 import com.alibaba.nacos.ai.utils.SkillRequestUtil;
 import com.alibaba.nacos.ai.utils.SkillZipParser;
+import com.alibaba.nacos.api.ai.model.skills.BatchUploadItemResult;
+import com.alibaba.nacos.api.ai.model.skills.BatchUploadResult;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
 import com.alibaba.nacos.api.ai.model.skills.SkillInfo;
 import com.alibaba.nacos.api.ai.model.skills.SkillMeta;
+import com.alibaba.nacos.api.ai.model.skills.SkillResource;
 import com.alibaba.nacos.api.ai.model.skills.SkillSummary;
 import com.alibaba.nacos.api.ai.model.skills.SkillUploadPrecheckResult;
-import com.alibaba.nacos.api.ai.model.skills.SkillResource;
 import com.alibaba.nacos.api.ai.model.skills.SkillUtils;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
 import com.alibaba.nacos.api.model.Page;
 import com.alibaba.nacos.api.model.v2.ErrorCode;
+import com.alibaba.nacos.common.notify.NotifyCenter;
 import com.alibaba.nacos.common.paramcheck.AbstractParamChecker;
 import com.alibaba.nacos.common.paramcheck.ParamCheckResponse;
 import com.alibaba.nacos.common.paramcheck.ParamCheckerManager;
@@ -61,16 +73,14 @@ import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.common.utils.VersionUtils;
 import com.alibaba.nacos.core.paramcheck.ServerParamCheckConfig;
-import com.alibaba.nacos.common.notify.NotifyCenter;
 import com.alibaba.nacos.plugin.ai.pipeline.model.ResourceFileContent;
-import com.alibaba.nacos.plugin.ai.pipeline.model.SkillPipelineContext;
 import com.alibaba.nacos.plugin.ai.storage.AiResourceStorageRouter;
 import com.alibaba.nacos.plugin.ai.storage.model.StorageKey;
 import com.alibaba.nacos.plugin.visibility.constant.VisibilityConstants;
-import com.alibaba.nacos.sys.env.EnvUtil;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -92,15 +102,17 @@ import static com.alibaba.nacos.ai.constant.Constants.Skills;
 /**
  * Skill operation service implementation.
  *
- * <p>Manages the full lifecycle of skills: upload, bootstrap, draft/review/publish workflow, querying, and deletion.
- * Each skill consists of a SKILL.md file (markdown body with YAML front-matter) and optional resource files.
- * All file content is persisted through {@link AiResourceStorageRouter}, with metadata tracked via
- * {@link AiResourcePersistService} (meta row) and {@link AiResourceVersionPersistService} (version rows).
- * A {@link SkillIndexManifest} stored in Nacos config serves as a lightweight index for client-side discovery.</p>
+ * <p>Manages the full lifecycle of skills: upload, bootstrap, draft/review/publish workflow,
+ * querying, and deletion. Each skill consists of a SKILL.md file (markdown body with YAML
+ * front-matter) and optional resource files. All file content is persisted through
+ * {@link AiResourceStorageRouter}, with metadata tracked via {@link AiResourcePersistService}
+ * (meta row) and {@link AiResourceVersionPersistService} (version rows). A
+ * {@link SkillIndexManifest} stored in Nacos config serves as a lightweight index for client-side
+ * discovery.</p>
  *
- * <p>Version lifecycle: Draft -> (Submit) -> Reviewing -> Reviewed -> (Publish) -> Online.
- * Pipeline rejected also moves to Reviewed and requires an explicit redraft before editing.
- * When no pipeline is configured, submit publishes directly to Online.</p>
+ * <p>Draft lifecycle rules, DTO/manifest model extensions, governance hooks, and runtime query
+ * extensions are delegated to the SPIs under {@code com.alibaba.nacos.ai.service.skills}
+ * ({@code mode} and {@code lifecycle} subpackages).</p>
  *
  * @author nacos
  */
@@ -113,15 +125,6 @@ public class SkillOperationServiceImpl implements SkillOperationService {
      * Default storage provider for skills when system config is not specified.
      */
     private static final String STORAGE_PROVIDER_NACOS_CONFIG = "nacos_config";
-    
-    /**
-     * System config key for skill storage provider.
-     *
-     * <p>Similar to Nacos datasource type selection, this allows choosing
-     * different storage providers via service-level configuration.</p>
-     */
-    private static final String AUTO_PUBLISH_AFTER_REVIEW_ENABLED_KEY =
-        "nacos.ai.skill.auto-publish-after-review.enabled";
     
     private static final String RESOURCE_TYPE_SKILL = "skill";
     
@@ -166,20 +169,75 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     
     private final AiResourceManager resourceManager;
     
+    private final SkillDraftModeRouter draftModeRouter;
+    
+    private final SkillModelExtension modelExtension;
+    
+    private final SkillDraftGovernanceExtension governanceExtension;
+    
+    private final SkillRuntimeQueryExtension runtimeQueryExtension;
+    
+    private final SkillDraftSupport draftSupport;
+    
     private AiResourceIndexMaintenanceService resourceIndexMaintenanceService =
         AiResourceIndexMaintenanceService.NOOP;
     
     public SkillOperationServiceImpl(AiResourcePersistService aiResourcePersistService,
         AiResourceVersionPersistService aiResourceVersionPersistService,
         PublishPipelineExecutor publishPipelineExecutor,
-        SkillIndexManifestService manifestService,
-        AiResourceManager resourceManager) {
+        SkillIndexManifestService manifestService, AiResourceManager resourceManager) {
+        this(aiResourcePersistService, aiResourceVersionPersistService, publishPipelineExecutor,
+            manifestService, resourceManager, SkillDraftModeRouter.createDefault(),
+            SkillModelExtension.DEFAULT, SkillDraftGovernanceExtension.NOOP,
+            SkillRuntimeQueryExtension.NOOP);
+    }
+    
+    @Autowired
+    public SkillOperationServiceImpl(AiResourcePersistService aiResourcePersistService,
+        AiResourceVersionPersistService aiResourceVersionPersistService,
+        PublishPipelineExecutor publishPipelineExecutor,
+        SkillIndexManifestService manifestService, AiResourceManager resourceManager,
+        ObjectProvider<SkillDraftModeRouter> draftModeRouterProvider,
+        ObjectProvider<SkillModelExtension> modelExtensionProvider,
+        ObjectProvider<SkillDraftGovernanceExtension> governanceExtensionProvider,
+        ObjectProvider<SkillRuntimeQueryExtension> runtimeQueryExtensionProvider) {
+        this(aiResourcePersistService, aiResourceVersionPersistService, publishPipelineExecutor,
+            manifestService, resourceManager,
+            draftModeRouterProvider == null ? SkillDraftModeRouter.createDefault()
+                : draftModeRouterProvider
+                    .getIfAvailable(SkillDraftModeRouter::createDefault),
+            modelExtensionProvider == null ? SkillModelExtension.DEFAULT
+                : modelExtensionProvider.getIfAvailable(() -> SkillModelExtension.DEFAULT),
+            governanceExtensionProvider == null ? SkillDraftGovernanceExtension.NOOP
+                : governanceExtensionProvider
+                    .getIfAvailable(() -> SkillDraftGovernanceExtension.NOOP),
+            runtimeQueryExtensionProvider == null ? SkillRuntimeQueryExtension.NOOP
+                : runtimeQueryExtensionProvider
+                    .getIfAvailable(() -> SkillRuntimeQueryExtension.NOOP));
+    }
+    
+    public SkillOperationServiceImpl(AiResourcePersistService aiResourcePersistService,
+        AiResourceVersionPersistService aiResourceVersionPersistService,
+        PublishPipelineExecutor publishPipelineExecutor,
+        SkillIndexManifestService manifestService, AiResourceManager resourceManager,
+        SkillDraftModeRouter draftModeRouter, SkillModelExtension modelExtension,
+        SkillDraftGovernanceExtension governanceExtension,
+        SkillRuntimeQueryExtension runtimeQueryExtension) {
         this.storageRouter = AiResourceStorageRouter.getInstance();
         this.aiResourcePersistService = aiResourcePersistService;
         this.aiResourceVersionPersistService = aiResourceVersionPersistService;
         this.publishPipelineExecutor = publishPipelineExecutor;
         this.manifestService = manifestService;
         this.resourceManager = resourceManager;
+        this.draftModeRouter =
+            draftModeRouter != null ? draftModeRouter : SkillDraftModeRouter.createDefault();
+        this.modelExtension =
+            modelExtension != null ? modelExtension : SkillModelExtension.DEFAULT;
+        this.governanceExtension = governanceExtension != null ? governanceExtension
+            : SkillDraftGovernanceExtension.NOOP;
+        this.runtimeQueryExtension = runtimeQueryExtension != null ? runtimeQueryExtension
+            : SkillRuntimeQueryExtension.NOOP;
+        this.draftSupport = new DefaultSkillDraftSupport();
     }
     
     @Autowired(required = false)
@@ -193,9 +251,8 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     /**
      * Upload a skill from a ZIP archive.
      *
-     * <p>Flow: parse ZIP -> validate name -> resolve version -> check existing meta.
-     * If overwrite=true, replaces the current editing draft or creates a new one.
-     * If overwrite=false, fails when a working version (editing/reviewing) already exists.</p>
+     * <p>Flow: parse ZIP -> validate name -> resolve version -> check existing meta -> dispatch
+     * to the active draft mode handler.</p>
      */
     @Override
     public String uploadSkillFromZip(SkillUploadRequest request) throws NacosException {
@@ -205,8 +262,10 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             throw new NacosApiException(NacosException.INVALID_PARAM, ErrorCode.PARAMETER_MISSING,
                 "Skill name is required");
         }
-        List<UploadVersionCandidate> uploadVersions = resolveUploadVersionCandidates(skill,
-            request.getTargetVersion());
+        String targetVersion =
+            governanceExtension.sanitizeUploadTargetVersion(request.getTargetVersion());
+        List<SkillUploadVersionCandidate> uploadVersions =
+            resolveUploadVersionCandidates(skill, targetVersion);
         return doUploadSingleSkill(request.getNamespaceId(), skill, uploadVersions,
             request.isOverwrite(), request.getUploadAction(), request.getCommitMsg(),
             request.isAutoPublishIfNew());
@@ -232,8 +291,7 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                 failed.setEntryPath(parseResult.getEntryPath(skill));
                 failed.setSkillName(skill.getName());
                 failed.setReason(e.getErrMsg());
-                failed.setPrecheckCode(
-                    SkillUploadPrecheckResult.PRECHECK_CODE_INVALID_SKILL);
+                failed.setPrecheckCode(SkillUploadPrecheckResult.PRECHECK_CODE_INVALID_SKILL);
                 results.add(failed);
             }
         }
@@ -262,67 +320,66 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             throw new NacosApiException(NacosException.INVALID_PARAM, ErrorCode.PARAMETER_MISSING,
                 "Skill name is required");
         }
-        validateSkillNameByParamChecker(name);
-        List<UploadVersionCandidate> uploadVersions =
-            resolveUploadVersionCandidates(skill, null);
-        UploadVersionCandidate parsedVersion = resolvePrimaryUploadVersionCandidate(uploadVersions);
-        
-        SkillUploadPrecheckResult result = new SkillUploadPrecheckResult();
-        result.setNamespaceId(namespaceId);
-        result.setEntryPath(entryPath);
-        result.setSkillName(name);
-        result.setParsedVersion(parsedVersion.resolveDisplayVersion(null));
-        
         AiResource meta = resourceManager.findMeta(namespaceId, name, RESOURCE_TYPE_SKILL);
+        checkSkillNameForWrite(name, meta);
+        List<SkillUploadVersionCandidate> uploadVersions =
+            resolveUploadVersionCandidates(skill, null);
+        SkillUploadVersionCandidate parsedVersion =
+            resolvePrimaryUploadVersionCandidate(uploadVersions);
+        
         if (meta == null) {
-            UploadVersionCandidate uploadVersion = resolveFirstAvailableUploadVersionCandidate(
-                uploadVersions, Collections.emptyList(), null);
-            String resolvedTargetVersion = resolveNewUploadVersion(uploadVersion);
-            fillPrecheckVersion(result, parsedVersion, resolvedTargetVersion);
+            SkillDraftModeContext modeContext =
+                SkillDraftModeContext.of(namespaceId, name, null, null);
+            SkillDraftMode mode = draftModeRouter.resolveMode(modeContext);
+            SkillUploadPrecheckResult result = modelExtension
+                .createUploadPrecheckResult(namespaceId, name, null, null, mode);
+            result.setNamespaceId(namespaceId);
+            result.setEntryPath(entryPath);
+            result.setSkillName(name);
+            result.setParsedVersion(parsedVersion.resolveDisplayVersion(null));
             result.setExists(false);
-            result.setPrecheckCode(resolveVersionPrecheckCode(result));
-            return result;
+            modelExtension.decorateUploadPrecheckResult(result, namespaceId, name, null, null, mode,
+                resourceManager);
+            SkillPrecheckContext precheckContext = new SkillPrecheckContext(namespaceId, name,
+                entryPath, skill, null, null, uploadVersions, parsedVersion, mode, result);
+            return draftModeRouter.getHandler(mode).precheckUpload(precheckContext, draftSupport);
         }
         
-        result.setExists(true);
-        result.setOwner(meta.getOwner());
         try {
             checkWritableUploadResource(meta);
         } catch (NacosException e) {
             if (e.getErrCode() != NacosException.NO_RIGHT) {
                 throw e;
             }
-            result.setPrecheckCode(SkillUploadPrecheckResult.PRECHECK_CODE_NO_PERMISSION);
-            return result;
+            SkillUploadPrecheckResult denied = modelExtension
+                .createUploadPrecheckResult(namespaceId, name, meta, null, null);
+            denied.setNamespaceId(namespaceId);
+            denied.setEntryPath(entryPath);
+            denied.setSkillName(name);
+            denied.setParsedVersion(parsedVersion.resolveDisplayVersion(null));
+            denied.setExists(true);
+            denied.setOwner(meta.getOwner());
+            denied.setPrecheckCode(SkillUploadPrecheckResult.PRECHECK_CODE_NO_PERMISSION);
+            return denied;
         }
         
         ResourceVersionInfo info = AiResourceManager.requireVersionInfo(meta);
-        result.setMaxPublishedVersion(resourceManager.resolveMaxPublishedVersion(
-            namespaceId, name, RESOURCE_TYPE_SKILL));
-        String editing = info.getEditingVersion();
-        String reviewing = info.getReviewingVersion();
-        List<String> existingVersions = resourceManager.listExistingVersions(
-            namespaceId, name, RESOURCE_TYPE_SKILL);
-        UploadVersionCandidate uploadVersion = resolveFirstAvailableUploadVersionCandidate(
-            uploadVersions, existingVersions, editing);
-        String resolvedTargetVersion = resolvePrecheckTargetVersion(uploadVersion, existingVersions,
-            editing);
-        fillPrecheckVersion(result, parsedVersion, resolvedTargetVersion);
-        result.setEditingVersion(editing);
-        result.setReviewingVersion(reviewing);
-        
-        if (StringUtils.isNotBlank(reviewing)) {
-            result.setPrecheckCode(SkillUploadPrecheckResult.PRECHECK_CODE_REVIEWING_EXISTS);
-            return result;
-        }
-        
-        if (StringUtils.isNotBlank(editing)) {
-            result.setPrecheckCode(SkillUploadPrecheckResult.PRECHECK_CODE_DRAFT_EXISTS);
-            return result;
-        }
-        
-        result.setPrecheckCode(resolveVersionPrecheckCode(result));
-        return result;
+        SkillDraftModeContext modeContext =
+            SkillDraftModeContext.of(namespaceId, name, info, meta.getExt());
+        SkillDraftMode mode = draftModeRouter.resolveMode(modeContext);
+        SkillUploadPrecheckResult result = modelExtension
+            .createUploadPrecheckResult(namespaceId, name, meta, info, mode);
+        result.setNamespaceId(namespaceId);
+        result.setEntryPath(entryPath);
+        result.setSkillName(name);
+        result.setParsedVersion(parsedVersion.resolveDisplayVersion(null));
+        result.setExists(true);
+        result.setOwner(meta.getOwner());
+        modelExtension.decorateUploadPrecheckResult(result, namespaceId, name, meta, info, mode,
+            resourceManager);
+        SkillPrecheckContext precheckContext = new SkillPrecheckContext(namespaceId, name,
+            entryPath, skill, meta, info, uploadVersions, parsedVersion, mode, result);
+        return draftModeRouter.getHandler(mode).precheckUpload(precheckContext, draftSupport);
     }
     
     /**
@@ -330,13 +387,11 @@ public class SkillOperationServiceImpl implements SkillOperationService {
      */
     @Override
     public BatchUploadResult batchUploadSkillsFromZip(String namespaceId, byte[] zipBytes,
-        boolean overwrite)
-        throws NacosException {
+        boolean overwrite) throws NacosException {
         SkillZipParser.MultiSkillParseResult parseResult =
             SkillZipParser.parseMultipleSkillsFromZip(zipBytes, namespaceId);
         BatchUploadResult result = new BatchUploadResult();
         
-        // Record parse failures from invalid skill folders
         for (SkillZipParser.ParseFailure failure : parseResult.getFailures()) {
             result.addResult(BatchUploadItemResult.failure(failure.getFolder(),
                 failure.getType() == SkillZipParser.ParseFailureType.NOT_A_SKILL
@@ -354,7 +409,7 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                         "Skill name is required in YAML front matter"));
                     continue;
                 }
-                List<UploadVersionCandidate> uploadVersions =
+                List<SkillUploadVersionCandidate> uploadVersions =
                     resolveUploadVersionCandidates(skill, null);
                 doUploadSingleSkill(namespaceId, skill, uploadVersions, overwrite, null, null,
                     false);
@@ -372,8 +427,8 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                     }
                 }
                 result.addResult(BatchUploadItemResult.failure(
-                    skillName != null ? skillName : "unknown",
-                    resolveBatchUploadErrorCode(e), resolveBatchUploadErrorMessage(e), owner));
+                    skillName != null ? skillName : "unknown", resolveBatchUploadErrorCode(e),
+                    resolveBatchUploadErrorMessage(e), owner));
             }
         }
         return result;
@@ -395,45 +450,36 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     }
     
     /**
-     * Core logic for uploading a single skill: validate, check meta, create/overwrite draft, log.
+     * Core logic for uploading a single skill: filter/validate candidates, check meta and write
+     * permissions, and dispatch to the active draft mode handler.
      */
     private String doUploadSingleSkill(String namespaceId, Skill skill,
-        List<UploadVersionCandidate> uploadVersions,
-        boolean overwrite, String uploadAction, String commitMsg, boolean autoPublishIfNew)
-        throws NacosException {
+        List<SkillUploadVersionCandidate> uploadVersions, boolean overwrite,
+        String uploadAction, String commitMsg, boolean autoPublishIfNew) throws NacosException {
         String name = skill.getName();
-        validateSkillNameByParamChecker(name);
-        
+        List<SkillUploadVersionCandidate> effectiveVersions =
+            new ArrayList<>(uploadVersions.size());
+        for (SkillUploadVersionCandidate candidate : uploadVersions) {
+            if (governanceExtension.shouldSkipUploadVersionCandidate(candidate.getRawVersion())) {
+                continue;
+            }
+            effectiveVersions.add(candidate);
+        }
+        for (SkillUploadVersionCandidate candidate : effectiveVersions) {
+            governanceExtension.validateExternalVersion(candidate.getRawVersion());
+        }
         AiResource meta = resourceManager.findMeta(namespaceId, name, RESOURCE_TYPE_SKILL);
+        checkSkillNameForWrite(name, meta);
         if (meta != null) {
             checkWritableUploadResource(meta);
         }
-        String targetVersion = resolveUploadTargetVersion(namespaceId, name, meta, uploadVersions);
-        String result;
-        if (StringUtils.isBlank(uploadAction)) {
-            if (overwrite) {
-                result = overwriteUploadedSkill(namespaceId, skill, targetVersion, meta, false,
-                    commitMsg);
-            } else {
-                result = createUploadedSkillDraft(namespaceId, skill, targetVersion, meta,
-                    commitMsg);
-            }
-        } else if (SkillUploadPrecheckResult.ACTION_CREATE_DRAFT.equals(uploadAction)) {
-            result = createUploadedSkillDraft(namespaceId, skill, targetVersion, meta, commitMsg);
-        } else if (SkillUploadPrecheckResult.ACTION_OVERWRITE_DRAFT.equals(uploadAction)) {
-            result = overwriteUploadedSkill(namespaceId, skill, targetVersion, meta, true,
-                commitMsg);
-        } else if (SkillUploadPrecheckResult.ACTION_DELETE_DRAFT_AND_CREATE.equals(uploadAction)) {
-            result = overwriteUploadedSkill(namespaceId, skill, targetVersion, meta, true,
-                commitMsg);
-        } else {
-            throw new NacosApiException(NacosException.INVALID_PARAM,
-                ErrorCode.PARAMETER_VALIDATE_ERROR, "Unsupported uploadAction: " + uploadAction);
-        }
-        if (meta == null && autoPublishIfNew) {
-            forcePublish(namespaceId, name, targetVersion, true);
-        }
-        return result;
+        ResourceVersionInfo info = meta == null ? null : AiResourceManager.requireVersionInfo(meta);
+        SkillDraftModeContext modeContext = SkillDraftModeContext.of(namespaceId, name, info,
+            meta == null ? null : meta.getExt());
+        SkillUploadContext uploadContext = new SkillUploadContext(namespaceId, skill, meta, info,
+            effectiveVersions, overwrite, uploadAction, commitMsg, autoPublishIfNew);
+        return draftModeRouter.resolvePackageHandler(modeContext)
+            .uploadSkill(uploadContext, draftSupport);
     }
     
     private void checkWritableUploadResource(AiResource meta) throws NacosException {
@@ -465,37 +511,32 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     @Override
     public void bootstrapSkillFromZip(String namespaceId, byte[] zipBytes, String from)
         throws NacosException {
-        // Step 1: Parse ZIP and validate
         Skill skill = SkillZipParser.parseSkillFromZip(zipBytes, namespaceId);
         if (skill == null || StringUtils.isBlank(skill.getName())) {
             throw new NacosApiException(NacosException.INVALID_PARAM, ErrorCode.PARAMETER_MISSING,
                 "Skill name is required");
         }
-        validateSkillNameByParamChecker(skill.getName());
         String skillName = skill.getName();
-        // Step 2: Skip if already exists, don't overwrite user-customized content
         if (resourceManager.findMeta(namespaceId, skillName, RESOURCE_TYPE_SKILL) != null) {
             LOGGER.info("Skip built-in skill bootstrap because skill already exists: {}",
                 skillName);
             return;
         }
         
-        // Step 3: Write to storage (unlike upload, bootstrap skips draft workflow and writes directly)
+        checkSkillNameForWrite(skillName, null);
         String version = resolveFinalUploadVersion(namespaceId, skillName,
             resolveUploadVersion(skill.getSkillMd(), null, null));
-        // Normalize frontmatter before writing (bootstrap = first create)
-        SkillRequestUtil.normalizeSkillFrontmatter(skill, skillName, version, true);
+        normalizeFrontmatter(skill, skillName, version, true);
+        requireSameSkillName(skillName, skill.getName());
         String provider = resolveSkillStorageProvider();
         List<String> files = writeSkillToStorage(namespaceId, skill, version, provider);
         
-        // Step 4: Insert meta + version rows with status directly set to online (published)
-        String storageJson = buildStorageJson(namespaceId, skillName, version, files,
+        String storageJson = buildStorageJson(namespaceId, skill, version, files,
             SkillContentDigestUtils.computeContentMd5(skill), provider, skill.getSkillMd());
         resourceManager.insertBootstrapMeta(namespaceId, skillName, RESOURCE_TYPE_SKILL,
             skill.getDescription(), null, DEFAULT_AUTHOR, from, version, storageJson);
         
-        // Step 5: Initialize index manifest for client discovery
-        SkillIndexManifest manifest = new SkillIndexManifest();
+        SkillIndexManifest manifest = modelExtension.createManifest();
         Map<String, String> manifestLabels = new HashMap<>(4);
         manifestLabels.put(AiResourceConstants.LABEL_LATEST, version);
         manifest.setLabels(manifestLabels);
@@ -507,144 +548,35 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         scheduleSkillIndexMaintenance(namespaceId, skillName);
     }
     
-    private String createUploadedSkillDraft(String namespaceId, Skill skill, String uploadVersion,
-        AiResource meta, String commitMsg) throws NacosException {
-        String name = skill.getName();
-        if (meta == null) {
-            createDraftWithSkill(namespaceId, skill, uploadVersion, null, true, commitMsg);
-            AiResourceTraceService.logSuccess(RESOURCE_TYPE_SKILL, name, uploadVersion,
-                AiResourceTraceService.OP_UPLOAD,
-                VisibilityHelper.resolveCurrentIdentity(), VisibilityHelper.resolveClientIp());
-            return name;
-        }
-        
-        checkWritableUploadResource(meta);
-        ResourceVersionInfo info = AiResourceManager.requireVersionInfo(meta);
-        AiResourceManager.ensureNoWorkingVersion(info, "upload");
-        
-        String newVersion = resolveFinalUploadVersion(namespaceId, name, uploadVersion);
-        createDraftWithSkill(namespaceId, skill, newVersion, meta, false, commitMsg);
-        AiResourceTraceService.logSuccess(RESOURCE_TYPE_SKILL, name, newVersion,
-            AiResourceTraceService.OP_UPLOAD,
-            VisibilityHelper.resolveCurrentIdentity(), VisibilityHelper.resolveClientIp());
-        return name;
-    }
-    
-    /**
-     * Handle overwrite upload. If an editing draft exists, keep its version for lower or equal
-     * upload versions, or replace it with the uploaded version when that version can legally become
-     * the new draft version.
-     */
-    private String overwriteUploadedSkill(String namespaceId, Skill skill, String uploadVersion,
-        AiResource meta, boolean requireEditingDraft, String commitMsg)
-        throws NacosException {
-        String name = skill.getName();
-        // No meta record = brand-new skill, create directly
-        if (meta == null) {
-            if (requireEditingDraft) {
-                throw new NacosApiException(NacosException.CONFLICT, ErrorCode.RESOURCE_CONFLICT,
-                    "No editing draft to overwrite: " + name);
-            }
-            createDraftWithSkill(namespaceId, skill, uploadVersion, null, true, commitMsg);
-            return name;
-        }
-        
-        checkWritableUploadResource(meta);
-        ResourceVersionInfo info = AiResourceManager.requireVersionInfo(meta);
-        ensureNoReviewingVersion(info, "overwrite upload");
-        String editing = info.getEditingVersion();
-        if (StringUtils.isNotBlank(editing)) {
-            String targetVersion = resolveOverwriteDraftVersion(namespaceId, name, uploadVersion,
-                editing);
-            if (editing.equals(targetVersion)) {
-                overwriteEditingDraft(namespaceId, skill, meta, editing, commitMsg);
-                return name;
-            }
-            deleteDraftAndCreateUploadedSkill(namespaceId, skill, targetVersion, meta, commitMsg);
-            return name;
-        }
-        
-        if (requireEditingDraft) {
-            throw new NacosApiException(NacosException.CONFLICT, ErrorCode.RESOURCE_CONFLICT,
-                "No editing draft to overwrite: " + name);
-        }
-        
-        // No editing draft: assign new version number and create new draft
-        String newVersion = resolveFinalUploadVersion(namespaceId, name, uploadVersion);
-        createDraftWithSkill(namespaceId, skill, newVersion, meta, false, commitMsg);
-        return name;
-    }
-    
-    private String deleteDraftAndCreateUploadedSkill(String namespaceId, Skill skill,
-        String targetVersion, AiResource meta, String commitMsg) throws NacosException {
-        String name = skill.getName();
-        if (meta == null) {
-            throw new NacosApiException(NacosException.CONFLICT, ErrorCode.RESOURCE_CONFLICT,
-                "No editing draft to delete: " + name);
-        }
-        checkWritableUploadResource(meta);
-        ResourceVersionInfo info = AiResourceManager.requireVersionInfo(meta);
-        ensureNoReviewingVersion(info, "replace upload draft");
-        if (StringUtils.isBlank(info.getEditingVersion())) {
-            throw new NacosApiException(NacosException.CONFLICT, ErrorCode.RESOURCE_CONFLICT,
-                "No editing draft to delete: " + name);
-        }
-        resourceManager.doDeleteDraft(namespaceId, name, RESOURCE_TYPE_SKILL,
-            v -> deleteSkillStorageForVersion(namespaceId, name, v.getVersion(), v.getStorage()));
-        AiResource latestMeta = resourceManager.findMeta(namespaceId, name, RESOURCE_TYPE_SKILL);
-        if (latestMeta == null) {
-            throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
-                "Skill not found after deleting draft: " + name);
-        }
-        createDraftWithSkill(namespaceId, skill, targetVersion, latestMeta, false, commitMsg);
-        return name;
-    }
-    
-    private static void ensureNoReviewingVersion(ResourceVersionInfo info, String action)
-        throws NacosApiException {
-        if (info != null && StringUtils.isNotBlank(info.getReviewingVersion())) {
-            throw new NacosApiException(NacosException.CONFLICT, ErrorCode.RESOURCE_CONFLICT,
-                "There is already a reviewing version: " + info.getReviewingVersion()
-                    + ", cannot " + action);
-        }
-    }
-    
-    /**
-     * Resolve the upload version for strict call sites.
-     * Priority: SKILL.md YAML front-matter (version / metadata.version) -> meta.json in ZIP -> user-specified targetVersion -> default "0.0.1".
-     * Strict callers still reject non-{@code x.y.z}/{@code vN} versions before storage.
-     */
     private String resolveUploadVersion(String skillMd, byte[] zipBytes, String targetVersion)
         throws NacosApiException {
         return resolveStrictUploadVersionCandidate(skillMd, zipBytes, targetVersion).getVersion();
     }
     
-    private UploadVersionCandidate resolveStrictUploadVersionCandidate(String skillMd,
-        byte[] zipBytes,
-        String targetVersion) throws NacosApiException {
+    private SkillUploadVersionCandidate resolveStrictUploadVersionCandidate(String skillMd,
+        byte[] zipBytes, String targetVersion) throws NacosApiException {
         String versionFromSkillMd = resolveVersionFromSkillMd(skillMd);
         if (StringUtils.isNotBlank(versionFromSkillMd)) {
-            return new UploadVersionCandidate(
+            return new SkillUploadVersionCandidate(
                 validateUploadVersionFormat(versionFromSkillMd, "SKILL.md frontmatter"),
                 "SKILL.md frontmatter");
         }
         String versionFromMetaJson = SkillZipParser.resolveVersionFromZip(zipBytes);
         if (StringUtils.isNotBlank(versionFromMetaJson)) {
-            return new UploadVersionCandidate(
-                validateUploadVersionFormat(versionFromMetaJson, "_meta.json"),
-                "_meta.json");
+            return new SkillUploadVersionCandidate(
+                validateUploadVersionFormat(versionFromMetaJson, "_meta.json"), "_meta.json");
         }
         if (StringUtils.isNotBlank(targetVersion)) {
-            return new UploadVersionCandidate(
+            return new SkillUploadVersionCandidate(
                 validateUploadVersionFormat(targetVersion.trim(), "targetVersion parameter"),
                 "targetVersion parameter");
         }
-        return new UploadVersionCandidate(DEFAULT_INITIAL_UPLOAD_VERSION, "default");
+        return new SkillUploadVersionCandidate(DEFAULT_INITIAL_UPLOAD_VERSION, "default");
     }
     
-    private List<UploadVersionCandidate> resolveUploadVersionCandidates(Skill skill,
+    private List<SkillUploadVersionCandidate> resolveUploadVersionCandidates(Skill skill,
         String targetVersion) {
-        List<UploadVersionCandidate> candidates = new ArrayList<>(4);
+        List<SkillUploadVersionCandidate> candidates = new ArrayList<>(4);
         Map<String, String> yaml =
             SkillZipParser.parseYamlFrontMatterFromMarkdown(skill.getSkillMd());
         if (yaml != null) {
@@ -652,28 +584,27 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             addUploadVersionCandidate(candidates, yaml.get("metadata.version"),
                 "SKILL.md metadata.version");
         }
-        addUploadVersionCandidate(candidates, resolveVersionFromSkillMetaJson(skill),
-            "_meta.json");
+        addUploadVersionCandidate(candidates, resolveVersionFromSkillMetaJson(skill), "_meta.json");
         addUploadVersionCandidate(candidates, targetVersion, "targetVersion parameter");
         return candidates;
     }
     
-    private static void addUploadVersionCandidate(List<UploadVersionCandidate> candidates,
+    private static void addUploadVersionCandidate(List<SkillUploadVersionCandidate> candidates,
         String version, String source) {
         if (StringUtils.isNotBlank(version)) {
             candidates.add(buildLenientUploadVersionCandidate(version, source));
         }
     }
     
-    private static UploadVersionCandidate resolvePrimaryUploadVersionCandidate(
-        List<UploadVersionCandidate> candidates) {
-        return candidates.isEmpty() ? UploadVersionCandidate.empty() : candidates.get(0);
+    private static SkillUploadVersionCandidate resolvePrimaryUploadVersionCandidate(
+        List<SkillUploadVersionCandidate> candidates) {
+        return candidates.isEmpty() ? SkillUploadVersionCandidate.empty() : candidates.get(0);
     }
     
-    private static UploadVersionCandidate resolveFirstAvailableUploadVersionCandidate(
-        List<UploadVersionCandidate> candidates, List<String> existingVersions,
+    private static SkillUploadVersionCandidate resolveFirstAvailableUploadVersionCandidate(
+        List<SkillUploadVersionCandidate> candidates, List<String> existingVersions,
         String editingVersion) {
-        for (UploadVersionCandidate candidate : candidates) {
+        for (SkillUploadVersionCandidate candidate : candidates) {
             if (!candidate.hasValidVersion()) {
                 continue;
             }
@@ -690,7 +621,7 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             }
             return candidate;
         }
-        return UploadVersionCandidate.empty();
+        return SkillUploadVersionCandidate.empty();
     }
     
     private String resolveVersionFromSkillMetaJson(Skill skill) {
@@ -724,22 +655,22 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         return version;
     }
     
-    private static UploadVersionCandidate buildLenientUploadVersionCandidate(String version,
+    private static SkillUploadVersionCandidate buildLenientUploadVersionCandidate(String version,
         String source) {
         String candidate = StringUtils.trim(version);
         if (VersionUtils.isSupportedVersionFormat(candidate)) {
-            return new UploadVersionCandidate(candidate, source);
+            return new SkillUploadVersionCandidate(candidate, source);
         }
         String normalizedVersion = normalizeShortSemverVersion(candidate);
         if (normalizedVersion != null) {
-            return UploadVersionCandidate.normalized(normalizedVersion, source, candidate);
+            return SkillUploadVersionCandidate.normalized(normalizedVersion, source, candidate);
         }
-        return UploadVersionCandidate.invalid(candidate, source);
+        return SkillUploadVersionCandidate.invalid(candidate, source);
     }
     
     private static String normalizeShortSemverVersion(String version) {
-        if (StringUtils.isBlank(version) || !SHORT_SEMVER_VERSION_PATTERN.matcher(version)
-            .matches()) {
+        if (StringUtils.isBlank(version)
+            || !SHORT_SEMVER_VERSION_PATTERN.matcher(version).matches()) {
             return null;
         }
         String[] parts = version.split("\\.");
@@ -752,9 +683,6 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         return version;
     }
     
-    /**
-     * Extract version string from SKILL.md YAML front-matter ("version" or "metadata.version" key).
-     */
     private static String resolveVersionFromSkillMd(String skillMd) {
         if (StringUtils.isBlank(skillMd)) {
             return null;
@@ -770,10 +698,6 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         return StringUtils.isBlank(version) ? null : version.trim();
     }
     
-    /**
-     * Ensure the candidate version doesn't collide with existing versions.
-     * If collision occurs, bump to next patch version based on the max existing semver.
-     */
     private String resolveFinalUploadVersion(String namespaceId, String skillName,
         String candidateVersion) throws NacosException {
         List<String> existingVersions =
@@ -788,11 +712,9 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         }
         String maxSemver = VersionUtils.maxSemver(existingVersions);
         boolean candidateExists = existingVersions.contains(candidateVersion);
-        // Candidate version already taken -> bump patch based on current max semver
         if (candidateExists) {
             return VersionUtils.nextSemverPatch(maxSemver == null ? candidateVersion : maxSemver);
         }
-        // Candidate version equals max semver (edge case not in list) -> bump patch as well
         if (maxSemver != null
             && VersionUtils.compareSemverVersion(candidateVersion, maxSemver) == 0) {
             return VersionUtils.nextSemverPatch(maxSemver);
@@ -801,9 +723,9 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     }
     
     private String resolveUploadTargetVersion(String namespaceId, String skillName, AiResource meta,
-        List<UploadVersionCandidate> uploadVersions) throws NacosException {
+        List<SkillUploadVersionCandidate> uploadVersions) throws NacosException {
         if (meta == null) {
-            UploadVersionCandidate uploadVersion = resolveFirstAvailableUploadVersionCandidate(
+            SkillUploadVersionCandidate uploadVersion = resolveFirstAvailableUploadVersionCandidate(
                 uploadVersions, Collections.emptyList(), null);
             return resolveNewUploadVersion(uploadVersion);
         }
@@ -811,7 +733,7 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         String editing = info.getEditingVersion();
         List<String> existingVersions =
             resourceManager.listExistingVersions(namespaceId, skillName, RESOURCE_TYPE_SKILL);
-        UploadVersionCandidate uploadVersion = resolveFirstAvailableUploadVersionCandidate(
+        SkillUploadVersionCandidate uploadVersion = resolveFirstAvailableUploadVersionCandidate(
             uploadVersions, existingVersions, editing);
         if (uploadVersion.hasValidVersion()) {
             return uploadVersion.getVersion();
@@ -822,12 +744,12 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         return resolveNextDraftVersion(existingVersions);
     }
     
-    private String resolveNewUploadVersion(UploadVersionCandidate uploadVersion) {
+    private String resolveNewUploadVersion(SkillUploadVersionCandidate uploadVersion) {
         return uploadVersion.hasValidVersion() ? uploadVersion.getVersion()
             : DEFAULT_INITIAL_UPLOAD_VERSION;
     }
     
-    private String resolvePrecheckTargetVersion(UploadVersionCandidate uploadVersion,
+    private String resolvePrecheckTargetVersion(SkillUploadVersionCandidate uploadVersion,
         List<String> existingVersions, String editingVersion) {
         if (StringUtils.isNotBlank(editingVersion)) {
             return uploadVersion.hasValidVersion()
@@ -838,18 +760,6 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         return uploadVersion.hasValidVersion()
             ? resolveFinalUploadVersion(existingVersions, uploadVersion.getVersion())
             : resolveNextDraftVersion(existingVersions);
-    }
-    
-    private void fillPrecheckVersion(SkillUploadPrecheckResult result,
-        UploadVersionCandidate uploadVersion, String targetVersion) {
-        result.setParsedVersion(uploadVersion.resolveDisplayVersion(targetVersion));
-        result.setTargetVersion(targetVersion);
-    }
-    
-    private String resolveVersionPrecheckCode(SkillUploadPrecheckResult result) {
-        return StringUtils.equals(result.getParsedVersion(), result.getTargetVersion())
-            ? SkillUploadPrecheckResult.PRECHECK_CODE_READY
-            : SkillUploadPrecheckResult.PRECHECK_CODE_VERSION_ADJUSTED;
     }
     
     private String resolveUploadVersionAfterDeletingDraft(List<String> existingVersions,
@@ -879,9 +789,6 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             editingVersion);
     }
     
-    /**
-     * Resolve the next draft version number. Tries semver patch bump first, falls back to legacy vN format.
-     */
     private String resolveNextDraftVersion(String namespaceId, String skillName)
         throws NacosException {
         List<String> existingVersions =
@@ -901,14 +808,8 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         return DEFAULT_INITIAL_UPLOAD_VERSION;
     }
     
-    /**
-     * Resolve a user-specified target version for draft creation.
-     * Validates format, checks for conflicts with existing versions, and ensures it's greater than the base version.
-     * Falls back to {@link #resolveNextDraftVersion} if targetVersion is blank.
-     */
     private String resolveSpecifiedDraftVersion(String namespaceId, String skillName,
-        String targetVersion,
-        String basedOnVersion, String baseVersion) throws NacosException {
+        String targetVersion, String basedOnVersion, String baseVersion) throws NacosException {
         if (StringUtils.isBlank(targetVersion)) {
             return resolveNextDraftVersion(namespaceId, skillName);
         }
@@ -930,37 +831,10 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                 throw new NacosApiException(NacosException.INVALID_PARAM,
                     ErrorCode.PARAMETER_VALIDATE_ERROR,
                     "targetVersion must be greater than basedOnVersion, basedOnVersion="
-                        + baseVersion
-                        + ", targetVersion=" + candidate);
+                        + baseVersion + ", targetVersion=" + candidate);
             }
         }
         return candidate;
-    }
-    
-    /**
-     * Overwrite an existing editing draft's storage content and update meta description.
-     */
-    private void overwriteEditingDraft(String namespaceId, Skill skill, AiResource meta,
-        String editing, String commitMsg)
-        throws NacosException {
-        AiResourceVersion draftVersion = resourceManager.requireDraftVersion(namespaceId,
-            skill.getName(), RESOURCE_TYPE_SKILL, editing);
-        // Normalize frontmatter before writing (overwrite = existing skill, not first create)
-        SkillRequestUtil.normalizeSkillFrontmatter(skill, skill.getName(), editing, false);
-        String provider = parseStorageProvider(draftVersion.getStorage());
-        List<String> files = writeSkillToStorage(namespaceId, skill, editing, provider);
-        deleteRemovedSkillStorageFiles(namespaceId, skill.getName(), editing,
-            draftVersion.getStorage(), provider, files);
-        String storageJson = buildStorageJson(namespaceId, skill.getName(), editing, files,
-            SkillContentDigestUtils.computeContentMd5(skill), provider, skill.getSkillMd());
-        if (StringUtils.isNotBlank(commitMsg)) {
-            resourceManager.updateVersionStorageAndDesc(namespaceId, skill.getName(),
-                RESOURCE_TYPE_SKILL, editing, storageJson, commitMsg);
-        } else {
-            resourceManager.updateVersionStorage(namespaceId, skill.getName(),
-                RESOURCE_TYPE_SKILL, editing, storageJson);
-        }
-        refreshFrontMatter(namespaceId, skill.getName(), editing);
     }
     
     /**
@@ -968,7 +842,6 @@ public class SkillOperationServiceImpl implements SkillOperationService {
      */
     @Override
     public SkillMeta getSkillDetail(String namespaceId, String skillName) throws NacosException {
-        // Step 1: Find meta and verify read permission
         AiResource meta = resourceManager.findMeta(namespaceId, skillName, RESOURCE_TYPE_SKILL);
         if (meta == null) {
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
@@ -976,8 +849,9 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         }
         resourceManager.ensureReadableOrNotFound(meta, "Skill not found: " + skillName);
         ResourceVersionInfo versionInfo = AiResourceManager.requireVersionInfo(meta);
+        SkillDraftMode mode = draftModeRouter.resolveMode(
+            SkillDraftModeContext.of(namespaceId, skillName, versionInfo, meta.getExt()));
         
-        // Step 2: Load all version rows and assemble version summary list
         Page<AiResourceVersion> versionPage = resourceManager.listVersions(namespaceId, skillName,
             RESOURCE_TYPE_SKILL, null, 1, 200);
         List<SkillMeta.SkillVersionSummary> versionSummaries = new ArrayList<>();
@@ -986,7 +860,8 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                 if (v == null) {
                     continue;
                 }
-                SkillMeta.SkillVersionSummary summary = new SkillMeta.SkillVersionSummary();
+                SkillMeta.SkillVersionSummary summary =
+                    modelExtension.createSkillVersionSummary(v, mode);
                 summary.setVersion(v.getVersion());
                 summary.setStatus(v.getStatus());
                 summary.setAuthor(v.getAuthor());
@@ -996,12 +871,12 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                     v.getGmtModified() == null ? null : v.getGmtModified().getTime());
                 summary.setPublishPipelineInfo(v.getPublishPipelineInfo());
                 summary.setDownloadCount(v.getDownloadCount());
+                modelExtension.decorateSkillVersionSummary(summary, v, mode);
                 versionSummaries.add(summary);
             }
         }
         
-        // Step 3: Merge meta info and version list into SkillMeta detail response
-        SkillMeta detail = new SkillMeta();
+        SkillMeta detail = modelExtension.createSkillMeta(meta, versionInfo, mode);
         detail.setNamespaceId(namespaceId);
         detail.setName(skillName);
         detail.setDescription(meta.getDesc());
@@ -1020,6 +895,7 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         detail.setVersions(versionSummaries);
         detail.setDownloadCount(meta.getDownloadCount());
         detail.setWritable(VisibilityHelper.canWriteResource(meta));
+        modelExtension.decorateSkillMeta(detail, meta, versionInfo, mode);
         return detail;
     }
     
@@ -1035,28 +911,42 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                 "Skill not found: " + skillName);
         }
         resourceManager.ensureReadableOrNotFound(meta, "Skill not found: " + skillName);
-        if (StringUtils.isBlank(version)) {
+        ResourceVersionInfo versionInfo = AiResourceManager.requireVersionInfo(meta);
+        String resolvedVersion = draftModeRouter.resolveReadVersionResolver(
+            SkillDraftModeContext.of(namespaceId, skillName, versionInfo,
+                meta.getExt()))
+            .resolveReadVersion(version, versionInfo);
+        if (StringUtils.isBlank(resolvedVersion)) {
             throw new NacosApiException(NacosException.INVALID_PARAM, ErrorCode.PARAMETER_MISSING,
                 "Version is required for skill version detail");
         }
         AiResourceVersion versionRow = resourceManager.findVersion(namespaceId, skillName,
-            RESOURCE_TYPE_SKILL, version);
+            RESOURCE_TYPE_SKILL, resolvedVersion);
         if (versionRow == null) {
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
-                "Skill version not found: " + skillName + "@" + version);
+                "Skill version not found: " + skillName + "@" + resolvedVersion);
         }
-        return loadSkillFromStorage(namespaceId, skillName, version, versionRow.getStorage());
+        return loadSkillFromStorage(namespaceId, skillName, resolvedVersion,
+            versionRow.getStorage());
     }
     
     /**
-     * Download a specific skill version (same as getVersionDetail but also publishes a download event for metrics).
+     * Download a specific skill version (same as getVersionDetail but also publishes a download
+     * event for metrics).
      */
     @Override
     public Skill downloadSkillVersion(String namespaceId, String skillName, String version)
         throws NacosException {
         Skill skill = getSkillVersionDetail(namespaceId, skillName, version);
+        AiResource meta = resourceManager.requireMeta(namespaceId, skillName, RESOURCE_TYPE_SKILL);
+        ResourceVersionInfo versionInfo = AiResourceManager.requireVersionInfo(meta);
+        String resolvedVersion = draftModeRouter.resolveReadVersionResolver(
+            SkillDraftModeContext.of(namespaceId, skillName, versionInfo,
+                meta.getExt()))
+            .resolveReadVersion(version, versionInfo);
         NotifyCenter.publishEvent(
-            new SkillDownloadEvent(namespaceId, skillName, RESOURCE_TYPE_SKILL, version));
+            new SkillDownloadEvent(namespaceId, skillName, RESOURCE_TYPE_SKILL,
+                resolvedVersion));
         return skill;
     }
     
@@ -1072,28 +962,22 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         }
         VisibilityHelper.checkWritableResource(meta);
         
-        // Delete in strict reverse order of creation (storage -> version -> meta -> index):
-        // 1) index config first: cut off client discovery immediately
         manifestService.delete(namespaceId, skillName);
-        
-        // 2) meta, version rows, and storage files
         resourceManager.deleteResourceWithVersions(namespaceId, skillName, RESOURCE_TYPE_SKILL,
-            v -> deleteSkillStorageForVersion(namespaceId, skillName, v.getVersion(),
+            v -> deleteStoredSkillVersion(namespaceId, skillName, v.getVersion(),
                 v.getStorage()));
         scheduleSkillIndexMaintenance(namespaceId, skillName);
     }
     
     @Override
     public Page<SkillSummary> listSkills(String namespaceId, String skillName, String search,
-        int pageNo,
-        int pageSize) throws NacosException {
+        int pageNo, int pageSize) throws NacosException {
         return listSkills(namespaceId, skillName, search, null, pageNo, pageSize);
     }
     
     @Override
     public Page<SkillSummary> listSkills(String namespaceId, String skillName, String search,
-        String orderBy,
-        int pageNo, int pageSize) throws NacosException {
+        String orderBy, int pageNo, int pageSize) throws NacosException {
         return listSkills(namespaceId, skillName, search, orderBy, null, null, pageNo, pageSize);
     }
     
@@ -1103,9 +987,8 @@ public class SkillOperationServiceImpl implements SkillOperationService {
      */
     @Override
     public Page<SkillSummary> listSkills(String namespaceId, String skillName, String search,
-        String orderBy,
-        String owner, String scope, String bizTag, int pageNo, int pageSize) throws NacosException {
-        // Step 1: Build name matching condition: exact match or fuzzy match (with wildcards)
+        String orderBy, String owner, String scope, String bizTag, int pageNo, int pageSize)
+        throws NacosException {
         String nameLike = null;
         if (StringUtils.isNotBlank(skillName)) {
             if (Skills.SEARCH_ACCURATE.equalsIgnoreCase(search)) {
@@ -1116,19 +999,17 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             }
         }
         
-        // Step 2: Assemble query conditions (with visibility filtering) and execute paginated query
         String bizTagsLike = StringUtils.isBlank(bizTag) ? null
-            : resourceManager
-                .generateLikeArgument(Constants.ALL_PATTERN + bizTag + Constants.ALL_PATTERN);
-        QueryCondition queryCondition =
-            resourceManager.buildQueryCondition(namespaceId, RESOURCE_TYPE_SKILL, nameLike,
-                bizTagsLike, scope, owner, VisibilityConstants.ACTION_READ);
+            : resourceManager.generateLikeArgument(
+                Constants.ALL_PATTERN + bizTag + Constants.ALL_PATTERN);
+        QueryCondition queryCondition = resourceManager.buildQueryCondition(namespaceId,
+            RESOURCE_TYPE_SKILL, nameLike, bizTagsLike, scope, owner,
+            VisibilityConstants.ACTION_READ);
         queryCondition.setOrderBy(orderBy);
         if (queryCondition.isAlwaysEmpty()) {
             return AiResourceManager.buildEmptyPage(pageNo);
         }
         Page<AiResource> metaPage = resourceManager.listMeta(queryCondition, pageNo, pageSize);
-        // Step 3: Convert meta rows to SkillSummary (with version labels, editing/reviewing status, etc.)
         List<AiResource> filtered =
             metaPage == null || metaPage.getPageItems() == null ? new ArrayList<>()
                 : metaPage.getPageItems();
@@ -1137,7 +1018,12 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             if (meta == null) {
                 continue;
             }
-            SkillSummary item = new SkillSummary();
+            ResourceVersionInfo versionInfo =
+                AiResourceManager.parseVersionInfo(meta.getVersionInfo());
+            SkillDraftMode mode = draftModeRouter.resolveMode(
+                SkillDraftModeContext.of(namespaceId, meta.getName(), versionInfo,
+                    meta.getExt()));
+            SkillSummary item = modelExtension.createSkillSummary(meta, versionInfo, mode);
             item.setNamespaceId(namespaceId);
             item.setName(meta.getName());
             item.setDescription(meta.getDesc());
@@ -1152,14 +1038,13 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                 meta.getGmtModified() == null ? null : meta.getGmtModified().getTime());
             item.setDownloadCount(meta.getDownloadCount());
             item.setWritable(VisibilityHelper.canWriteResource(meta));
-            ResourceVersionInfo versionInfo =
-                AiResourceManager.parseVersionInfo(meta.getVersionInfo());
             if (versionInfo != null) {
                 item.setLabels(versionInfo.getLabels());
                 item.setEditingVersion(versionInfo.getEditingVersion());
                 item.setReviewingVersion(versionInfo.getReviewingVersion());
                 item.setOnlineCnt(versionInfo.getOnlineCnt());
             }
+            modelExtension.decorateSkillSummary(item, meta, versionInfo, mode);
             items.add(item);
         }
         
@@ -1168,109 +1053,30 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     
     /**
      * Create a new draft version for an existing or brand-new skill.
-     *
-     * <p>For brand-new skills, initialContent (skillCard) is required.
-     * For existing skills, if basedOnVersion is specified, copies content from that version;
-     * otherwise resolves the latest/base version to fork from. Ensures no other working version exists.</p>
-     *
-     * @return the newly created draft version string
      */
     @Override
     public String createDraft(String namespaceId, String name, String basedOnVersion,
-        String targetVersion,
-        Skill initialContent, String commitMsg)
-        throws NacosException {
+        String targetVersion, Skill initialContent, String commitMsg) throws NacosException {
+        governanceExtension.validateExternalVersion(basedOnVersion);
         AiResource meta = resourceManager.findMeta(namespaceId, name, RESOURCE_TYPE_SKILL);
-        
-        // ---- Case A: Brand-new skill (meta does not exist) ----
-        if (meta == null) {
-            // Brand-new skill does not support basedOnVersion (no existing version to fork from)
-            if (StringUtils.isNotBlank(basedOnVersion)) {
-                throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
-                    "Skill not found: " + name
-                        + ", cannot use basedOnVersion for a brand-new skill");
-            }
-            // Brand-new skill requires initial content
-            if (initialContent == null) {
-                throw new NacosApiException(NacosException.INVALID_PARAM,
-                    ErrorCode.PARAMETER_MISSING,
-                    "skillCard is required when creating a brand-new skill draft");
-            }
-            String version = StringUtils.isBlank(targetVersion)
-                ? resolveFinalUploadVersion(namespaceId, name,
-                    resolveUploadVersion(initialContent.getSkillMd(), null, null))
-                : resolveSpecifiedDraftVersion(namespaceId, name, targetVersion, null, null);
-            createDraftWithSkill(namespaceId, initialContent, version, null, true, commitMsg);
-            AiResourceTraceService.logSuccess(RESOURCE_TYPE_SKILL, name, version,
-                AiResourceTraceService.OP_CREATE_DRAFT,
-                VisibilityHelper.resolveCurrentIdentity(), VisibilityHelper.resolveClientIp());
-            return version;
+        if (initialContent != null) {
+            requireSameSkillName(name, initialContent.getName());
         }
-        
-        // ---- Case B: Existing skill (fork from existing version or provide new content) ----
-        VisibilityHelper.checkWritableResource(meta);
-        ResourceVersionInfo info = AiResourceManager.requireVersionInfo(meta);
-        // Ensure no version is currently being edited or reviewed
-        AiResourceManager.ensureNoWorkingVersion(info, "create draft");
-        
-        // Resolve base version: priority basedOnVersion param > latest label > max semver > max vN
-        String base = resourceManager.resolveBaseVersion(namespaceId, name, RESOURCE_TYPE_SKILL,
-            meta, basedOnVersion);
-        String newVersion =
-            resolveSpecifiedDraftVersion(namespaceId, name, targetVersion, basedOnVersion, base);
-        
-        if (StringUtils.isBlank(base)) {
-            // No existing version to fork from -> initial content is required
-            if (initialContent == null) {
-                throw new NacosApiException(NacosException.INVALID_PARAM,
-                    ErrorCode.PARAMETER_MISSING,
-                    "skillCard is required when no published version exists to fork from");
-            }
-            createDraftWithSkill(namespaceId, initialContent, newVersion, meta, false, commitMsg);
-        } else {
-            // Forking from existing version -> initialContent must not be set (fork first, then use PUT /draft to edit)
-            if (initialContent != null) {
-                throw new NacosApiException(NacosException.INVALID_PARAM,
-                    ErrorCode.PARAMETER_VALIDATE_ERROR,
-                    "skillCard must not be set when creating a draft from an existing version; omit it to fork, then use PUT /draft to edit");
-            }
-            // Step 1: Read content from base version and copy to new version's storage path
-            AiResourceVersion baseVersionRow = resourceManager.findVersion(namespaceId, name,
-                RESOURCE_TYPE_SKILL, base);
-            Skill baseSkill = loadSkillFromStorage(namespaceId, name, base,
-                baseVersionRow != null ? baseVersionRow.getStorage() : null);
-            String provider = resolveSkillStorageProvider();
-            List<String> files = writeSkillToStorage(namespaceId, baseSkill, newVersion, provider);
-            
-            // Step 2: Insert draft version row
-            String currentUser = VisibilityHelper.resolveCurrentIdentity();
-            String versionDesc = StringUtils.isNotBlank(commitMsg) ? commitMsg : "";
-            resourceManager.insertVersionRow(namespaceId, name, RESOURCE_TYPE_SKILL,
-                StringUtils.isBlank(currentUser) ? DEFAULT_AUTHOR : currentUser,
-                AiResourceConstants.VERSION_STATUS_DRAFT, newVersion, versionDesc,
-                buildStorageJson(namespaceId, name, newVersion, files,
-                    SkillContentDigestUtils.computeContentMd5(baseSkill), provider,
-                    baseSkill.getSkillMd()));
-            
-            // Step 3: Update meta's editingVersion pointer
-            resourceManager.markEditingVersionCas(namespaceId, meta, info, newVersion,
-                "create draft");
-            refreshFrontMatter(namespaceId, name, newVersion);
-        }
-        AiResourceTraceService.logSuccess(RESOURCE_TYPE_SKILL, name, newVersion,
-            AiResourceTraceService.OP_CREATE_DRAFT,
-            VisibilityHelper.resolveCurrentIdentity(), VisibilityHelper.resolveClientIp());
-        return newVersion;
+        ResourceVersionInfo info = meta == null ? null : AiResourceManager.requireVersionInfo(meta);
+        SkillDraftModeContext modeContext = SkillDraftModeContext.of(namespaceId, name, info,
+            meta == null ? null : meta.getExt());
+        SkillCreateDraftContext createContext = new SkillCreateDraftContext(namespaceId, name,
+            basedOnVersion, targetVersion, initialContent, commitMsg, meta, info);
+        return draftModeRouter.resolveUpdateHandler(modeContext)
+            .createDraft(createContext, draftSupport);
     }
     
     /**
-     * Update the content of an existing editing draft. Validates required fields,
-     * writes updated files to storage, and bumps the meta description.
+     * Update the content of an existing editing draft.
      */
     @Override
     public void updateDraft(String namespaceId, Skill draftSkill, String commitMsg)
         throws NacosException {
-        // Step 1: Validate parameters
         if (draftSkill == null || StringUtils.isBlank(draftSkill.getName())) {
             throw new NacosApiException(NacosException.INVALID_PARAM, ErrorCode.PARAMETER_MISSING,
                 "Skill name is required");
@@ -1280,187 +1086,88 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                 "Skill description is required");
         }
         SkillRequestUtil.validateSkillMarkdownBody("skillMd", draftSkill.getSkillMd());
-        // Step 2: Confirm meta exists, has write permission, and has an editing draft
         String name = draftSkill.getName();
         AiResource meta = resourceManager.requireMeta(namespaceId, name, RESOURCE_TYPE_SKILL);
         VisibilityHelper.checkWritableResource(meta);
+        requireSameSkillName(meta.getName(), name);
         ResourceVersionInfo info = AiResourceManager.requireVersionInfo(meta);
-        String editing = info.getEditingVersion();
-        if (StringUtils.isBlank(editing)) {
-            throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
-                "No editing draft exists for skill: " + name);
-        }
-        AiResourceVersion draftVersion = resourceManager.requireDraftVersion(namespaceId, name,
-            RESOURCE_TYPE_SKILL, editing);
-        
-        // Normalize frontmatter before writing to storage (editing = existing skill, not first create)
-        SkillRequestUtil.normalizeSkillFrontmatter(draftSkill, name, editing, false);
-        
-        // Step 3: Overwrite storage files and refresh metadata for the selected display version
-        String provider = parseStorageProvider(draftVersion.getStorage());
-        List<String> files = writeSkillToStorage(namespaceId, draftSkill, editing, provider);
-        deleteRemovedSkillStorageFiles(namespaceId, name, editing, draftVersion.getStorage(),
-            provider, files);
-        String storageJson = buildStorageJson(namespaceId, name, editing, files,
-            SkillContentDigestUtils.computeContentMd5(draftSkill), provider,
-            draftSkill.getSkillMd());
-        if (StringUtils.isNotBlank(commitMsg)) {
-            resourceManager.updateVersionStorageAndDesc(namespaceId, name, RESOURCE_TYPE_SKILL,
-                editing,
-                storageJson, commitMsg);
-        } else {
-            resourceManager.updateVersionStorage(namespaceId, name, RESOURCE_TYPE_SKILL, editing,
-                storageJson);
-        }
-        refreshFrontMatter(namespaceId, name, editing);
-        AiResourceTraceService.logSuccess(RESOURCE_TYPE_SKILL, name, editing,
-            AiResourceTraceService.OP_UPDATE_DRAFT,
-            VisibilityHelper.resolveCurrentIdentity(), VisibilityHelper.resolveClientIp());
+        SkillDraftModeContext modeContext =
+            SkillDraftModeContext.of(namespaceId, name, info, meta.getExt());
+        SkillUpdateDraftContext updateContext = new SkillUpdateDraftContext(namespaceId,
+            draftSkill, commitMsg, meta, info);
+        draftModeRouter.resolveUpdateHandler(modeContext).updateDraft(updateContext, draftSupport);
     }
     
     /**
-     * Delete the current editing draft. Clears the editingVersion pointer in meta first,
-     * then removes the version row and its storage files.
+     * Delete the current editing draft if permitted by the active draft mode.
      */
     @Override
     public void deleteDraft(String namespaceId, String name) throws NacosException {
-        resourceManager.doDeleteDraft(namespaceId, name, RESOURCE_TYPE_SKILL,
-            v -> deleteSkillStorageForVersion(namespaceId, name, v.getVersion(),
-                v.getStorage()));
-        refreshFrontMatter(namespaceId, name, null);
+        AiResource meta = resourceManager.findMeta(namespaceId, name, RESOURCE_TYPE_SKILL);
+        ResourceVersionInfo info = meta == null ? null : AiResourceManager.requireVersionInfo(meta);
+        SkillDraftModeContext modeContext = SkillDraftModeContext.of(namespaceId, name, info,
+            meta == null ? null : meta.getExt());
+        SkillDraftContext deleteContext = new SkillDraftContext(namespaceId, name, meta, info);
+        draftModeRouter.resolveUpdateHandler(modeContext).deleteDraft(deleteContext, draftSupport);
     }
     
     /**
      * Submit a draft or reviewed version for review and publish.
-     *
-     * <p>Flow: resolve target version -> move status to "reviewing" ->
-     * check if a publish pipeline is available. If pipeline is available, run it asynchronously;
-     * otherwise publish directly.</p>
      */
     @Override
     public String submit(String namespaceId, String name, String version) throws NacosException {
-        // Step 1: Verify meta exists and has write permission
         AiResource meta = resourceManager.requireMeta(namespaceId, name, RESOURCE_TYPE_SKILL);
         VisibilityHelper.checkWritableResource(meta);
         ResourceVersionInfo info = AiResourceManager.requireVersionInfo(meta);
-        
-        // Step 2: Determine the target version to submit (prefer explicit version, otherwise infer from editing/reviewing)
-        String target =
-            resourceManager.resolveSubmitTarget(info, version, RESOURCE_TYPE_SKILL, name);
-        
-        AiResourceVersion v =
-            resourceManager.prepareSubmitVersion(namespaceId, name, RESOURCE_TYPE_SKILL, target);
-        final String finalTarget = target;
-        
-        // Step 3: If the version is still being reviewed, submit is idempotent.
-        if (AiResourceManager.isReviewingVersion(v)) {
-            refreshFrontMatter(namespaceId, name, null);
-            return finalTarget;
-        }
-        
-        // Step 4: Move draft or reviewed version status to reviewing.
-        resourceManager.moveToReviewing(namespaceId, name, RESOURCE_TYPE_SKILL, finalTarget, meta,
-            info);
-        refreshFrontMatter(namespaceId, name, null);
-        
-        // Step 5: Build pipeline context (containing SKILL.md and all resource files)
-        Skill skill = loadSkillFromStorage(namespaceId, name, finalTarget, v.getStorage());
-        SkillPipelineContext ctx = new SkillPipelineContext();
-        ctx.setNamespaceId(namespaceId);
-        ctx.setResourceName(name);
-        ctx.setVersion(finalTarget);
-        ctx.setFiles(buildPipelineFiles(skill));
-        
-        // Step 6: Check if a publish pipeline is available
-        if (!publishPipelineExecutor.isPipelineAvailable(ctx.getResourceType())) {
-            // No pipeline available -> skip review and publish directly
-            if (StringUtils.isNotBlank(v.getPublishPipelineInfo())) {
-                resourceManager.clearPipelineInfo(namespaceId, name, RESOURCE_TYPE_SKILL,
-                    finalTarget);
-            }
-            publish(namespaceId, name, finalTarget, true);
-            return finalTarget;
-        }
-        
-        // Step 7: Run pipeline asynchronously; fall back to direct publish if startup fails
-        if (!resourceManager.runPipelineExecution(namespaceId, name, RESOURCE_TYPE_SKILL,
-            finalTarget,
-            ctx, publishPipelineExecutor,
-            r -> onSkillPipelineComplete(namespaceId, name, finalTarget, r))) {
-            publish(namespaceId, name, finalTarget, true);
-        }
-        
-        return finalTarget;
-    }
-    
-    private void onSkillPipelineComplete(String namespaceId, String name, String version,
-        PipelineExecutionResult result) {
-        resourceManager.onPipelineComplete(namespaceId, name, RESOURCE_TYPE_SKILL, version, result);
-        if (result == null || result.getStatus() != PipelineExecutionStatus.APPROVED) {
-            return;
-        }
-        if (!EnvUtil.getProperty(AUTO_PUBLISH_AFTER_REVIEW_ENABLED_KEY, Boolean.class, false)) {
-            return;
-        }
-        try {
-            publishApprovedBySystem(namespaceId, name, version);
-        } catch (Throwable ex) {
-            LOGGER.error("Failed to auto publish approved skill {}@{}", name, version, ex);
-        }
-    }
-    
-    private void publishApprovedBySystem(String namespaceId, String name, String version)
-        throws NacosException {
-        AiResourceVersion v =
-            resourceManager.doSystemPublish(namespaceId, name, RESOURCE_TYPE_SKILL, version, true);
-        SkillIndexManifest manifest = manifestService.loadForUpdate(namespaceId, name);
-        manifest.getVersions().put(version, parseStorageFiles(v.getStorage()));
-        manifest.getLabels().put(AiResourceConstants.LABEL_LATEST, version);
-        manifestService.write(namespaceId, name, manifest);
-        refreshFrontMatter(namespaceId, name, null);
-        scheduleSkillIndexMaintenance(namespaceId, name);
+        SkillDraftModeContext modeContext =
+            SkillDraftModeContext.of(namespaceId, name, info, meta.getExt());
+        SkillVersionDraftContext submitContext =
+            new SkillVersionDraftContext(namespaceId, name, version, meta, info);
+        return draftModeRouter.resolveManageHandler(modeContext)
+            .submit(submitContext, draftSupport);
     }
     
     /**
-     * Publish a version: update version status to online and write the version into the index manifest.
+     * Publish a version: update version status to online and write the version into the index
+     * manifest.
      */
     @Override
-    public void publish(String namespaceId, String name, String version, boolean updateLatestLabel)
+    public void publish(String namespaceId, String name, String version, String commitMsg)
         throws NacosException {
-        // Step 1: Update version status to online, clear reviewing pointer in meta
-        AiResourceVersion v =
-            resourceManager.doPublish(namespaceId, name, RESOURCE_TYPE_SKILL, version, true);
-        
-        // Step 2: Write version's file list to index manifest (for client discovery)
-        SkillIndexManifest manifest = manifestService.loadForUpdate(namespaceId, name);
-        manifest.getVersions().put(version, parseStorageFiles(v.getStorage()));
-        manifest.getLabels().put(AiResourceConstants.LABEL_LATEST, version);
-        manifestService.write(namespaceId, name, manifest);
-        refreshFrontMatter(namespaceId, name, null);
-        scheduleSkillIndexMaintenance(namespaceId, name);
+        executePublish(namespaceId, name, version, false, commitMsg);
     }
     
     /**
-     * Force-publish a draft, reviewing, or reviewed version. Same manifest update as {@link #publish}.
+     * Force-publish a draft, reviewing, or reviewed version. Same manifest update as
+     * {@link #publish}.
      */
     @Override
-    public void forcePublish(String namespaceId, String name, String version,
-        boolean updateLatestLabel) throws NacosException {
-        AiResourceVersion v =
-            resourceManager.doForcePublish(namespaceId, name, RESOURCE_TYPE_SKILL, version, true);
-        
-        SkillIndexManifest manifest = manifestService.loadForUpdate(namespaceId, name);
-        manifest.getVersions().put(version, parseStorageFiles(v.getStorage()));
-        manifest.getLabels().put(AiResourceConstants.LABEL_LATEST, version);
-        manifestService.write(namespaceId, name, manifest);
-        refreshFrontMatter(namespaceId, name, null);
-        scheduleSkillIndexMaintenance(namespaceId, name);
+    public void forcePublish(String namespaceId, String name, String version, String commitMsg)
+        throws NacosException {
+        executePublish(namespaceId, name, version, true, commitMsg);
+    }
+    
+    private void executePublish(String namespaceId, String name, String version, boolean force,
+        String commitMsg) throws NacosException {
+        AiResource meta = resourceManager.requireMeta(namespaceId, name, RESOURCE_TYPE_SKILL);
+        VisibilityHelper.checkWritableResource(meta);
+        ResourceVersionInfo info = AiResourceManager.requireVersionInfo(meta);
+        SkillDraftModeContext modeContext =
+            SkillDraftModeContext.of(namespaceId, name, info, meta.getExt());
+        SkillPublishContext publishContext =
+            new SkillPublishContext(namespaceId, name, version, force, commitMsg, meta, info);
+        draftModeRouter.resolveManageHandler(modeContext).publish(publishContext, draftSupport);
     }
     
     @Override
     public void redraft(String namespaceId, String name, String version) throws NacosException {
-        resourceManager.doRedraft(namespaceId, name, RESOURCE_TYPE_SKILL, version);
-        refreshFrontMatter(namespaceId, name, null);
+        AiResource meta = resourceManager.requireMeta(namespaceId, name, RESOURCE_TYPE_SKILL);
+        ResourceVersionInfo info = AiResourceManager.requireVersionInfo(meta);
+        SkillDraftModeContext modeContext =
+            SkillDraftModeContext.of(namespaceId, name, info, meta.getExt());
+        SkillVersionDraftContext redraftContext =
+            new SkillVersionDraftContext(namespaceId, name, version, meta, info);
+        draftModeRouter.resolveManageHandler(modeContext).redraft(redraftContext, draftSupport);
     }
     
     /**
@@ -1469,8 +1176,12 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     @Override
     public void updateLabels(String namespaceId, String name, Map<String, String> labels)
         throws NacosException {
+        AiResource meta = resourceManager.requireMeta(namespaceId, name, RESOURCE_TYPE_SKILL);
+        Map<String, String> existingLabels = AiResourceManager.requireVersionInfo(meta).getLabels();
+        governanceExtension.validateLabels(existingLabels, labels);
         Map<String, String> effectiveLabels =
-            resourceManager.validateAndUpdateLabels(namespaceId, name, RESOURCE_TYPE_SKILL, labels);
+            resourceManager.validateAndUpdateLabels(namespaceId, name, RESOURCE_TYPE_SKILL,
+                labels);
         
         SkillIndexManifest manifest = manifestService.query(namespaceId, name);
         if (manifest != null) {
@@ -1498,43 +1209,41 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     /**
      * Toggle online/offline status at either skill scope (enable/disable the entire skill)
      * or version scope (toggle a specific version's online status).
-     *
-     * <p>Skill-scope online: rebuilds the index manifest from all online versions.
-     * Skill-scope offline: deletes the index manifest entirely.
-     * Version-scope: adds/removes the specific version entry from the manifest.</p>
      */
     @Override
     public void changeOnlineStatus(String namespaceId, String name, String scope, String version,
-        boolean online)
-        throws NacosException {
+        boolean online) throws NacosException {
+        governanceExtension.validateExternalVersion(version);
+        boolean explicitSkillScope = SCOPE_SKILL.equalsIgnoreCase(scope);
+        if (!explicitSkillScope && StringUtils.isNotBlank(scope) && StringUtils.isBlank(version)) {
+            throw new NacosApiException(NacosException.INVALID_PARAM, ErrorCode.PARAMETER_MISSING,
+                "Request parameter `version` is required when `scope` is not `" + SCOPE_SKILL
+                    + "`.");
+        }
         AiResource meta = resourceManager.requireMeta(namespaceId, name, RESOURCE_TYPE_SKILL);
         VisibilityHelper.checkWritableResource(meta);
         ResourceVersionInfo info = AiResourceManager.requireVersionInfo(meta);
         
-        // Determine operation scope: skill scope (enable/disable entire skill) vs version scope (toggle single version)
-        boolean skillScope = SCOPE_SKILL.equalsIgnoreCase(scope) || StringUtils.isBlank(version);
+        boolean skillScope = explicitSkillScope || StringUtils.isBlank(version);
         if (skillScope) {
-            // Enable/disable entire skill: update meta status
             resourceManager.metaEnableDisable(namespaceId, meta, online);
             if (online) {
-                // On re-enable: rebuild index manifest from all online versions in DB
                 refreshSkillIndexManifest(namespaceId, name);
                 scheduleSkillIndexMaintenance(namespaceId, name);
             } else {
-                // On disable: delete index manifest so clients can no longer discover it
                 manifestService.delete(namespaceId, name);
                 scheduleSkillIndexMaintenance(namespaceId, name);
             }
             return;
         }
         
-        // Single version toggle: switch version status and sync index manifest
         String lastOfflineDescription = null;
         if (!online) {
             AiResourceVersion source = resourceManager.findVersion(namespaceId, name,
                 RESOURCE_TYPE_SKILL, version);
             if (source != null
-                && AiResourceConstants.VERSION_STATUS_ONLINE.equalsIgnoreCase(source.getStatus())) {
+                && AiResourceConstants.VERSION_STATUS_ONLINE.equalsIgnoreCase(
+                    source.getStatus())) {
                 Map<String, String> frontMatter =
                     readFrontMatter(parseMetadata(source.getStorage()));
                 lastOfflineDescription =
@@ -1555,7 +1264,6 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         }
         
         if (online) {
-            // Going online: add this version's file list to manifest
             List<String> files = parseStorageFiles(v.getStorage());
             if (files != null && !files.isEmpty()) {
                 SkillIndexManifest manifest = manifestService.loadForUpdate(namespaceId, name);
@@ -1565,7 +1273,6 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                 scheduleSkillIndexMaintenance(namespaceId, name);
             }
         } else {
-            // Going offline: remove this version from manifest
             SkillIndexManifest manifest = manifestService.query(namespaceId, name);
             if (manifest != null && manifest.getVersions() != null) {
                 manifest.getVersions().remove(version);
@@ -1586,42 +1293,50 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         scheduleSkillIndexMaintenance(namespaceId, name);
     }
     
-    private void scheduleSkillIndexMaintenance(String namespaceId, String name) {
-        resourceIndexMaintenanceService.schedule(namespaceId, RESOURCE_TYPE_SKILL, name);
-    }
-    
     /**
-     * Query a skill for client consumption. Resolves the target version via explicit version, label, or manifest,
-     * loads the skill content from the version's persisted storage descriptor, and publishes a download event.
+     * Query a skill for client consumption. Resolves the target version via explicit version,
+     * label, or manifest, loads the skill content from the version's persisted storage descriptor,
+     * and publishes a download event.
      */
     @Override
     public Skill querySkill(String namespaceId, String name, String version, String label)
         throws NacosException {
-        // Step 1: Verify meta exists and is readable
+        runtimeQueryExtension.validateQueryVersion(version);
         AiResource meta = resourceManager.findMeta(namespaceId, name, RESOURCE_TYPE_SKILL);
         if (meta == null) {
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
                 "Skill not found: " + name);
         }
         resourceManager.ensureReadableOrNotFound(meta, "Skill not found: " + name);
-        // Step 2: Find available versions from index manifest
+        if (StringUtils.isBlank(version)) {
+            Skill directSkill = runtimeQueryExtension.loadDirectIfApplicable(namespaceId, name,
+                version, label, meta, draftSupport);
+            if (directSkill != null) {
+                return directSkill;
+            }
+        }
+        
         SkillIndexManifest manifest = manifestService.query(namespaceId, name);
-        if (manifest == null || manifest.getVersions() == null
-            || manifest.getVersions().isEmpty()) {
+        if (manifest == null) {
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
                 "Skill not found: " + name);
         }
         
-        // Step 3: Resolve actual version from version/label params (labels like "latest" are looked up in manifest)
-        String resolved = SkillIndexManifestService.resolveVersion(manifest, version, label);
+        String resolved = StringUtils.isBlank(version)
+            ? runtimeQueryExtension.resolveManifestVersion(manifest, version, label) : null;
+        if (StringUtils.isBlank(resolved)) {
+            resolved = SkillIndexManifestService.resolveVersion(manifest, version, label);
+        }
         if (StringUtils.isBlank(resolved)) {
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
                 "Skill version not found: " + name);
         }
         
-        // Step 4: Verify the version is indexed, then read using its persisted storage descriptor
-        List<String> files = manifest.getVersions().get(resolved);
-        if (files == null || files.isEmpty()) {
+        boolean extensionEntry =
+            runtimeQueryExtension.isQueryableManifestExtension(manifest, resolved);
+        List<String> files = extensionEntry || manifest.getVersions() == null ? null
+            : manifest.getVersions().get(resolved);
+        if (!extensionEntry && (files == null || files.isEmpty())) {
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
                 "Skill version not found: " + name + "@" + resolved);
         }
@@ -1633,7 +1348,6 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         }
         
         Skill skill = loadSkillFromStorage(namespaceId, name, resolved, versionRow.getStorage());
-        // Step 5: Publish download event for download count tracking
         NotifyCenter.publishEvent(
             new SkillDownloadEvent(namespaceId, name, RESOURCE_TYPE_SKILL, resolved));
         return skill;
@@ -1690,47 +1404,41 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     
     // ========== Private methods ==========
     
-    /**
-     * Core draft creation logic shared by upload, overwrite, and createDraft flows.
-     * Steps: 1) write all resource files to storage, 2) insert a draft version row,
-     * 3) create or update the meta row with editingVersion pointer.
-     */
-    private void createDraftWithSkill(String namespaceId, Skill skill, String version,
-        AiResource existedMeta,
-        boolean isNewSkill) throws NacosException {
-        createDraftWithSkill(namespaceId, skill, version, existedMeta, isNewSkill, null);
+    private void publishApprovedBySystem(String namespaceId, String name, String version)
+        throws NacosException {
+        AiResourceVersion v =
+            resourceManager.doSystemPublish(namespaceId, name, RESOURCE_TYPE_SKILL, version,
+                true);
+        updateFormalVersionManifest(namespaceId, name, version, v);
     }
     
-    private void createDraftWithSkill(String namespaceId, Skill skill, String version,
-        AiResource existedMeta,
-        boolean isNewSkill, String commitMsg) throws NacosException {
-        String skillName = skill.getName();
-        String currentUser = VisibilityHelper.resolveCurrentIdentity();
-        
-        // Normalize frontmatter before writing to storage
-        SkillRequestUtil.normalizeSkillFrontmatter(skill, skillName, version, existedMeta == null);
-        
-        // 1) write all resources (including SKILL.md) to storage
-        String provider = resolveSkillStorageProvider();
-        List<String> files = writeSkillToStorage(namespaceId, skill, version, provider);
-        
-        // 2) insert draft version row
-        String versionDesc = StringUtils.isNotBlank(commitMsg) ? commitMsg : "";
-        resourceManager.insertVersionRow(namespaceId, skillName, RESOURCE_TYPE_SKILL,
-            StringUtils.isBlank(currentUser) ? DEFAULT_AUTHOR : currentUser,
-            AiResourceConstants.VERSION_STATUS_DRAFT, version, versionDesc,
-            buildStorageJson(namespaceId, skillName, version, files,
-                SkillContentDigestUtils.computeContentMd5(skill), provider, skill.getSkillMd()));
-        
-        // 3) create or update meta for editingVersion
-        resourceManager.initOrUpdateMetaForDraft(namespaceId, skillName, RESOURCE_TYPE_SKILL,
-            isNewSkill ? skill.getDescription() : null, null, version, existedMeta, isNewSkill);
-        refreshFrontMatter(namespaceId, skillName, version);
+    private void updateFormalVersionManifest(String namespaceId, String name, String version,
+        AiResourceVersion published) throws NacosException {
+        if (published == null) {
+            throw new NacosApiException(NacosException.SERVER_ERROR, ErrorCode.SERVER_ERROR,
+                "Published skill version row is missing: " + name + "@" + version);
+        }
+        SkillIndexManifest manifest = manifestService.loadForUpdate(namespaceId, name);
+        manifest.getVersions().put(version, parseStorageFiles(published.getStorage()));
+        manifest.getLabels().put(AiResourceConstants.LABEL_LATEST, version);
+        manifestService.write(namespaceId, name, manifest);
+        refreshFrontMatter(namespaceId, name, null);
+        scheduleSkillIndexMaintenance(namespaceId, name);
     }
     
-    /**
-     * Resolve the storage provider from system config. Defaults to "nacos_config".
-     */
+    private void scheduleSkillIndexMaintenance(String namespaceId, String name) {
+        resourceIndexMaintenanceService.schedule(namespaceId, RESOURCE_TYPE_SKILL, name);
+    }
+    
+    private void normalizeFrontmatter(Skill skill, String authoritativeName,
+        String resolvedVersion, boolean isFirstCreate) {
+        if (!governanceExtension.normalizeFrontmatter(skill, authoritativeName, resolvedVersion,
+            isFirstCreate)) {
+            SkillRequestUtil.normalizeSkillFrontmatter(skill, authoritativeName, resolvedVersion,
+                isFirstCreate);
+        }
+    }
+    
     private static String resolveSkillStorageProvider() {
         return AiResourceStorageUtils.resolveProvider(Skills.SKILL_STORAGE_PROVIDER_CONFIG_KEY,
             STORAGE_PROVIDER_NACOS_CONFIG);
@@ -1742,16 +1450,15 @@ public class SkillOperationServiceImpl implements SkillOperationService {
      * @param contentMd5 published content MD5; may be {@code null} or blank when the caller does not
      *                   yet need to persist the listener-related fingerprint
      */
-    private static String buildStorageJson(String namespaceId, String skillName, String version,
+    private static String buildStorageJson(String namespaceId, Skill skill, String version,
         List<String> files, String contentMd5, String provider, String skillMd) {
         Map<String, Object> json = new LinkedHashMap<>(8);
         json.put("provider", provider);
-        json.put("scope", namespaceId + ":" + skillName + ":" + version);
+        json.put("scope", namespaceId + ":" + skill.getName() + ":" + version);
         json.put("files", files);
         json.put(FRONT_MATTER, SkillZipParser.parseYamlFrontMatterFromMarkdown(skillMd));
         if (StringUtils.isNotBlank(contentMd5)) {
-            json.put(com.alibaba.nacos.ai.constant.Constants.Skills.STORAGE_KEY_CONTENT_MD5,
-                contentMd5);
+            json.put(Constants.Skills.STORAGE_KEY_CONTENT_MD5, contentMd5);
         }
         return JacksonUtils.toJson(json);
     }
@@ -2040,10 +1747,6 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         return null;
     }
     
-    /**
-     * Parse the provider persisted with a version. Historical descriptors without a provider belong to
-     * nacos_config, regardless of the provider selected for new writes.
-     */
     private static String parseStorageProvider(String storageJson) {
         if (StringUtils.isNotBlank(storageJson)) {
             try {
@@ -2060,8 +1763,8 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     
     /**
      * Refresh skill index manifest from current DB state (used when skill is re-enabled).
-     * Rebuilds manifest with all online versions and labels from meta.
-     * Best-effort: failures are logged but not propagated.
+     * Rebuilds manifest with all online versions, labels from meta, and any runtime query
+     * extension entries. Best-effort: failures are logged but not propagated.
      */
     private void refreshSkillIndexManifest(String namespaceId, String name) {
         try {
@@ -2069,18 +1772,24 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             if (meta == null) {
                 return;
             }
+            if (!AiResourceConstants.META_STATUS_ENABLE.equalsIgnoreCase(meta.getStatus())) {
+                return;
+            }
             ResourceVersionInfo vInfo = AiResourceManager.parseVersionInfo(meta.getVersionInfo());
             
-            // Step 1: Copy labels from meta (e.g., latest tag)
-            SkillIndexManifest manifest = new SkillIndexManifest();
+            SkillIndexManifest manifest = modelExtension.createManifest();
             manifest.setLabels(vInfo != null && vInfo.getLabels() != null
                 ? new HashMap<>(vInfo.getLabels()) : new HashMap<>(4));
             manifest.setVersions(new HashMap<>(4));
             
-            // Step 2: Iterate all version rows, collect online versions and their file lists
-            Page<AiResourceVersion> versionPage = resourceManager.listVersions(namespaceId, name,
-                RESOURCE_TYPE_SKILL, null, 1, 200);
-            if (versionPage != null && versionPage.getPageItems() != null) {
+            for (int pageNo = 1;; pageNo++) {
+                Page<AiResourceVersion> versionPage = resourceManager.listVersions(namespaceId,
+                    name, RESOURCE_TYPE_SKILL, AiResourceConstants.VERSION_STATUS_ONLINE, pageNo,
+                    200);
+                if (versionPage == null || versionPage.getPageItems() == null
+                    || versionPage.getPageItems().isEmpty()) {
+                    break;
+                }
                 for (AiResourceVersion v : versionPage.getPageItems()) {
                     if (v == null || !AiResourceConstants.VERSION_STATUS_ONLINE
                         .equalsIgnoreCase(v.getStatus())) {
@@ -2091,11 +1800,17 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                         manifest.getVersions().put(v.getVersion(), files);
                     }
                 }
+                if (versionPage.getPageItems().size() < 200) {
+                    break;
+                }
             }
             
-            // Step 3: Only write manifest when online versions exist
-            if (!manifest.getVersions().isEmpty()) {
+            runtimeQueryExtension.onRefreshManifest(namespaceId, name, manifest, draftSupport);
+            if (!manifest.getVersions().isEmpty()
+                || runtimeQueryExtension.hasExtensionManifestContent(manifest)) {
                 manifestService.write(namespaceId, name, manifest);
+            } else {
+                manifestService.delete(namespaceId, name);
             }
         } catch (Exception e) {
             LOGGER.warn("Failed to refresh skill index manifest for {}: {}", name, e.getMessage());
@@ -2103,9 +1818,13 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     }
     
     /**
-     * Validate skill name using the configured parameter checker (e.g., character set, length).
+     * Only an exact existing identity is a lookup; a new name always goes through creation checks.
      */
-    private void validateSkillNameByParamChecker(String skillName) throws NacosApiException {
+    private void checkSkillNameForWrite(String skillName, AiResource existing)
+        throws NacosApiException {
+        if (existing != null) {
+            requireSameSkillName(existing.getName(), skillName);
+        }
         ParamInfo paramInfo = new ParamInfo();
         paramInfo.setSkillName(skillName);
         String checkerType = ServerParamCheckConfig.getInstance().getActiveParamChecker();
@@ -2115,32 +1834,32 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             paramChecker.checkParamInfoList(Collections.singletonList(paramInfo));
         if (!response.isSuccess()) {
             throw new NacosApiException(NacosException.INVALID_PARAM,
-                ErrorCode.PARAMETER_VALIDATE_ERROR,
-                response.getMessage());
+                ErrorCode.PARAMETER_VALIDATE_ERROR, response.getMessage());
         }
     }
     
-    /**
-     * Write all skill files to storage as raw file contents (no JSON envelope).
-     *
-     * @return list of stored file paths (for use in buildStorageJson)
-     */
+    private static void requireSameSkillName(String expected, String actual)
+        throws NacosApiException {
+        if (!StringUtils.equals(expected, actual)) {
+            throw new NacosApiException(NacosException.INVALID_PARAM,
+                ErrorCode.PARAMETER_VALIDATE_ERROR,
+                "Skill name must exactly match the target resource name");
+        }
+    }
+    
     private List<String> writeSkillToStorage(String namespaceId, Skill skill, String version,
         String provider) throws NacosException {
         String skillName = skill.getName();
         List<String> files = new ArrayList<>();
         
-        // Save concurrently to reduce latency when skill has multiple resource files.
         Executor executor = ExecutorUtils.getSkillStorageIoExecutor();
         List<CompletableFuture<Void>> tasks = new ArrayList<>();
         
-        // 1) Store SKILL.md as raw markdown content
         String mdPath = SKILL_MD_RESOURCE_NAME;
-        byte[] mdBytes =
-            (skill.getSkillMd() == null ? "" : skill.getSkillMd()).getBytes(StandardCharsets.UTF_8);
-        StorageKey mdKey =
-            NacosConfigAiResourceStorage.buildStorageKey(provider, namespaceId, skillName, version,
-                mdPath);
+        byte[] mdBytes = (skill.getSkillMd() == null ? "" : skill.getSkillMd())
+            .getBytes(StandardCharsets.UTF_8);
+        StorageKey mdKey = NacosConfigAiResourceStorage.buildStorageKey(provider, namespaceId,
+            skillName, version, mdPath);
         files.add(mdPath);
         tasks.add(CompletableFuture.runAsync(() -> {
             try {
@@ -2150,7 +1869,6 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             }
         }, executor));
         
-        // 2) Store each resource file as raw content
         if (skill.getResource() != null && !skill.getResource().isEmpty()) {
             for (Map.Entry<String, SkillResource> entry : skill.getResource().entrySet()) {
                 SkillResource resource = entry.getValue();
@@ -2160,9 +1878,8 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                 String path = buildResourceFilePath(resource);
                 byte[] content = (resource.getContent() == null ? "" : resource.getContent())
                     .getBytes(StandardCharsets.UTF_8);
-                StorageKey resourceKey =
-                    NacosConfigAiResourceStorage.buildStorageKey(provider, namespaceId, skillName,
-                        version, path);
+                StorageKey resourceKey = NacosConfigAiResourceStorage.buildStorageKey(provider,
+                    namespaceId, skillName, version, path);
                 files.add(path);
                 tasks.add(CompletableFuture.runAsync(() -> {
                     try {
@@ -2187,10 +1904,6 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         return files;
     }
     
-    /**
-     * Build pipeline file representations from a Skill for use by the publish pipeline executor.
-     * Includes SKILL.md and all resource files.
-     */
     private static List<ResourceFileContent> buildPipelineFiles(Skill skill) {
         List<ResourceFileContent> files = new ArrayList<>();
         ResourceFileContent skillMd = new ResourceFileContent();
@@ -2219,49 +1932,47 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         return skillName + "/" + type + "/" + r.getName();
     }
     
-    /**
-     * Load skill from storage by reading all resource files listed in storageJson.
-     * SKILL.md content provides name/description and markdown body; others populate the resource map.
-     */
     private Skill loadSkillFromStorage(String namespaceId, String skillName, String version,
-        String storageJson)
-        throws NacosException {
+        String storageJson) throws NacosException {
         List<String> files = parseStorageFiles(storageJson);
         if (files == null || files.isEmpty()) {
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
                 "No files found in storage for skill: " + skillName + "@" + version);
         }
-        return loadSkillFromFiles(namespaceId, skillName, version,
-            parseStorageProvider(storageJson), files);
+        String physicalVersion =
+            governanceExtension.resolvePhysicalStorageVersion(version, storageJson);
+        String provider = parseStorageProvider(storageJson);
+        try {
+            return loadSkillFromFiles(namespaceId, skillName, physicalVersion, provider, files);
+        } catch (NacosException ex) {
+            if (ex.getErrCode() != NacosException.NOT_FOUND) {
+                throw ex;
+            }
+            return governanceExtension.recoverOnStorageFileNotFound(namespaceId, skillName, version,
+                storageJson, ex, (pv, p, fs, sj) -> loadSkillFromFiles(namespaceId, skillName,
+                    pv, p, fs));
+        }
     }
     
-    /**
-     * Load skill from storage by reading all files from the given file list.
-     * SKILL.md content provides name/description and markdown body; others populate the resource map.
-     */
     private Skill loadSkillFromFiles(String namespaceId, String skillName, String version,
-        String provider, List<String> files)
-        throws NacosException {
+        String provider, List<String> files) throws NacosException {
         Skill skill = new Skill();
         skill.setNamespaceId(namespaceId);
         Map<String, SkillResource> resourceMap = new HashMap<>(files.size());
         
-        // Read storage files one by one, handle differently based on filename:
         for (String filePath : files) {
             StorageKey key = NacosConfigAiResourceStorage.buildStorageKey(provider, namespaceId,
-                skillName, version,
-                filePath);
+                skillName, version, filePath);
             byte[] bytes = storageRouter.route(key).get(key);
+            governanceExtension.validateStorageFile(key, bytes);
             if (bytes == null) {
                 continue;
             }
             String fileContent = new String(bytes, StandardCharsets.UTF_8);
             if (SKILL_MD_RESOURCE_NAME.equals(filePath)) {
-                // SKILL.md: set as markdown body, extract name/description from YAML front-matter
                 skill.setSkillMd(fileContent);
                 parseSkillBaseInfoFromSkillMd(fileContent, skill);
             } else {
-                // Other files: add as resource files to the resource map
                 SkillResource resource = buildResourceFromStoredFile(filePath, fileContent);
                 String resourceId =
                     SkillUtils.generateResourceId(resource.getType(), resource.getName());
@@ -2273,9 +1984,6 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         return skill;
     }
     
-    /**
-     * Build a storage-relative file path for a resource: "{type}/{name}" or just "{name}" if type is blank.
-     */
     private static String buildResourceFilePath(SkillResource resource) {
         String type = resource.getType();
         if (StringUtils.isBlank(type)) {
@@ -2308,9 +2016,6 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         return SkillZipParser.isBinaryResource(fileName);
     }
     
-    /**
-     * Extract name and description from SKILL.md YAML front-matter and populate the Skill object.
-     */
     private static void parseSkillBaseInfoFromSkillMd(String markdown, Skill skill) {
         if (StringUtils.isBlank(markdown) || skill == null) {
             return;
@@ -2324,25 +2029,26 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         }
     }
     
-    /**
-     * Delete all storage files for a given skill version using the file list from storageJson.
-     */
-    private void deleteSkillStorageForVersion(String namespaceId, String skillName, String version,
-        String storageJson)
-        throws NacosException {
-        List<String> files = AiResourceVersionStorageJsonUtil.requireFiles(storageJson);
-        String provider = AiResourceVersionStorageJsonUtil.resolveProvider(storageJson,
-            STORAGE_PROVIDER_NACOS_CONFIG);
-        deleteSkillStorageFiles(namespaceId, skillName, version, provider, files);
+    private void deleteStoredSkillVersion(String namespaceId, String name, String version,
+        String storage) throws NacosException {
+        AiResourceVersionStorageJsonUtil.requireFiles(storage);
+        String physicalVersion =
+            governanceExtension.resolvePhysicalStorageVersion(version, storage);
+        deleteSkillStorageForVersion(namespaceId, name, physicalVersion, storage);
     }
     
-    /**
-     * Delete files that were present in the previous draft but omitted from its replacement.
-     */
     private void deleteRemovedSkillStorageFiles(String namespaceId, String skillName,
-        String version,
-        String storageJson, String provider, List<String> retainedFiles) throws NacosException {
-        List<String> previousFiles = parseStorageFiles(storageJson);
+        String version, String previousStorageJson, String provider, List<String> retainedFiles)
+        throws NacosException {
+        if (StringUtils.isBlank(previousStorageJson)) {
+            return;
+        }
+        String previousPhysicalVersion =
+            governanceExtension.resolvePhysicalStorageVersion(version, previousStorageJson);
+        if (!StringUtils.equals(version, previousPhysicalVersion)) {
+            return;
+        }
+        List<String> previousFiles = parseStorageFiles(previousStorageJson);
         if (previousFiles == null || previousFiles.isEmpty()) {
             return;
         }
@@ -2356,13 +2062,24 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         deleteSkillStorageFiles(namespaceId, skillName, version, provider, removedFiles);
     }
     
+    private void deleteSkillStorageForVersion(String namespaceId, String skillName, String version,
+        String storageJson) throws NacosException {
+        List<String> files = AiResourceVersionStorageJsonUtil.requireFiles(storageJson);
+        String provider = AiResourceVersionStorageJsonUtil.resolveProvider(storageJson,
+            STORAGE_PROVIDER_NACOS_CONFIG);
+        deleteSkillStorageFiles(namespaceId, skillName, version, provider, files);
+    }
+    
     private void deleteSkillStorageFiles(String namespaceId, String skillName, String version,
         String provider, List<String> files) throws NacosException {
+        if (files == null || files.isEmpty()) {
+            return;
+        }
         NacosException firstFailure = null;
         for (String filePath : files) {
             try {
-                StorageKey key = NacosConfigAiResourceStorage.buildStorageKey(provider,
-                    namespaceId, skillName, version, filePath);
+                StorageKey key = NacosConfigAiResourceStorage.buildStorageKey(provider, namespaceId,
+                    skillName, version, filePath);
                 storageRouter.route(key).delete(key);
             } catch (Exception e) {
                 NacosException failure = e instanceof NacosException ? (NacosException) e
@@ -2380,64 +2097,210 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         }
     }
     
-    private static class UploadVersionCandidate {
+    private final class DefaultSkillDraftSupport implements SkillDraftSupport {
         
-        private final String version;
-        
-        private final String source;
-        
-        private final String rawVersion;
-        
-        UploadVersionCandidate(String version, String source) {
-            this.version = version;
-            this.source = source;
-            this.rawVersion = version;
+        @Override
+        public AiResourceManager resourceManager() {
+            return resourceManager;
         }
         
-        private UploadVersionCandidate(String version, String source, String rawVersion) {
-            this.version = version;
-            this.source = source;
-            this.rawVersion = rawVersion;
+        @Override
+        public PublishPipelineExecutor publishPipelineExecutor() {
+            return publishPipelineExecutor;
         }
         
-        static UploadVersionCandidate invalid(String rawVersion, String source) {
-            return new UploadVersionCandidate(null, source, rawVersion);
+        @Override
+        public SkillIndexManifestService manifestService() {
+            return manifestService;
         }
         
-        static UploadVersionCandidate normalized(String version, String source,
-            String rawVersion) {
-            return new UploadVersionCandidate(version, source, rawVersion);
+        @Override
+        public SkillDraftGovernanceExtension governanceExtension() {
+            return governanceExtension;
         }
         
-        static UploadVersionCandidate empty() {
-            return new UploadVersionCandidate(null, "default", null);
+        @Override
+        public SkillModelExtension modelExtension() {
+            return modelExtension;
         }
         
-        String getVersion() {
-            return version;
+        @Override
+        public String resolveStorageProvider() {
+            return resolveSkillStorageProvider();
         }
         
-        String getSource() {
-            return source;
+        @Override
+        public String parseStorageProvider(String storageJson) {
+            return SkillOperationServiceImpl.parseStorageProvider(storageJson);
         }
         
-        String getRawVersion() {
-            return rawVersion;
+        @Override
+        public List<String> parseStorageFiles(String storageJson) {
+            return SkillOperationServiceImpl.parseStorageFiles(storageJson);
         }
         
-        boolean hasValidVersion() {
-            return StringUtils.isNotBlank(version);
+        @Override
+        public String buildStorageJson(String namespaceId, Skill skill, String version,
+            List<String> files, String contentMd5, String provider) {
+            return SkillOperationServiceImpl.buildStorageJson(namespaceId, skill, version, files,
+                contentMd5, provider, skill.getSkillMd());
         }
         
-        String resolveDisplayVersion(String targetVersion) {
-            if (StringUtils.isNotBlank(rawVersion)) {
-                return rawVersion;
-            }
-            if (StringUtils.isNotBlank(version)) {
-                return version;
-            }
-            return targetVersion;
+        @Override
+        public List<String> writeSkillToStorage(String namespaceId, Skill skill, String version,
+            String provider) throws NacosException {
+            return SkillOperationServiceImpl.this.writeSkillToStorage(namespaceId, skill, version,
+                provider);
+        }
+        
+        @Override
+        public void deleteRemovedSkillStorageFiles(String namespaceId, String skillName,
+            String version, String previousStorageJson, String provider,
+            List<String> retainedFiles) throws NacosException {
+            SkillOperationServiceImpl.this.deleteRemovedSkillStorageFiles(namespaceId, skillName,
+                version, previousStorageJson, provider, retainedFiles);
+        }
+        
+        @Override
+        public void deleteStoredSkillVersion(String namespaceId, String skillName, String version,
+            String storageJson) throws NacosException {
+            SkillOperationServiceImpl.this.deleteStoredSkillVersion(namespaceId, skillName, version,
+                storageJson);
+        }
+        
+        @Override
+        public Skill loadSkillFromStorage(String namespaceId, String skillName, String version,
+            String storageJson) throws NacosException {
+            return SkillOperationServiceImpl.this.loadSkillFromStorage(namespaceId, skillName,
+                version, storageJson);
+        }
+        
+        @Override
+        public void normalizeFrontmatter(Skill skill, String authoritativeName,
+            String resolvedVersion, boolean isFirstCreate) {
+            SkillOperationServiceImpl.this.normalizeFrontmatter(skill, authoritativeName,
+                resolvedVersion, isFirstCreate);
+        }
+        
+        @Override
+        public void requireSameSkillName(String expected, String actual) throws NacosApiException {
+            SkillOperationServiceImpl.requireSameSkillName(expected, actual);
+        }
+        
+        @Override
+        public void checkSkillNameForWrite(String skillName, AiResource existing)
+            throws NacosApiException {
+            SkillOperationServiceImpl.this.checkSkillNameForWrite(skillName, existing);
+        }
+        
+        @Override
+        public void checkWritableUploadResource(AiResource meta) throws NacosException {
+            SkillOperationServiceImpl.this.checkWritableUploadResource(meta);
+        }
+        
+        @Override
+        public List<ResourceFileContent> buildPipelineFiles(Skill skill) {
+            return SkillOperationServiceImpl.buildPipelineFiles(skill);
+        }
+        
+        @Override
+        public void updateFormalVersionManifest(String namespaceId, String skillName,
+            String version, AiResourceVersion published) throws NacosException {
+            SkillOperationServiceImpl.this.updateFormalVersionManifest(namespaceId, skillName,
+                version, published);
+        }
+        
+        @Override
+        public void refreshSkillIndexManifest(String namespaceId, String skillName) {
+            SkillOperationServiceImpl.this.refreshSkillIndexManifest(namespaceId, skillName);
+        }
+        
+        @Override
+        public void scheduleSkillIndexMaintenance(String namespaceId, String skillName) {
+            SkillOperationServiceImpl.this.scheduleSkillIndexMaintenance(namespaceId, skillName);
+        }
+        
+        @Override
+        public void refreshFrontMatter(String namespaceId, String skillName,
+            String changedVersion) {
+            SkillOperationServiceImpl.this.refreshFrontMatter(namespaceId, skillName,
+                changedVersion);
+        }
+        
+        @Override
+        public String resolveStrictUploadVersion(String skillMd, byte[] zipBytes,
+            String targetVersion) throws NacosApiException {
+            return SkillOperationServiceImpl.this.resolveUploadVersion(skillMd, zipBytes,
+                targetVersion);
+        }
+        
+        @Override
+        public String resolveFinalUploadVersion(String namespaceId, String skillName,
+            String candidateVersion) throws NacosException {
+            return SkillOperationServiceImpl.this.resolveFinalUploadVersion(namespaceId, skillName,
+                candidateVersion);
+        }
+        
+        @Override
+        public String resolveFinalUploadVersion(List<String> existingVersions,
+            String candidateVersion) {
+            return SkillOperationServiceImpl.this.resolveFinalUploadVersion(existingVersions,
+                candidateVersion);
+        }
+        
+        @Override
+        public String resolveUploadTargetVersion(String namespaceId, String skillName,
+            AiResource meta, List<SkillUploadVersionCandidate> uploadVersions)
+            throws NacosException {
+            return SkillOperationServiceImpl.this.resolveUploadTargetVersion(namespaceId, skillName,
+                meta, uploadVersions);
+        }
+        
+        @Override
+        public SkillUploadVersionCandidate resolveFirstAvailableUploadVersionCandidate(
+            List<SkillUploadVersionCandidate> candidates, List<String> existingVersions,
+            String editingVersion) {
+            return SkillOperationServiceImpl.resolveFirstAvailableUploadVersionCandidate(candidates,
+                existingVersions, editingVersion);
+        }
+        
+        @Override
+        public String resolveNewUploadVersion(SkillUploadVersionCandidate candidate) {
+            return SkillOperationServiceImpl.this.resolveNewUploadVersion(candidate);
+        }
+        
+        @Override
+        public String resolvePrecheckTargetVersion(SkillUploadVersionCandidate candidate,
+            List<String> existingVersions, String editingVersion) {
+            return SkillOperationServiceImpl.this.resolvePrecheckTargetVersion(candidate,
+                existingVersions, editingVersion);
+        }
+        
+        @Override
+        public String resolveOverwriteDraftVersion(String namespaceId, String skillName,
+            String candidateVersion, String editingVersion) throws NacosException {
+            return SkillOperationServiceImpl.this.resolveOverwriteDraftVersion(namespaceId,
+                skillName, candidateVersion, editingVersion);
+        }
+        
+        @Override
+        public String resolveSpecifiedDraftVersion(String namespaceId, String skillName,
+            String targetVersion, String basedOnVersion, String baseVersion)
+            throws NacosException {
+            return SkillOperationServiceImpl.this.resolveSpecifiedDraftVersion(namespaceId,
+                skillName, targetVersion, basedOnVersion, baseVersion);
+        }
+        
+        @Override
+        public void publishApprovedBySystem(String namespaceId, String skillName, String version)
+            throws NacosException {
+            SkillOperationServiceImpl.this.publishApprovedBySystem(namespaceId, skillName, version);
+        }
+        
+        @Override
+        public void forcePublishVersion(String namespaceId, String skillName, String version,
+            String commitMsg) throws NacosException {
+            SkillOperationServiceImpl.this.forcePublish(namespaceId, skillName, version, commitMsg);
         }
     }
-    
 }

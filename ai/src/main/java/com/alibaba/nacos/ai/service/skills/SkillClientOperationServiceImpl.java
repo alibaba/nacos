@@ -20,6 +20,7 @@ import com.alibaba.nacos.ai.constant.Constants;
 import com.alibaba.nacos.ai.model.AiResourceVersion;
 import com.alibaba.nacos.ai.model.skills.SkillIndexManifest;
 import com.alibaba.nacos.ai.service.repository.AiResourceVersionPersistService;
+import com.alibaba.nacos.ai.service.resource.AiResourceManager;
 import com.alibaba.nacos.ai.utils.SkillContentDigestUtils;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
 import com.alibaba.nacos.api.ai.model.skills.SkillInfo;
@@ -31,6 +32,8 @@ import com.alibaba.nacos.common.utils.StringUtils;
 import com.fasterxml.jackson.core.type.TypeReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 
@@ -64,12 +67,41 @@ public class SkillClientOperationServiceImpl implements SkillClientOperationServ
     
     private final AiResourceVersionPersistService aiResourceVersionPersistService;
     
+    private final AiResourceManager resourceManager;
+    
+    private final SkillRuntimeQueryExtension runtimeQueryExtension;
+    
     public SkillClientOperationServiceImpl(@Lazy SkillOperationService skillOperationService,
         SkillIndexManifestService manifestService,
         AiResourceVersionPersistService aiResourceVersionPersistService) {
+        this(skillOperationService, manifestService, aiResourceVersionPersistService, null,
+            SkillRuntimeQueryExtension.NOOP);
+    }
+    
+    @Autowired
+    public SkillClientOperationServiceImpl(@Lazy SkillOperationService skillOperationService,
+        SkillIndexManifestService manifestService,
+        AiResourceVersionPersistService aiResourceVersionPersistService,
+        ObjectProvider<AiResourceManager> resourceManagerProvider,
+        ObjectProvider<SkillRuntimeQueryExtension> runtimeQueryExtensionProvider) {
+        this(skillOperationService, manifestService, aiResourceVersionPersistService,
+            resourceManagerProvider == null ? null : resourceManagerProvider.getIfAvailable(),
+            runtimeQueryExtensionProvider == null ? SkillRuntimeQueryExtension.NOOP
+                : runtimeQueryExtensionProvider
+                    .getIfAvailable(() -> SkillRuntimeQueryExtension.NOOP));
+    }
+    
+    public SkillClientOperationServiceImpl(SkillOperationService skillOperationService,
+        SkillIndexManifestService manifestService,
+        AiResourceVersionPersistService aiResourceVersionPersistService,
+        AiResourceManager resourceManager,
+        SkillRuntimeQueryExtension runtimeQueryExtension) {
         this.skillOperationService = skillOperationService;
         this.manifestService = manifestService;
         this.aiResourceVersionPersistService = aiResourceVersionPersistService;
+        this.resourceManager = resourceManager;
+        this.runtimeQueryExtension = runtimeQueryExtension != null ? runtimeQueryExtension
+            : SkillRuntimeQueryExtension.NOOP;
     }
     
     @Override
@@ -80,10 +112,20 @@ public class SkillClientOperationServiceImpl implements SkillClientOperationServ
                 "Required parameter `name` not present");
         }
         
+        runtimeQueryExtension.validateQueryVersion(version);
+        
         // Step 1: Resolve target version up-front so we can short-circuit on MD5 match without
         // loading the full skill bytes. Manifest absence here is treated as not-found and falls
         // through to skillOperationService.querySkill which raises a consistent error message.
+        // Explicit version always takes highest precedence over label/extension fallback resolution.
         String resolvedVersion = resolveVersionFromManifest(namespaceId, name, version, label);
+        if (StringUtils.isBlank(version)) {
+            String fallbackVersion = runtimeQueryExtension.resolveClientFallbackVersion(namespaceId,
+                name, version, label, resourceManager, aiResourceVersionPersistService);
+            if (StringUtils.isNotBlank(fallbackVersion)) {
+                resolvedVersion = fallbackVersion;
+            }
+        }
         
         // Step 2: Read the published content MD5 directly from the version row's storage JSON.
         String storedMd5 = readStoredContentMd5(namespaceId, name, resolvedVersion);
@@ -103,8 +145,10 @@ public class SkillClientOperationServiceImpl implements SkillClientOperationServ
         // storage column synchronously (Path A). The defensive null-fallback ensures we always
         // return a fresh payload in this branch — never not-modified — even if the freshly
         // computed MD5 happens to coincide with the client-supplied one.
-        String effectiveMd5 = storedMd5;
-        if (StringUtils.isBlank(effectiveMd5)) {
+        String effectiveMd5 = runtimeQueryExtension.resolveEffectiveMd5(resolvedVersion, storedMd5,
+            skill);
+        if (StringUtils.isBlank(effectiveMd5)
+            && runtimeQueryExtension.shouldBackfillMd5(resolvedVersion)) {
             effectiveMd5 = backfillContentMd5(namespaceId, name, resolvedVersion, skill);
         }
         return new SkillQueryResult(skill, effectiveMd5, resolvedVersion);
@@ -131,6 +175,13 @@ public class SkillClientOperationServiceImpl implements SkillClientOperationServ
         if (manifest == null) {
             return null;
         }
+        if (StringUtils.isBlank(version)) {
+            String extResolved =
+                runtimeQueryExtension.resolveManifestVersion(manifest, version, label);
+            if (StringUtils.isNotBlank(extResolved)) {
+                return extResolved;
+            }
+        }
         return SkillIndexManifestService.resolveVersion(manifest, version, label);
     }
     
@@ -143,9 +194,8 @@ public class SkillClientOperationServiceImpl implements SkillClientOperationServ
         if (StringUtils.isBlank(resolvedVersion)) {
             return null;
         }
-        AiResourceVersion versionRow =
-            aiResourceVersionPersistService.find(namespaceId, name,
-                Constants.Skills.RESOURCE_TYPE_SKILL, resolvedVersion);
+        AiResourceVersion versionRow = aiResourceVersionPersistService.find(namespaceId, name,
+            Constants.Skills.RESOURCE_TYPE_SKILL, resolvedVersion);
         if (versionRow == null || StringUtils.isBlank(versionRow.getStorage())) {
             return null;
         }
@@ -157,8 +207,8 @@ public class SkillClientOperationServiceImpl implements SkillClientOperationServ
                 : map.get(Constants.Skills.STORAGE_KEY_CONTENT_MD5);
             return md5 instanceof String ? (String) md5 : null;
         } catch (Exception e) {
-            LOGGER.warn("Failed to parse storage JSON for skill {}@{}, ignored",
-                name, resolvedVersion, e);
+            LOGGER.warn("Failed to parse storage JSON for skill {}@{}, ignored", name,
+                resolvedVersion, e);
             return null;
         }
     }

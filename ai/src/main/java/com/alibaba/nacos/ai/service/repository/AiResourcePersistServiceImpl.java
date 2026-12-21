@@ -164,6 +164,25 @@ public class AiResourcePersistServiceImpl implements AiResourcePersistService {
     }
     
     @Override
+    public boolean updateMetaCas(long id, String namespaceId, String name, String type,
+        long expectedMetaVersion, AiResource newValue) {
+        AiResourceMapper mapper = mapperManager.findMapper(dataSourceService.getDataSourceType(),
+            TableConstant.AI_RESOURCE);
+        
+        String sql =
+            "UPDATE ai_resource SET status=?, c_desc=?, biz_tags=?, ext=?, version_info=?, meta_version=meta_version+1, "
+                + "gmt_modified=" + mapper.getFunction("NOW()")
+                + " WHERE id=? AND namespace_id=? AND name=? AND type=? AND meta_version=?";
+        
+        Object[] args = new Object[] {newValue.getStatus(), newValue.getDesc(),
+            newValue.getBizTags(), newValue.getExt(),
+            newValue.getVersionInfo(), id, normalizeNamespaceId(namespaceId), name, type,
+            expectedMetaVersion};
+        int rows = jt.update(sql, args);
+        return rows == 1;
+    }
+    
+    @Override
     public boolean updateSourceCas(String namespaceId, String name, String type,
         long expectedMetaVersion,
         String source) {
