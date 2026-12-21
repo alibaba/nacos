@@ -16,14 +16,20 @@
 
 package com.alibaba.nacos.copilot.connection;
 
+import com.alibaba.nacos.common.utils.StringUtils;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
 /**
- * Default routing: explicit selection, then a deployment connection, then the legacy one.
+ * Default routing: explicit selection, then deployment connections, then the legacy one.
  *
- * <p>The selected connection is only used when it is enabled and passed load-time
- * validation. Otherwise routing continues with the fallback order, so a broken selection
- * never takes Copilot down while another connection can still serve.
+ * <p>A connection can serve a request when it is enabled, its declaration is valid, and it has
+ * a usable credential. Provider resolution and client construction are attempted by the caller
+ * in this order, so a broken connection never hides the next one while no request has been sent.
  *
  * @author nacos
  */
@@ -31,31 +37,55 @@ import org.springframework.stereotype.Component;
 public class DefaultCopilotModelRouter implements CopilotModelRouter {
     
     @Override
-    public CopilotModelConnection route(ConnectionTable table, String selectedConnection) {
+    public List<CopilotModelConnection> candidates(ConnectionTable table,
+        String selectedConnection) {
+        List<CopilotModelConnection> candidates = new ArrayList<>();
         if (table == null) {
-            return null;
+            return candidates;
         }
-        CopilotModelConnection selected = table.get(selectedConnection);
-        if (isSelectable(selected)) {
-            return selected;
-        }
-        CopilotModelConnection deployment = firstSelectable(table, ConnectionSource.DEPLOYMENT);
-        if (deployment != null) {
-            return deployment;
-        }
-        return firstSelectable(table, ConnectionSource.LEGACY);
+        Set<String> added = new LinkedHashSet<>();
+        addRunnable(candidates, added, table.get(selectedConnection));
+        addRunnableSource(candidates, added, table, ConnectionSource.DEPLOYMENT);
+        addRunnableSource(candidates, added, table, ConnectionSource.LEGACY);
+        return candidates;
     }
     
-    private CopilotModelConnection firstSelectable(ConnectionTable table, ConnectionSource source) {
+    /**
+     * Whether a connection can serve a request in the current snapshot.
+     *
+     * <p>This is a call-time condition: a disabled connection, an invalid declaration, or a
+     * missing credential disqualifies it without changing the saved declaration.
+     *
+     * @param connection connection to check
+     * @return true when the connection can be handed to the model resolver
+     */
+    public static boolean isRunnable(CopilotModelConnection connection) {
+        return connection != null && connection.isEnabled() && connection.isConfigValid()
+            && hasUsableCredential(connection);
+    }
+    
+    private static boolean hasUsableCredential(CopilotModelConnection connection) {
+        if (ConnectionSource.LEGACY == connection.getSource()) {
+            return StringUtils.isNotBlank(connection.getApiKey());
+        }
+        // An absent deployment credential may come from the provider environment. A declared
+        // blank one is an explicit clear and must fail instead of restoring an environment value.
+        return connection.getApiKey() == null || StringUtils.isNotBlank(connection.getApiKey());
+    }
+    
+    private void addRunnableSource(List<CopilotModelConnection> candidates, Set<String> added,
+        ConnectionTable table, ConnectionSource source) {
         for (CopilotModelConnection connection : table.getAll()) {
-            if (connection.getSource() == source && isSelectable(connection)) {
-                return connection;
+            if (connection.getSource() == source) {
+                addRunnable(candidates, added, connection);
             }
         }
-        return null;
     }
     
-    private boolean isSelectable(CopilotModelConnection connection) {
-        return connection != null && connection.isEnabled() && connection.isAvailable();
+    private void addRunnable(List<CopilotModelConnection> candidates, Set<String> added,
+        CopilotModelConnection connection) {
+        if (isRunnable(connection) && added.add(connection.getName())) {
+            candidates.add(connection);
+        }
     }
 }

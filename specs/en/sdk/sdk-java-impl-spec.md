@@ -111,6 +111,14 @@ plugin Admin API.
 | Config filter | `IConfigFilter` and `ConfigService#addConfigFilter` | Intercept config publish requests and query responses in a stable order. |
 | Config encryption | `ConfigEncryptionFilter` plus `EncryptionPluginService` | Encrypt `cipher-{algorithm}-` config before publish and decrypt matching config after query when the algorithm plugin is present. |
 
+Config filters execute in ascending `IConfigFilter#getOrder()` order, and filters
+with equal order keep registration order. Filter name identifies chain
+membership: adding a filter whose name is already registered keeps the first
+registered instance in the chain and ignores the new instance.
+`ConfigService#addConfigFilter` still calls `IConfigFilter#init` on the ignored
+duplicate before rejecting it, so initialization side effects are preserved and
+only chain membership is skipped.
+
 Client extensions must not redefine Nacos resource identity or broaden the
 Client SDK capability surface. If an extension needs management access, it
 should use the Maintainer SDK or Admin API rather than adding high-privilege
@@ -154,7 +162,7 @@ deployment-side identity verifier accepts their identity material.
 | Listen | `addListener`, `removeListener` | Add or remove a listener. Callback should prefer the executor supplied by the listener. |
 | Publish | `publishConfig`, `publishConfigCas` | Compatibility write surface for creating or updating config. CAS publish must compare the previous md5. |
 | Delete | `removeConfig` | Compatibility write surface for deleting config. Existing user docs define deleting a missing config as success. |
-| Filter | `addConfigFilter` | Add a client-side config filter. |
+| Filter | `addConfigFilter` | Add a client-side config filter. First registration wins by filter name; a later registration with the same name is initialized but not added. |
 | Fuzzy watch | `fuzzyWatch`, `fuzzyWatchWithGroupKeys`, `cancelFuzzyWatch` | Watch config keys by group or dataId pattern and receive key change events. |
 | Status and lifecycle | `getServerStatus`, `shutDown` | Query status and release resources. |
 
@@ -422,6 +430,29 @@ signatures and the shared HTTP client's response handling remain unchanged.
 This is a target contract. Review new public signatures and update SDK ITs,
 scenarios, and coverage registry before completing a public API addition.
 
+The native CAS formal-publish bridge adds this `@Since("3.3.0")`
+eleven-argument full-metadata overload; the existing nine- and ten-argument
+methods remain ordinary create-or-update publish without CAS:
+
+```java
+boolean publishConfig(String dataId, String groupName, String namespaceId,
+    String content, String appName, String srcUser, String configTags, String desc,
+    String type, String changeMessage, String casMd5)
+    throws NacosException;
+```
+
+The official implementation forwards a nonblank `casMd5` through the existing
+HTTP header using its existing publish implementation. It does not query before
+writing. Without CAS, publish retains ordinary create-or-update semantics.
+Independent-console forwarding selects this overload only for nonblank CAS,
+preserving full metadata and optional `changeMessage`; ordinary publish keeps
+its existing overload path. Beta continues using its existing method and request
+shape. The interface's compatibility default delegates calls without CAS to the
+existing message overload, but rejects unsupported CAS calls with
+`SERVER_NOT_IMPLEMENTED` rather than silently dropping the condition. CAS errors
+keep the existing `RESOURCE_CONFLICT` detail code and exception mapping. Shared
+HTTP response handling is unchanged.
+
 ### 7.3 NamingMaintainerService
 
 `NamingMaintainerService` includes:
@@ -448,6 +479,13 @@ maintenance belong to the Maintainer SDK.
 - `skill()` for Skill management;
 - `agentSpec()` for AgentSpec management;
 - `pipeline()` for Pipeline management.
+
+The Java Maintainer SDK sends Skill `createDraft` and `updateDraft` requests
+with a non-blank `skillCard` as `multipart/form-data`. All draft parameters
+are UTF-8 text parts in the request body. The SDK selects the encoding
+internally for both direct callers and remote Console. A missing or blank
+card keeps the existing URL encoding, including version-only forks.
+ZIP uploads and other operations keep their existing encoding.
 
 The Agent management delegate is `agent()`, which returns
 `AgentMaintainerService` and maps one-to-one to the Agent Admin HTTP API. Its

@@ -316,7 +316,7 @@ public class EmbeddedConfigInfoGrayPersistServiceImplTest {
                 grayName, grayRule, srcIp, srcUser);
         //verify update to be invoked
         embeddedStorageContextHolderMockedStatic.verify(
-            () -> EmbeddedStorageContextHolder.addSqlContext(anyString(), eq(content),
+            () -> EmbeddedStorageContextHolder.addSqlContext(eq(true), anyString(), eq(content),
                 eq(MD5Utils.md5Hex(content, Constants.PERSIST_ENCODE)), eq(srcIp), eq(srcUser),
                 eq(appName),
                 eq(grayRule), eq(dataId), eq(group), eq(tenant), eq(grayName),

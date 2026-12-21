@@ -79,6 +79,19 @@ public abstract class OpenApiBaseITCase {
     protected static final String EXPECTED_ANONYMOUS_AI_CONFIG_SOURCE =
             System.getProperty("nacos.test.auth.anonymous-ai.source", "DEFAULT");
 
+    /**
+     * The system properties that tell a test that a plugin is missing from the server under test. A plugin counts
+     * as present unless its property is {@code false}, so a run without any of them exercises every scenario.
+     * A test that needs the plugin uses {@code @DisabledIfSystemProperty(named = ..., matches = "false")}. Only a
+     * workflow that tests a server without the plugin sets the property, such as the Native Image workflow, whose
+     * distribution selects neither the AI importer plugin nor the LDAP and OIDC auth plugins.
+     */
+    protected static final String AI_IMPORTER_PLUGIN_PROPERTY = "nacos.test.plugin.ai-importer.enabled";
+
+    protected static final String LDAP_AUTH_PLUGIN_PROPERTY = "nacos.test.plugin.ldap-auth.enabled";
+
+    protected static final String OIDC_AUTH_PLUGIN_PROPERTY = "nacos.test.plugin.oidc-auth.enabled";
+
     private static final String AUTH_USER_PATH = nacosPath("/v3/auth/user/login");
     
     protected CloseableHttpClient httpClient;

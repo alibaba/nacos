@@ -121,6 +121,10 @@ export const promptApi = {
   updateBizTags: (data: PromptBizTagsUpdateData): ApiResult<boolean> =>
     client.put(`${BASE}/biz-tags`, toFormParams(data), { headers: FORM_HEADERS }) as ApiResult<boolean>,
 
+  /** Update visibility scope */
+  updateScope: (data: { promptKey: string; scope: string; namespaceId?: string }): ApiResult<boolean> =>
+    client.put(`${BASE}/scope`, toFormParams(data), { headers: FORM_HEADERS }) as ApiResult<boolean>,
+
   // ===== Delete =====
 
   /** Delete prompt */

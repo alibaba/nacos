@@ -291,6 +291,18 @@ public interface PromptMaintainerService {
     @Since("3.2.1")
     void updateBizTags(String namespaceId, String promptKey, String bizTags) throws NacosException;
     
+    /**
+     * Update prompt visibility scope.
+     *
+     * @param namespaceId namespace ID
+     * @param promptKey   prompt key
+     * @param scope       new visibility scope, such as PUBLIC or PRIVATE
+     * @return {@code true} if the scope was updated
+     * @throws NacosException if the prompt is not found or the caller has no write permission
+     */
+    @Since("3.3.2")
+    boolean updateScope(String namespaceId, String promptKey, String scope) throws NacosException;
+    
     // ========== Legacy compatibility APIs (deprecated) ==========
     
     /**

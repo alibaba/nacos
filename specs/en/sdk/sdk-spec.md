@@ -98,6 +98,15 @@ their mappings. Add no application `ConfigService` method in this phase. Review
 SDK signatures and transport entry points with the interface design; public
 contract changes must update the appropriate SDK ITs and scenario documentation.
 
+Formal Config management publish may carry native `casMd5` alongside full
+metadata and `changeMessage` through an eleven-argument overload whose final
+parameters are `type`, `changeMessage`, and `casMd5`. The Maintainer facade must
+preserve CAS without substituting sentinel md5 values or reading before writing.
+Existing overloads remain ordinary create-or-update publish without CAS, Beta is
+unchanged, and unsupported implementations must reject CAS requests instead of
+dropping the condition. CAS conflicts retain their existing typed error mapping;
+see the [Java SDK Implementation Spec](./sdk-java-impl-spec.md#72-configmaintainerservice).
+
 ## 4. Agent And RAD Target Contract
 
 This section defines the target SDK contract for Agent management and

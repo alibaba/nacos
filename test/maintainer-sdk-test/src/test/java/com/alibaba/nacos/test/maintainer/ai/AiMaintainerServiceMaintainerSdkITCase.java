@@ -255,6 +255,15 @@ class AiMaintainerServiceMaintainerSdkITCase extends MaintainerSdkBaseITCase {
         assertEquals("Maintainer SDK IT prompt template updated", draftDetail.getTemplate());
         
         maintainerService.prompt().forcePublish(NAMESPACE_ID, promptKey, VERSION, true);
+        assertTrue(maintainerService.prompt().updateScope(NAMESPACE_ID, promptKey, "PUBLIC"));
+        assertEquals("PUBLIC", maintainerService.prompt()
+                .getPromptGovernanceDetail(NAMESPACE_ID, promptKey).getScope());
+        assertContainsPageItem(maintainerService.prompt().listPrompts(NAMESPACE_ID, promptKey,
+                "accurate", null, 1, 10),
+                each -> "PUBLIC".equals(each.getScope()));
+        assertTrue(maintainerService.prompt().updateScope(NAMESPACE_ID, promptKey, "PRIVATE"));
+        assertEquals("PRIVATE", maintainerService.prompt()
+                .getPromptGovernanceDetail(NAMESPACE_ID, promptKey).getScope());
         maintainerService.prompt().updateLabels(NAMESPACE_ID, promptKey,
                 "{\"latest\":\"" + VERSION + "\",\"stable\":\"" + VERSION + "\"}");
         maintainerService.prompt().updateDescription(NAMESPACE_ID, promptKey,
@@ -279,6 +288,28 @@ class AiMaintainerServiceMaintainerSdkITCase extends MaintainerSdkBaseITCase {
                         promptKey));
     }
     
+    @Test
+    void shouldRoundTripMultipartSkillDraft() throws Exception {
+        AiMaintainerService maintainer = createAiMaintainerService();
+        String name = randomMaintainerName("multipart-skill");
+        Skill skill = buildSkill(name, "Multipart draft", VERSION);
+        // 900 KB of UTF-8 text would exceed the 2 MiB form limit after percent-encoding.
+        String original = skill.getSkillMd() + "中".repeat(300_000) + " + & % =\n";
+        skill.setSkillMd(original);
+        assertEquals(VERSION, maintainer.skill().createDraft(NAMESPACE_ID, name, null,
+                VERSION, JacksonUtils.toJson(skill), "创建 + &"));
+        addCleanup(() -> maintainer.skill().deleteSkill(NAMESPACE_ID, name));
+        assertEquals(original, maintainer.skill().getSkillVersionDetail(NAMESPACE_ID, name,
+                VERSION).getSkillMd());
+
+        String updated = original + "更新草稿\n";
+        skill.setSkillMd(updated);
+        assertTrue(maintainer.skill().updateDraft(NAMESPACE_ID, JacksonUtils.toJson(skill),
+                false, "编辑 %"));
+        assertEquals(updated, maintainer.skill().getSkillVersionDetail(NAMESPACE_ID, name,
+                VERSION).getSkillMd());
+    }
+
     @Test
     void shouldManageSkillAndAgentSpecLifecycle() throws Exception {
         AiMaintainerService maintainerService = createAiMaintainerService();

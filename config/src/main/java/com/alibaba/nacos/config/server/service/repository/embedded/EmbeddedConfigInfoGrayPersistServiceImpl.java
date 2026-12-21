@@ -368,20 +368,20 @@ public class EmbeddedConfigInfoGrayPersistServiceImpl implements ConfigInfoGrayP
             
             EmbeddedStorageContextUtils.onModifyConfigGrayInfo(configInfo, grayNameTmp, grayRuleTmp,
                 srcIp, time);
-            EmbeddedStorageContextHolder.addSqlContext(mapperResult.getSql(),
+            EmbeddedStorageContextHolder.addSqlContext(true, mapperResult.getSql(),
                 mapperResult.getParamList().toArray());
             
+            Timestamp now = new Timestamp(System.currentTimeMillis());
+            historyConfigInfoPersistService.insertConfigHistoryAtomic(
+                oldConfigAllInfo4Gray.getId(),
+                oldConfigAllInfo4Gray, srcIp, srcUser, now, "U", Constants.GRAY,
+                grayNameTmp,
+                ConfigExtInfoUtil.getExtInfoFromGrayInfo(
+                    oldConfigAllInfo4Gray.getGrayName(),
+                    oldConfigAllInfo4Gray.getGrayRule(),
+                    oldConfigAllInfo4Gray.getSrcUser()));
             Boolean success = databaseOperate.blockUpdate();
             if (success) {
-                Timestamp now = new Timestamp(System.currentTimeMillis());
-                historyConfigInfoPersistService.insertConfigHistoryAtomic(
-                    oldConfigAllInfo4Gray.getId(),
-                    oldConfigAllInfo4Gray, srcIp, srcUser, now, "U", Constants.GRAY,
-                    grayNameTmp,
-                    ConfigExtInfoUtil.getExtInfoFromGrayInfo(
-                        oldConfigAllInfo4Gray.getGrayName(),
-                        oldConfigAllInfo4Gray.getGrayRule(),
-                        oldConfigAllInfo4Gray.getSrcUser()));
                 return getGrayOperateResult(configInfo.getDataId(), configInfo.getGroup(),
                     tenantTmp, grayNameTmp);
             } else {

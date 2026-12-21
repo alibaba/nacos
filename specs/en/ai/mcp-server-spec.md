@@ -272,12 +272,18 @@ The public endpoint model and current resolution algorithm remain unchanged:
 6. Client API endpoint registration continues using the current
    version-scoped Runtime Service, cluster, and instance metadata.
 7. `subscribeMcpServer` continues polling the complete MCP query projection
-   rather than subscribing directly to the underlying Naming Service.
+   rather than subscribing directly to the underlying Naming Service. Polling
+   runs while the MCP name and version selector have active listeners,
+   including when a resubscription uses cached detail as its initial result.
 
 A Direct persistent Service is current MCP data and an external-consumer
 contract, not a downgrade projection. Offline removes a Version from the
 serving Manifest but retains its content and Direct Service so it can be
 brought online again.
+
+When the Java SDK dispatches a changed MCP snapshot, it logs a runtime exception
+from an individual listener invocation and continues delivering the same snapshot
+to the remaining listeners on that subscription.
 
 Known gateway integrations, including Higress and Istio-based gateways, may
 read this serving plane without calling an MCP-specific query API. Their

@@ -23,6 +23,10 @@ the affected operations, parser/Controller fields, defaults, binding boundaries,
 clone source READ / target WRITE checks, and compatibility scope. These scenarios
 strengthen existing surface rows; classifications and coverage totals are unchanged.
 
+`ConfigConsoleApiOpenApiITCase` verifies that namespace list and detail count
+only configurations in the exact namespace after publication and deletion,
+including when two namespace IDs differ only by an underscore and a hyphen.
+
 This registry records which Nacos HTTP APIs are covered by
 `test/openapi-test` integration tests and where to find the scenario matrix for
 each API surface. It is meant for maintainers and agents to quickly locate
@@ -133,7 +137,7 @@ liveness probe available, and verifies that requests to the independent ARD
 port cannot inherit a Nacos authorization header. The guard complements rather
 than replaces the functional scenario rows. The live
 [authorization operation registry](AUTHORIZATION_OPERATION_COVERAGE.md) maps all
-395 production `@Secured` methods in 57 Controllers to direct tests or reviewed
+397 production `@Secured` methods in 57 Controllers to direct tests or reviewed
 parser/resource-equivalence groups and is checked against source by
 `ModuleAuthorizationITCase`.
 
@@ -191,7 +195,12 @@ verifies definitions, legacy aliases, effect modes, effective values, source
 metadata, API-side secret masking, plugin-type execution/criticality metadata,
 critical disable rejection, exclusive restart-only selection, and OIDC restart-only update
 rejection. It also verifies local-only runtime mutation and empty-map source
-clear through refreshed detail metadata.
+clear through refreshed detail metadata. The LDAP and OIDC scenarios and the
+exclusive restart-only selection need an auth plugin besides `auth:nacos`; they are
+disabled when `nacos.test.plugin.ldap-auth.enabled` or
+`nacos.test.plugin.oidc-auth.enabled` is `false`, for a server that does not carry the
+plugin, such as the Native Image distribution (see
+[plugin-dependent scenarios](../../specs/en/testing/api-integration-test-spec.md#52-plugin-dependent-scenarios)).
 The plugin Console row remains `Partial`: availability checks verify true node values and
 list-count consistency for an enabled plugin, both required parameters, and unknown-plugin
 errors. Standalone IT cannot exercise remote-member fan-out. Core regression tests verify
@@ -213,20 +222,29 @@ mapping and cache branches.
 
 Config scenario rows cover the current 3.3 Config model. Blank or omitted
 namespace inputs are expected to use `public`, and beta/tag gray behavior is
-verified through the current gray model. Config publish scenarios preserve dots
-inside names while rejecting exact `.` and `..` identity segments, and gray
-validation rejects directory control names and over-length `grayName` (beyond the
-`128` column width) while accepting ASCII column-width names and 85-character
-Chinese names. Rawdisk platform-specific gray cases use the explicit external
-server OS property `nacos.test.config.server.os` (`linux`, `windows`, or `mac`):
-Linux covers 256 UTF-8 byte rejection; Windows covers 255/256 encoded filename
-units; Windows/macOS cover 128 Chinese characters. Linux/Windows rejection cases
-also require `nacos.test.config.server.backend=rawdisk` matching the external
-server backend; RocksDB is not subject to the filename budget. Platform cases
-are skipped when their required server properties are absent. API checks cover persistence/query and controlled
-errors, while config unit tests cover actual disk round trips; they do not prove
-cross-OS migration or all-filesystem writability. Batch delete and export-by-id scenarios
-verify that storage IDs remain scoped by the requested namespace, and clone
+verified through the current gray model. The existing Config Admin publish row
+retains ordinary create-or-update publish and matching/stale `casMd5` header
+scenarios. Stale CAS retains existing HTTP 500 / `RESOURCE_CONFLICT` without
+changing stored content or metadata.
+See the [publish-mode matrix](ADMIN_API_TEST_SCENARIOS.md#config-admin-publish-modes-15906).
+On 2026-12-03, the narrowed Config Admin class passed 9/9 against an isolated
+auth-disabled standalone server. The eleven-argument SDK bridge passed its
+15-case Config class with each of the default and Jackson 3 adapters. No
+API-surface classification or coverage total changes.
+Config publish scenarios preserve dots inside names while rejecting exact `.`
+and `..` identity segments, and gray validation rejects directory control names
+and over-length `grayName` (beyond the `128` column width) while accepting ASCII
+column-width names and 85-character Chinese names. Rawdisk platform-specific gray
+cases use the explicit external server OS property `nacos.test.config.server.os`
+(`linux`, `windows`, or `mac`): Linux covers 256 UTF-8 byte rejection; Windows
+covers 255/256 encoded filename units; Windows/macOS cover 128 Chinese characters.
+Linux/Windows rejection cases also require `nacos.test.config.server.backend=rawdisk`
+matching the external server backend; RocksDB is not subject to the filename
+budget. Platform cases are skipped when their required server properties are
+absent. API checks cover persistence/query and controlled errors, while config
+unit tests cover actual disk round trips; they do not prove cross-OS migration
+or all-filesystem writability. Batch delete and export-by-id scenarios verify
+that storage IDs remain scoped by the requested namespace, and clone
 scenarios verify that storage IDs are resolved only within the requested source
 namespace before writing to the target namespace. Config, history, and capacity
 responses also verify that storage IDs remain JSON strings. Removed pre-3.0 compatibility
@@ -259,6 +277,15 @@ covered by service tests because the standalone suite does not install a
 deterministic publish pipeline that can create those states. Service tests also
 verify that a terminal result marked `historical=true` remains an idempotent
 `reviewing` submit because it belongs to a previous review cycle.
+
+Skill, Prompt, and AgentSpec Admin and Console scenarios also assert that
+version-level `/online` and `/offline` reject `draft` versions with HTTP 400
+and `PARAMETER_VALIDATE_ERROR` without mutating version status. Rejecting
+`reviewing` and `reviewed` versions, rejecting null/unknown statuses, and
+verifying that rejected Skill toggles do not write `SkillIndexManifest` remain
+covered by focused service tests (`AiResourceManagerTest` and
+`SkillOperationServiceImplTest`) because the standalone suite does not install a
+deterministic publish pipeline to seed those intermediate states.
 
 AI Agent, AgentSpec, Prompt, and Skill deletion success and post-delete absence
 remain covered by the existing Admin and Console rows. Storage-provider failure,
@@ -323,7 +350,10 @@ by `McpConsoleApiOpenApiITCase` through Nacos 3.3.x. Their default HTTP 410 and
 `API_DEPRECATED` responses use the shared
 `nacos.core.api.compatibility.enabled` gate. They are planned for removal in
 Nacos 3.4.0; the managed `/v3/console/ai/import/*` flow is covered separately by
-`AiResourceImportConsoleApiOpenApiITCase`.
+`AiResourceImportConsoleApiOpenApiITCase`. That class and its Admin counterpart run their
+form-validation and unknown-source scenarios on every server. The scenarios that need the
+default importer plugins are disabled when `nacos.test.plugin.ai-importer.enabled` is
+`false`, for a server that does not carry the plugin, such as the Native Image distribution.
 
 MCP lifecycle Version summaries and exact details now expose optional
 `publishPipelineInfo`. Admin and Console standalone scenarios cover the
@@ -408,6 +438,58 @@ tags, exact-any capabilities, and MCP protocol filtering. Validation coverage
 includes unknown types, malformed cursors, query/limit bounds, numbered-page
 bounds, default namespace, and successful empty results.
 
+## Copilot Step4 configuration contract (#16061)
+
+The existing `CopilotConsoleApiOpenApiITCase` row remains `Partial`; no HTTP
+surface or coverage percentage is added. The external-client cases now assert
+patch-only stored JSON (no deployment/default backfill), preservation of seeded
+`null` clears across unrelated saves, Automatic's persisted clear declaration,
+masked-key/connection metadata, sequential updates and credential clear retention,
+selection validation without a write, and HTTP 503 for invalid stored JSON on
+reads and saves without exposing credential details or changing content.
+Fixtures use the generic Config API and restore the prior document through the
+existing cleanup/session helpers;
+no LLM generation is invoked.
+
+The 2026-12-02 canonical-ID update adds GET normalization of a raw stored
+`Prod_Qwen` selection without rewriting it on read or unrelated save,
+retained malformed stored selections with their provenance for diagnostics,
+and HTTP 400/no-write coverage for malformed connection IDs. On 2026-12-03,
+all 12 Copilot cases passed against a freshly rebuilt isolated standalone server
+with the narrowed persistence contract, including these three cases and the
+nine existing regression cases. The
+malformed stored-selection fixture activates the raw document through the existing
+save API before asserting runtime provenance. This run used disabled auth and no
+real provider credentials; no LLM generation or auth-on execution is claimed.
+Pure environment declaration, file/environment deduplication and cross-spelling
+routing with a second valid connection are covered by directed unit fixtures,
+not the default standalone profile. Canonical IDs are exposed by the API and
+persisted for submitted selections; the UI uses those IDs without its own
+normalization.
+
+On 2026-12-03, this narrowed revision passed 9 Config Admin and 12 Copilot HTTP
+cases plus 15 Config SDK cases with each of the default and Jackson 3 adapters,
+all without skips. The 480-case focused unit run and compilation,
+RAT/Checkstyle/SpotBugs/Spotless gates also passed. The isolated fixture used
+disabled auth and no real provider credentials; auth-on execution is not claimed.
+Remote existing-document CAS conflicts must re-read/re-apply patches. First
+publish is ordinary create-or-update, with no concurrent-first-publish
+non-overwrite guarantee. Independent-console CAS, deployment > stored > environment precedence
+and highest-source clears, deletion/restart behavior, per-node refresh, and
+injected read/persist/activation failures still need separately controlled
+environments; see the [Copilot Step4 matrix](CONSOLE_API_TEST_SCENARIOS.md#copilot-step4-configuration-matrix).
+The rare post-persist local read failure remains explicitly deferred, with no
+compensation/state protocol.
+
+The follow-up review adds fixed, non-sensitive activation-failure reason categories,
+current-snapshot `copilot_enabled` state, and a Console ConfigProxy reader shared
+by API and runtime refreshes. Controller fault injection, real-manager module-state
+tests and Console-only/merged context fixtures cover these boundaries; live remote,
+auth-on and hot-refresh HTTP scenarios are not claimed. Focused UI tests and a local
+browser fixture cover mask-edit rejection, replacement/clear, and preserving a saved
+selection when its effective source is NONE. The browser uses the real settings
+component with a controlled API adapter, not a full backend E2E deployment.
+
 ## Coverage Documents
 
 | API surface | Scenario document | Test package |
@@ -469,17 +551,23 @@ run in both merged and independent Console deployments; independent mode additio
 that the Console-to-Server Maintainer call uses the configured server identity for the internal
 delegation instead of applying the target Admin API's unrelated resource permission.
 
-Agent/MCP visibility coverage: the existing Agent Admin, Agent Console and MCP rows include independent scope updates and default PUBLIC creation. `AiResourceVisibilityOpenApiITCase` strengthens those rows with auth-enabled non-owner READ/WRITE and explicit grant/revoke tests; it does not add a new counted API surface. Default creation tests do not grant explicit visibility to their readers. Auth-disabled runs cannot validate isolation. Existing unrelated coverage gaps remain unchanged.
+Agent/MCP/Prompt visibility coverage: the existing Agent Admin, Agent Console, MCP and Prompt
+rows include independent scope updates. `AiResourceVisibilityOpenApiITCase` strengthens those
+rows with auth-enabled non-owner READ/WRITE, explicit grant/revoke, denied scope updates that
+leave the stored scope unchanged, and runtime reads; it does not add a new counted API surface.
+Default creation tests do not grant explicit visibility to their readers. Auth-disabled runs
+cannot validate isolation. Existing unrelated coverage gaps remain unchanged.
 
 `AiVisibilityAccountMatrixOpenApiITCase` adds a cross-cutting
 [account/scope matrix](AI_VISIBILITY_ACCOUNT_MATRIX.md) over the existing five AI resource
 surfaces. This diagnostic suite requires `nacos.test.visibility.matrix.enabled=true` and is
 not counted as passing coverage when disabled in ordinary CI. It separates ordinary API
 permission from explicit visibility grants and records
-anonymous-disabled/enabled outcomes for detail, list/count/pages, search, labels and deletion.
-PUBLIC Prompt fixtures are blocked by the current HTTP contract. Failed scenarios remain
-failures, and unexecuted lifecycle or Console combinations are not marked covered. Existing
-surface counts, classifications and strict/effective coverage totals remain unchanged.
+anonymous-disabled/enabled outcomes for detail, list/count/pages, search, labels, scope
+transitions and deletion. PUBLIC Prompt fixtures use the Prompt scope API and are no longer
+blocked. Failed scenarios remain failures, and unexecuted lifecycle or Console combinations
+are not marked covered. Existing surface counts, classifications and strict/effective coverage
+totals remain unchanged.
 
 The [2026-10-28 execution](AI_VISIBILITY_ACCOUNT_MATRIX_RESULTS.md) recorded 59 passing,
 4 failing and 7 blocked account combinations. PRIVATE MCP Client Search failed for four
@@ -487,9 +575,10 @@ authorized identities; Agent draft creation returned intermittent 500 responses 
 successful focused reruns. These findings are retained rather than counted as passing coverage.
 An explicitly authorized offline Derby fixture experiment then passed all seven PUBLIC Prompt
 combinations and 43 checks, bringing the combined matrix to 66 passing and four failing rows.
-This manual fixture coverage does not remove the ordinary IT's PUBLIC Prompt preparation gap.
-Its administrator grant-revocation cleanup returned 403; isolated leftover grants/roles were
-removed and verified separately, with the cleanup exception retained in the execution report.
+That fixture experiment has been superseded by the Prompt scope HTTP API; the matrix now
+prepares PUBLIC Prompt through the supported contract. Its administrator grant-revocation
+cleanup returned 403; isolated leftover grants/roles were removed and verified separately,
+with the cleanup exception retained in the execution report.
 
 Skill frontmatter (#15345) is covered on Admin and Console lists through draft
 creation/update, draft deletion, publish and version online/offline transitions.
@@ -835,6 +924,11 @@ parameter-validation error, blank-message normalization, and Beta bypass.
 Database-specific transaction fault injection, rolling-version deployments,
 independent-console deployment, and interactive UI behavior remain deployment
 validation scenarios; test definitions do not imply those environments were run.
+
+`ConfigHistoryAdminApiOpenApiITCase#testGrayCasRecordsPreviousVersionAndRejectsStaleMd5`
+covers gray Admin API CAS on a standalone server. It verifies the previous
+content and MD5 in history after a matching update, and the existing conflict
+response with unchanged content and history after a stale update.
 
 `ConfigHistoryAdminApiOpenApiITCase#testGrayPublishDoesNotRecordOperationMessage`
 checks that out-of-scope gray publishes omit the message. The Admin case also

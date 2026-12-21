@@ -213,6 +213,37 @@ public interface ConfigMaintainerService
     }
     
     /**
+     * Publish a formal configuration with metadata, an optional message, and existing CAS semantics.
+     *
+     * @param dataId configuration data ID
+     * @param groupName configuration group
+     * @param namespaceId namespace ID
+     * @param content configuration content
+     * @param appName application name
+     * @param srcUser source user
+     * @param configTags configuration tags
+     * @param desc configuration description
+     * @param type configuration type
+     * @param changeMessage optional operation message, at most 512 Unicode code points
+     * @param casMd5 optional previous md5 for CAS; blank delegates to the existing publish method
+     * @return whether the publish succeeded
+     * @throws NacosException if publishing fails; the default implementation rejects nonblank CAS
+     *     with SERVER_NOT_IMPLEMENTED
+     */
+    @Since("3.3.0")
+    default boolean publishConfig(String dataId, String groupName, String namespaceId,
+        String content, String appName, String srcUser, String configTags, String desc,
+        String type, String changeMessage, String casMd5)
+        throws NacosException {
+        if (StringUtils.isNotBlank(casMd5)) {
+            throw new NacosException(NacosException.SERVER_NOT_IMPLEMENTED,
+                "This maintainer implementation does not support CAS publish");
+        }
+        return publishConfig(dataId, groupName, namespaceId, content, appName, srcUser,
+            configTags, desc, type, changeMessage);
+    }
+    
+    /**
      * Update config metadata boolean.
      *
      * @param dataId      the data id

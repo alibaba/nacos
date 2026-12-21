@@ -142,6 +142,20 @@ Parser、匿名行为、multipart/raw request 和安全回归路径必须有 ope
 HTTP 功能、Auth API 和 URI 安全场景统一归属 `test/openapi-test`。迁移期间可以保留独立 auth-only
 Maven 模块或工作流，但它不属于最终标准测试拓扑。
 
+### 5.2 依赖插件的场景
+
+被测服务端不一定携带所有默认插件。Native Image 发行包既不选择 AI 导入器插件，也不选择 LDAP 和 OIDC
+鉴权插件。需要这类插件的场景由能力属性 `nacos.test.plugin.<plugin>.enabled` 保护：
+
+- 只有属性值为 `false` 才表示插件缺失。未设置该属性的运行，例如 JVM 集成测试工作流或在 IDE 中运行，会执行该场景。
+  属性在 `test/openapi-test` 的 pom 中以默认值 `true` 声明，并转发给 Failsafe JVM；
+- 保护方式是在需要该插件的类或方法上使用 JUnit `@DisabledIfSystemProperty(named = ..., matches = "false")`。
+  属性名是 `OpenApiBaseITCase` 的常量：`nacos.test.plugin.ai-importer.enabled`、
+  `nacos.test.plugin.ldap-auth.enabled` 和 `nacos.test.plugin.oidc-auth.enabled`；
+- 同时包含需要插件的检查和不需要插件的检查的场景应拆分，使不依赖插件的检查在所有服务端上继续运行；
+- 只有测试不带该插件的服务端的工作流才把属性设为 `false`。保护只用于插件缺失，不是隐藏失败场景的手段，
+  所以工作流不设置其他排除项，其他任何失败都会使工作流失败。
+
 ## 6. API 删除和废弃
 
 删除 API 路由时，必须在同一变更中删除或更新对应 IT 覆盖。如果兼容行为仍然

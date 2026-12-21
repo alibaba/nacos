@@ -25,6 +25,8 @@ import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.auth.annotation.Secured;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.copilot.adapter.StreamResponseCallback;
+import com.alibaba.nacos.copilot.config.CopilotAgentManager;
+import com.alibaba.nacos.copilot.connection.CopilotFailureSummary;
 import com.alibaba.nacos.copilot.constant.CopilotConstants;
 import com.alibaba.nacos.copilot.form.PromptDebugForm;
 import com.alibaba.nacos.copilot.form.PromptOptimizationForm;
@@ -80,15 +82,31 @@ public class ConsoleCopilotController {
     
     private final PromptDebugService promptDebugService;
     
+    private final CopilotAgentManager agentManager;
+    
     @Autowired
     public ConsoleCopilotController(SkillOptimizationService skillOptimizationService,
         SkillGenerationService skillGenerationService,
         PromptOptimizationService promptOptimizationService,
-        PromptDebugService promptDebugService) {
+        PromptDebugService promptDebugService, CopilotAgentManager agentManager) {
         this.skillOptimizationService = skillOptimizationService;
         this.skillGenerationService = skillGenerationService;
         this.promptOptimizationService = promptOptimizationService;
         this.promptDebugService = promptDebugService;
+        this.agentManager = agentManager;
+    }
+    
+    /**
+     * Report a runtime failure with the stage, routed connection and a sanitized reason; the raw
+     * exception message may carry the upstream response body and is never logged or returned.
+     *
+     * @param stage request stage
+     * @param throwable failure
+     */
+    private void reportStreamFailure(String stage, Throwable throwable) {
+        String connection = agentManager.getActiveConnectionName();
+        LOGGER.warn("Copilot request failed at stage [{}] on connection [{}]: {}", stage,
+            connection == null ? "none" : connection, CopilotFailureSummary.describe(throwable));
     }
     
     /**
@@ -217,7 +235,7 @@ public class ConsoleCopilotController {
                             SkillOptimizationResponse errorResponse =
                                 new SkillOptimizationResponse();
                             errorResponse.setDone(true);
-                            errorResponse.setExplanation("流式响应发送失败：" + e.getMessage());
+                            errorResponse.setExplanation("流式响应发送失败");
                             emitter.send(SseEmitter.event().data(JacksonUtils.toJson(errorResponse))
                                 .name("error"));
                             emitter.complete();
@@ -230,12 +248,12 @@ public class ConsoleCopilotController {
                 
                 @Override
                 public void onError(Throwable t) {
-                    LOGGER.error("Error in skill optimization stream", t);
+                    reportStreamFailure("skill optimization", t);
                     try {
                         // Send error response
                         SkillOptimizationResponse errorResponse = new SkillOptimizationResponse();
                         errorResponse.setDone(true);
-                        errorResponse.setExplanation("优化失败：" + t.getMessage());
+                        errorResponse.setExplanation(CopilotFailureSummary.userMessage(t));
                         emitter.send(SseEmitter.event().data(JacksonUtils.toJson(errorResponse))
                             .name("error"));
                         emitter.complete();
@@ -325,7 +343,7 @@ public class ConsoleCopilotController {
                         try {
                             SkillGenerationResponse errorResponse = new SkillGenerationResponse();
                             errorResponse.setDone(true);
-                            errorResponse.setExplanation("流式响应发送失败：" + e.getMessage());
+                            errorResponse.setExplanation("流式响应发送失败");
                             emitter.send(SseEmitter.event().data(JacksonUtils.toJson(errorResponse))
                                 .name("error"));
                             emitter.complete();
@@ -338,12 +356,12 @@ public class ConsoleCopilotController {
                 
                 @Override
                 public void onError(Throwable t) {
-                    LOGGER.error("Error in skill generation stream", t);
+                    reportStreamFailure("skill generation", t);
                     try {
                         // Send error response
                         SkillGenerationResponse errorResponse = new SkillGenerationResponse();
                         errorResponse.setDone(true);
-                        errorResponse.setExplanation("生成失败：" + t.getMessage());
+                        errorResponse.setExplanation(CopilotFailureSummary.userMessage(t));
                         emitter.send(SseEmitter.event().data(JacksonUtils.toJson(errorResponse))
                             .name("error"));
                         emitter.complete();
@@ -434,7 +452,7 @@ public class ConsoleCopilotController {
                             PromptOptimizationResponse errorResponse =
                                 new PromptOptimizationResponse();
                             errorResponse.setDone(true);
-                            errorResponse.setExplanation("流式响应发送失败：" + e.getMessage());
+                            errorResponse.setExplanation("流式响应发送失败");
                             emitter.send(SseEmitter.event().data(JacksonUtils.toJson(errorResponse))
                                 .name("error"));
                             emitter.complete();
@@ -447,12 +465,12 @@ public class ConsoleCopilotController {
                 
                 @Override
                 public void onError(Throwable t) {
-                    LOGGER.error("Error in prompt optimization stream", t);
+                    reportStreamFailure("prompt optimization", t);
                     try {
                         // Send error response
                         PromptOptimizationResponse errorResponse = new PromptOptimizationResponse();
                         errorResponse.setDone(true);
-                        errorResponse.setExplanation("优化失败：" + t.getMessage());
+                        errorResponse.setExplanation(CopilotFailureSummary.userMessage(t));
                         emitter.send(SseEmitter.event().data(JacksonUtils.toJson(errorResponse))
                             .name("error"));
                         emitter.complete();
@@ -552,7 +570,7 @@ public class ConsoleCopilotController {
                 
                 @Override
                 public void onError(Throwable t) {
-                    LOGGER.error("Error in prompt debug stream", t);
+                    reportStreamFailure("prompt debug", t);
                     try {
                         // Send error response
                         PromptDebugResponse errorResponse = new PromptDebugResponse();

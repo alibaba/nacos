@@ -39,6 +39,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.reset;
@@ -88,6 +89,35 @@ class AiChangeNotifierTest {
             () -> changeNotifier.onEvent(new McpServerChangedEvent(mcpServerDetailInfo)));
         assertTrue(invokedMark.get());
         assertTrue(invoker.isInvoked());
+    }
+    
+    @Test
+    void onMcpChangeDeliversToOtherListenerWhenFirstCallbackThrows() {
+        AtomicBoolean failureInjected = new AtomicBoolean();
+        
+        class ChangeListener extends AbstractNacosMcpServerListener {
+            
+            private McpServerDetailInfo delivered;
+            
+            @Override
+            public void onEvent(NacosMcpServerEvent event) {
+                delivered = event.getMcpServerDetailInfo();
+                if (failureInjected.compareAndSet(false, true)) {
+                    throw new IllegalStateException("MCP listener failure");
+                }
+            }
+        }
+        
+        ChangeListener firstListener = new ChangeListener();
+        ChangeListener secondListener = new ChangeListener();
+        changeNotifier.registerListener("test", null, new McpServerListenerInvoker(firstListener));
+        changeNotifier.registerListener("test", null, new McpServerListenerInvoker(secondListener));
+        
+        assertDoesNotThrow(
+            () -> changeNotifier.onEvent(new McpServerChangedEvent(mcpServerDetailInfo)));
+        assertTrue(failureInjected.get());
+        assertSame(mcpServerDetailInfo, firstListener.delivered);
+        assertSame(mcpServerDetailInfo, secondListener.delivered);
     }
     
     @Test

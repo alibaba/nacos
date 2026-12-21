@@ -214,7 +214,11 @@ function normalizeIpv6(host: string, originalUri: string): string {
   }
   let words: number[];
   if (doubleColon >= 0) {
-    const left = parseIpv6Section(host.slice(0, doubleColon), originalUri);
+    const leftRaw = host.slice(0, doubleColon);
+    if (leftRaw.includes('.')) {
+      throw new Error(`Invalid Endpoint URI: ${originalUri}`);
+    }
+    const left = parseIpv6Section(leftRaw, originalUri);
     const right = parseIpv6Section(host.slice(doubleColon + 2), originalUri);
     const zeroCount = 8 - left.length - right.length;
     if (zeroCount < 1) {

@@ -23,6 +23,7 @@ import com.alibaba.nacos.api.config.filter.IConfigResponse;
 import com.alibaba.nacos.api.exception.NacosException;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Properties;
 import java.util.ServiceLoader;
@@ -34,7 +35,7 @@ import java.util.ServiceLoader;
  */
 public class ConfigFilterChainManager implements IConfigFilterChain {
     
-    private final List<IConfigFilter> filters = new ArrayList<>();
+    private volatile List<IConfigFilter> filters = Collections.emptyList();
     
     private final Properties initProperty;
     
@@ -55,24 +56,21 @@ public class ConfigFilterChainManager implements IConfigFilterChain {
     public synchronized ConfigFilterChainManager addFilter(IConfigFilter filter) {
         // init
         filter.init(this.initProperty);
+        // copy-on-write: in-flight doFilter calls keep iterating their own snapshot
+        List<IConfigFilter> newFilters = new ArrayList<>(this.filters);
+        // skip filters with the same name
+        for (IConfigFilter currentValue : newFilters) {
+            if (currentValue.getFilterName().equals(filter.getFilterName())) {
+                return this;
+            }
+        }
         // ordered by order value
         int i = 0;
-        while (i < this.filters.size()) {
-            IConfigFilter currentValue = this.filters.get(i);
-            if (currentValue.getFilterName().equals(filter.getFilterName())) {
-                break;
-            }
-            if (filter.getOrder() >= currentValue.getOrder() && i < this.filters.size()) {
-                i++;
-            } else {
-                this.filters.add(i, filter);
-                break;
-            }
+        while (i < newFilters.size() && filter.getOrder() >= newFilters.get(i).getOrder()) {
+            i++;
         }
-        
-        if (i == this.filters.size()) {
-            this.filters.add(i, filter);
-        }
+        newFilters.add(i, filter);
+        this.filters = Collections.unmodifiableList(newFilters);
         return this;
     }
     

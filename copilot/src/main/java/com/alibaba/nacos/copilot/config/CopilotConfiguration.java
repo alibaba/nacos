@@ -17,7 +17,6 @@
 package com.alibaba.nacos.copilot.config;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnExpression;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
 
@@ -28,16 +27,13 @@ import org.springframework.context.annotation.Configuration;
  * in all deployment modes, including standalone console mode where the default package scan does not cover
  * the copilot package.
  *
- * <p>This configuration is guarded by two conditions:
- * <ul>
- *     <li>{@code nacos.copilot.enabled} must not be {@code false} (default {@code true})</li>
- *     <li>Deployment type must not be {@code server}</li>
- * </ul>
+ * <p>Only the deployment type gates bean registration. {@code nacos.copilot.enabled} is
+ * evaluated at runtime so disabling Copilot keeps the configuration endpoints and connection
+ * table available for management instead of removing the beans.
  *
  * @author nacos
  */
 @Configuration
-@ConditionalOnProperty(name = "nacos.copilot.enabled", havingValue = "true", matchIfMissing = true)
 @ConditionalOnExpression("'${nacos.deployment.type:merged}' != 'server'")
 @ComponentScan(basePackages = "com.alibaba.nacos.copilot")
 public class CopilotConfiguration {

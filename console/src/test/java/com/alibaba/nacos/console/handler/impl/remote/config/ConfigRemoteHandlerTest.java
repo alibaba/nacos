@@ -123,17 +123,63 @@ class ConfigRemoteHandlerTest extends AbstractRemoteHandlerTest {
     }
     
     @Test
-    void publishConfig() throws NacosException {
+    void publishConfigWithBlankCasUsesOrdinaryOverload() throws NacosException {
         ConfigForm configForm = new ConfigForm();
         configForm.setDataId("dataId");
         configForm.setGroup("group");
         configForm.setNamespaceId("namespaceId");
         configForm.setContent("content");
         ConfigRequestInfo configRequestInfo = new ConfigRequestInfo();
+        configRequestInfo.setCasMd5("  ");
         when(configMaintainerService.publishConfig(eq("dataId"), eq("group"), eq("namespaceId"),
             eq("content"), any(),
             any(), any(), any(), any())).thenReturn(true);
         assertTrue(configRemoteHandler.publishConfig(configForm, configRequestInfo));
+        Mockito.verify(configMaintainerService).publishConfig("dataId", "group", "namespaceId",
+            "content", null, null, null, null, null);
+        Mockito.verifyNoMoreInteractions(configMaintainerService);
+    }
+    
+    @Test
+    void publishConfigForwardsCasWithMetadataAndMessage() throws NacosException {
+        ConfigForm form = new ConfigForm();
+        form.setDataId("dataId");
+        form.setGroup("group");
+        form.setNamespaceId("namespaceId");
+        form.setContent("content");
+        form.setAppName("app");
+        form.setSrcUser("user");
+        form.setConfigTags("tags");
+        form.setDesc("description");
+        form.setType("text");
+        form.setChangeMessage("save settings");
+        ConfigRequestInfo info = new ConfigRequestInfo();
+        info.setCasMd5("previous-md5");
+        when(configMaintainerService.publishConfig("dataId", "group", "namespaceId", "content",
+            "app", "user", "tags", "description", "text", "save settings", "previous-md5"))
+            .thenReturn(true);
+        assertTrue(configRemoteHandler.publishConfig(form, info));
+        Mockito.verify(configMaintainerService).publishConfig("dataId", "group", "namespaceId",
+            "content", "app", "user", "tags", "description", "text", "save settings",
+            "previous-md5");
+        Mockito.verifyNoMoreInteractions(configMaintainerService);
+    }
+    
+    @Test
+    void publishConfigForwardsCasWithoutMessage() throws NacosException {
+        ConfigForm form = new ConfigForm();
+        form.setDataId("dataId");
+        form.setGroup("group");
+        form.setNamespaceId("namespaceId");
+        form.setContent("content");
+        ConfigRequestInfo info = new ConfigRequestInfo();
+        info.setCasMd5("previous-md5");
+        when(configMaintainerService.publishConfig("dataId", "group", "namespaceId", "content",
+            null, null, null, null, null, null, "previous-md5")).thenReturn(true);
+        assertTrue(configRemoteHandler.publishConfig(form, info));
+        Mockito.verify(configMaintainerService).publishConfig("dataId", "group", "namespaceId",
+            "content", null, null, null, null, null, null, "previous-md5");
+        Mockito.verifyNoMoreInteractions(configMaintainerService);
     }
     
     @Test
@@ -146,10 +192,14 @@ class ConfigRemoteHandlerTest extends AbstractRemoteHandlerTest {
         configForm.setChangeMessage("x".repeat(513));
         ConfigRequestInfo configRequestInfo = new ConfigRequestInfo();
         configRequestInfo.setBetaIps("127.0.0.1");
+        configRequestInfo.setCasMd5("previous-md5");
         when(configMaintainerService.publishBetaConfig(eq("dataId"), eq("group"), eq("namespaceId"),
             eq("content"),
             any(), any(), any(), any(), any(), eq("127.0.0.1"))).thenReturn(true);
         assertTrue(configRemoteHandler.publishConfig(configForm, configRequestInfo));
+        Mockito.verify(configMaintainerService).publishBetaConfig("dataId", "group", "namespaceId",
+            "content", null, null, null, null, null, "127.0.0.1");
+        Mockito.verifyNoMoreInteractions(configMaintainerService);
     }
     
     @Test
@@ -294,7 +344,12 @@ class ConfigRemoteHandlerTest extends AbstractRemoteHandlerTest {
         form.setChangeMessage("current operation");
         when(configMaintainerService.publishConfig("dataId", "group", "namespaceId", "content",
             null, null, null, null, null, "current operation")).thenReturn(true);
-        assertTrue(configRemoteHandler.publishConfig(form, new ConfigRequestInfo()));
+        ConfigRequestInfo info = new ConfigRequestInfo();
+        info.setCasMd5("  ");
+        assertTrue(configRemoteHandler.publishConfig(form, info));
+        Mockito.verify(configMaintainerService).publishConfig("dataId", "group", "namespaceId",
+            "content", null, null, null, null, null, "current operation");
+        Mockito.verifyNoMoreInteractions(configMaintainerService);
     }
     
     @Test

@@ -79,6 +79,7 @@ import { PipelineStatusDisplay } from '@/pages/skillManagement/components/Pipeli
 import { LabelBindDialog } from '@/components/ai/LabelBindDialog';
 import { AiVersionSelectOption } from '@/components/ai/AiVersionSelectOption';
 import { CreateDraftFromVersionButton } from '@/components/ai/CreateDraftFromVersionButton';
+import { AiResourceStatusControls } from '@/components/ai/AiResourceStatusControls';
 import {
   VersionLifecycleActionBar,
   VersionLifecycleActionDivider,
@@ -155,6 +156,7 @@ export default function PromptDetailPage() {
   // Version history sheet
   const [versionSheetOpen, setVersionSheetOpen] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [scopeToggling, setScopeToggling] = useState(false);
   const [forcePublishConfirmOpen, setForcePublishConfirmOpen] = useState(false);
 
   // Create draft from version dialog
@@ -236,6 +238,21 @@ export default function PromptDetailPage() {
       toast.error(t('prompt.loadFailed'));
     }
   }, [fetchVersionDetail, namespaceId, promptKey, t]);
+
+  const handleToggleScope = async () => {
+    const currentScope = meta?.scope || 'PRIVATE';
+    const newScope = currentScope === 'PUBLIC' ? 'PRIVATE' : 'PUBLIC';
+    setScopeToggling(true);
+    try {
+      await promptApi.updateScope({ promptKey, namespaceId, scope: newScope });
+      toast.success(t('prompt.scopeUpdateSuccess'));
+      await loadGovernance();
+    } catch {
+      toast.error(t('prompt.scopeUpdateFailed'));
+    } finally {
+      setScopeToggling(false);
+    }
+  };
 
   useEffect(() => {
     if (promptKey) {
@@ -766,6 +783,17 @@ export default function PromptDetailPage() {
                   <span className="text-xs text-muted-foreground font-mono bg-muted/60 px-1.5 py-0.5 rounded">v{selectedVersion}</span>
                 )}
               </div>
+              <AiResourceStatusControls
+                showEnabled={false}
+                enabled={true}
+                enabledLabel=""
+                disabledLabel=""
+                publicLabel={t('prompt.scopePublic')}
+                privateLabel={t('prompt.scopePrivate')}
+                scope={meta?.scope || 'PRIVATE'}
+                scopeDisabled={scopeToggling || meta?.writable === false}
+                onScopeChange={handleToggleScope}
+              />
               <div className="flex items-center gap-2">
                 {meta.description ? (
                   <p className="text-sm text-muted-foreground leading-relaxed max-w-2xl">{meta.description}</p>

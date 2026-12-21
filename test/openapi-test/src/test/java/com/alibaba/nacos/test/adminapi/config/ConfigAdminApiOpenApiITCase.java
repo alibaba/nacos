@@ -18,10 +18,13 @@ package com.alibaba.nacos.test.adminapi.config;
 
 import com.alibaba.nacos.api.config.ConfigType;
 import com.alibaba.nacos.api.model.v2.ErrorCode;
+import com.alibaba.nacos.common.http.HttpRestResult;
+import com.alibaba.nacos.common.http.param.Header;
 import com.alibaba.nacos.common.http.param.Query;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -38,8 +41,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *     {@code dataId}, {@code groupName}, and {@code content} are required, embedded dots remain valid in Config names,
  *     directory control segments are rejected, and the legacy {@code group} parameter does not replace
  *     {@code groupName} for the v3 API.</li>
- *     <li>Exception/error handling: absent configs return HTTP 404 with the v3 {@code Result} error envelope, and
- *     invalid namespace values return HTTP 400 instead of leaking HTTP 500.</li>
+ *     <li>Publish modes: ordinary publish creates or updates, and the existing {@code casMd5} header
+ *     rejects stale updates without overwriting content.</li>
+ *     <li>Exception/error handling: absent configs return HTTP 404 with the v3 {@code Result} error envelope,
+ *     and invalid namespace values return HTTP 400 instead of leaking HTTP 500.</li>
  * </ul>
  *
  * @author xiweng.yy
@@ -102,6 +107,60 @@ public class ConfigAdminApiOpenApiITCase extends ConfigAdminApiBaseITCase {
                 ErrorCode.RESOURCE_NOT_FOUND, "Config not exist");
     }
     
+    @Test
+    public void testPublishConfigStillCreatesOrUpdates() throws Exception {
+        String dataId = randomDataId("default-update");
+        String groupName = randomGroupName("default-update");
+        addCleanup(() -> deleteConfigQuietly(dataId, groupName, DEFAULT_NAMESPACE));
+        publishConfig(dataId, groupName, DEFAULT_NAMESPACE, "default-update=initial");
+        String updatedContent = "default-update=updated";
+        Map<String, String> form = Map.of("dataId", dataId, "groupName", groupName,
+                "namespaceId", DEFAULT_NAMESPACE, "content", updatedContent);
+        JsonNode result = postFormOk(ADMIN_CONFIG_PATH, form);
+        assertTrue(result.get("data").asBoolean(), result.toString());
+        JsonNode updatedData = queryConfig(dataId, groupName, DEFAULT_NAMESPACE).get("data");
+        assertConfigDetail(updatedData, dataId, groupName, DEFAULT_NAMESPACE, updatedContent,
+                DEFAULT_TYPE);
+    }
+
+    @Test
+    public void testPublishConfigCasHeaderPreventsStaleOverwrite() throws Exception {
+        String dataId = randomDataId("cas-publish");
+        String groupName = randomGroupName("cas-publish");
+        String initialContent = "cas-publish=initial";
+        addCleanup(() -> deleteConfigQuietly(dataId, groupName, DEFAULT_NAMESPACE));
+        publishConfig(dataId, groupName, DEFAULT_NAMESPACE, initialContent);
+        JsonNode initialData = queryConfig(dataId, groupName, DEFAULT_NAMESPACE).get("data");
+        assertConfigDetail(initialData, dataId, groupName, DEFAULT_NAMESPACE, initialContent,
+                DEFAULT_TYPE);
+        Header header = Header.newInstance().addParam("casMd5", initialData.get("md5").asText());
+        String updatedContent = "cas-publish=updated";
+        Map<String, String> form = new LinkedHashMap<>(Map.of("dataId", dataId,
+                "groupName", groupName, "namespaceId", DEFAULT_NAMESPACE,
+                "content", updatedContent));
+        JsonNode result = postFormOk(ADMIN_CONFIG_PATH, header, form);
+        assertTrue(result.get("data").asBoolean(), result.toString());
+        JsonNode updatedData = queryConfig(dataId, groupName, DEFAULT_NAMESPACE).get("data");
+        assertConfigDetail(updatedData, dataId, groupName, DEFAULT_NAMESPACE, updatedContent,
+                DEFAULT_TYPE);
+
+        form.put("content", "cas-publish=rejected");
+        assertError(postConfigFormRaw(header, form), 500, ErrorCode.RESOURCE_CONFLICT,
+                "Cas publish");
+        JsonNode afterStaleCas = queryConfig(dataId, groupName, DEFAULT_NAMESPACE).get("data");
+        assertEquals(updatedData, afterStaleCas, afterStaleCas.toString());
+    }
+
+    private HttpResponse postConfigFormRaw(Header header, Map<String, String> form)
+            throws Exception {
+        Header requestHeaders = requestHeader(requestUrl(ADMIN_CONFIG_PATH));
+        requestHeaders.addAll(header.getHeader());
+        HttpRestResult<String> result = nacosRestTemplate.postForm(requestUrl(ADMIN_CONFIG_PATH),
+                requestHeaders, form, String.class);
+        String body = null == result.getData() ? result.getMessage() : result.getData();
+        return httpResponse(result.getCode(), body);
+    }
+
     @Test
     public void testPublishConfigRequiredParametersReturnBadRequest() throws Exception {
         String dataId = randomDataId("required");

@@ -164,4 +164,10 @@ public class PromptNoopHandler implements PromptHandler {
         throws NacosException {
         throw notImplemented();
     }
+    
+    @Override
+    public void updateScope(String namespaceId, String promptKey, String scope)
+        throws NacosException {
+        throw notImplemented();
+    }
 }

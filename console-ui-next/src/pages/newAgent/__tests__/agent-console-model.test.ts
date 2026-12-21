@@ -367,6 +367,7 @@ describe('Agent Console editor model', () => {
       'https://agents.example.com/team%5B1%5D/run',
       'https://agents.example.com/run?arr[]=1',
       'https://[::1]:8443/run?arr[]=1',
+      'https://[::ffff:192.0.2.1]:8443/run',
     ]) {
       expect(validateAgUiRunUrl(`  ${validUrl}  `)).toBe(validUrl);
       const callInterface = parseInterface(buildDraftCreateData('public', values({
@@ -374,6 +375,13 @@ describe('Agent Console editor model', () => {
         agUiUrl: validUrl,
       }), true, 'direct'));
       expect(callInterface.nativeDescriptor).toEqual({ url: validUrl });
+      const editors = callInterfacesToProtocolEditors([callInterface]);
+      expect(editors[0].protocolEditorKind).toBe('ag-ui');
+      expect(editors[0].agUiUrl).toBe(validUrl);
+      expect(parseInterface(buildDraftUpdateData('public', values({
+        protocolEditorKind: 'ag-ui',
+        agUiUrl: validUrl,
+      }), editors))).toEqual(callInterface);
     }
   });
 
@@ -390,6 +398,8 @@ describe('Agent Console editor model', () => {
     ['https://agent-.example.com/run', 'Invalid Endpoint URI'],
     ['https://a..b.example.com/run', 'Invalid Endpoint URI'],
     ['https://agents.example.com/team[1]/run', 'Invalid Endpoint URI'],
+    ['https://[192.0.2.1::]/run', 'Invalid Endpoint URI'],
+    ['https://[2001:db8:192.0.2.1::1]/run', 'Invalid Endpoint URI'],
     ['ws://agents.example.com/support/run', 'Invalid AG-UI run URL'],
     ['https://user:pass@agents.example.com/support/run', 'Invalid Endpoint URI'],
     ['https://agents.example.com/support/run#fragment', 'Invalid Endpoint URI'],

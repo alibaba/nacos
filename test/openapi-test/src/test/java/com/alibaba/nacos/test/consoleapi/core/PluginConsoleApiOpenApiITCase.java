@@ -20,6 +20,7 @@ import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.common.http.param.Query;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -42,6 +43,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * </ul>
  * <p>The standalone server covers local availability only. Cross-node payload registration and serialization
  * are covered by core regression tests; multi-node fan-out requires a cluster environment.</p>
+ *
+ * <p>The scenarios that need the LDAP or the OIDC auth plugin are disabled when
+ * {@code nacos.test.plugin.ldap-auth.enabled} or {@code nacos.test.plugin.oidc-auth.enabled} is {@code false}, for
+ * a server that does not carry the plugin, such as the Native Image distribution. The exclusive runtime-switch
+ * scenario needs an auth plugin that is not enabled, which only these two plugins provide.</p>
  *
  * @author xiweng.yy
  */
@@ -135,6 +141,7 @@ public class PluginConsoleApiOpenApiITCase extends CoreConsoleApiBaseITCase {
     }
 
     @Test
+    @DisabledIfSystemProperty(named = LDAP_AUTH_PLUGIN_PROPERTY, matches = "false")
     public void testLdapAuthPluginConfigMetadata() throws Exception {
         JsonNode detail = getJsonOk(CONSOLE_PLUGIN_PATH,
                 Query.newInstance().addParam("pluginType", "auth").addParam("pluginName", "ldap"))
@@ -171,6 +178,7 @@ public class PluginConsoleApiOpenApiITCase extends CoreConsoleApiBaseITCase {
     }
 
     @Test
+    @DisabledIfSystemProperty(named = OIDC_AUTH_PLUGIN_PROPERTY, matches = "false")
     public void testOidcAuthPluginConfigMetadata() throws Exception {
         JsonNode detail = getJsonOk(CONSOLE_PLUGIN_PATH,
                 Query.newInstance().addParam("pluginType", "auth").addParam("pluginName", "oidc"))
@@ -313,19 +321,28 @@ public class PluginConsoleApiOpenApiITCase extends CoreConsoleApiBaseITCase {
     }
 
     @Test
-    public void testCriticalAndExclusiveStateChangesAreRejected() throws Exception {
+    public void testCriticalPluginDisableIsRejected() throws Exception {
         JsonNode authPlugins = getJsonOk(CONSOLE_PLUGIN_LIST_PATH,
                 Query.newInstance().addParam("pluginType", "auth")).get("data");
         JsonNode enabled = findByEnabled(authPlugins, true);
-        JsonNode disabled = findByEnabled(authPlugins, false);
         assertNotNull(enabled, authPlugins.toString());
-        assertNotNull(disabled, authPlugins.toString());
 
         assertError(putRaw(CONSOLE_PLUGIN_PATH + "/status",
                 Query.newInstance().addParam("pluginType", "auth")
                         .addParam("pluginName", enabled.get("pluginName").asText())
                         .addParam("enabled", "false")),
                 400, ErrorCode.PARAMETER_VALIDATE_ERROR, "critical plugin type");
+    }
+
+    @Test
+    @DisabledIfSystemProperty(named = LDAP_AUTH_PLUGIN_PROPERTY, matches = "false")
+    @DisabledIfSystemProperty(named = OIDC_AUTH_PLUGIN_PROPERTY, matches = "false")
+    public void testExclusivePluginEnableIsRejected() throws Exception {
+        JsonNode authPlugins = getJsonOk(CONSOLE_PLUGIN_LIST_PATH,
+                Query.newInstance().addParam("pluginType", "auth")).get("data");
+        JsonNode disabled = findByEnabled(authPlugins, false);
+        assertNotNull(disabled, authPlugins.toString());
+
         assertError(putRaw(CONSOLE_PLUGIN_PATH + "/status",
                 Query.newInstance().addParam("pluginType", "auth")
                         .addParam("pluginName", disabled.get("pluginName").asText())

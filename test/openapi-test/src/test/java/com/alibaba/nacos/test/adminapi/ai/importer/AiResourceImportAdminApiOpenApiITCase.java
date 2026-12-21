@@ -21,6 +21,7 @@ import com.alibaba.nacos.test.adminapi.ai.AiAdminApiBaseITCase;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledIfSystemProperty;
 
 import java.util.Map;
 
@@ -46,6 +47,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *     of HTTP 500.</li>
  * </ul>
  *
+ * <p>The scenarios that need the default importer plugins ({@code mcp-official} and {@code skills-sh}) are
+ * disabled when {@code nacos.test.plugin.ai-importer.enabled} is {@code false}, for a server that does not carry
+ * the plugin, such as the Native Image distribution. The form validation and the unknown-source errors need no
+ * importer and always run.</p>
+ *
  * @author xiweng.yy
  */
 public class AiResourceImportAdminApiOpenApiITCase extends AiAdminApiBaseITCase {
@@ -57,6 +63,7 @@ public class AiResourceImportAdminApiOpenApiITCase extends AiAdminApiBaseITCase 
     private static final String UNKNOWN_SOURCE = "openapi-it-unknown-source";
 
     @Test
+    @DisabledIfSystemProperty(named = AI_IMPORTER_PLUGIN_PROPERTY, matches = "false")
     public void testListSourcesFiltersAndSanitizesSourceInfo() throws Exception {
         JsonNode allSources = getJsonOk(ADMIN_IMPORT_SOURCES_PATH, importSourceQuery(null))
                 .get("data");
@@ -82,7 +89,10 @@ public class AiResourceImportAdminApiOpenApiITCase extends AiAdminApiBaseITCase 
         assertTrue(findImportSource(skillSources, SOURCE_MCP_OFFICIAL).isMissingNode(),
                 skillSources.toString());
         assertEverySourceSupports(skillSources, IMPORT_RESOURCE_TYPE_SKILL);
+    }
 
+    @Test
+    public void testListSourcesOfUnsupportedResourceTypeIsEmpty() throws Exception {
         JsonNode unsupportedSources = getJsonOk(ADMIN_IMPORT_SOURCES_PATH,
                 importSourceQuery("unsupported-resource-type")).get("data");
         assertTrue(unsupportedSources.isArray(), unsupportedSources.toString());
@@ -107,7 +117,11 @@ public class AiResourceImportAdminApiOpenApiITCase extends AiAdminApiBaseITCase 
         unknownSource.put("cursor", "next-page");
         assertError(postRaw(ADMIN_IMPORT_SEARCH_PATH, queryFrom(unknownSource)), 404,
                 ErrorCode.RESOURCE_NOT_FOUND, "plugin not found");
+    }
 
+    @Test
+    @DisabledIfSystemProperty(named = AI_IMPORTER_PLUGIN_PROPERTY, matches = "false")
+    public void testSearchRejectsResourceTypeThatSourceDoesNotSupport() throws Exception {
         assertError(postRaw(ADMIN_IMPORT_SEARCH_PATH,
                 queryFrom(importSearchForm(IMPORT_RESOURCE_TYPE_SKILL, SOURCE_MCP_OFFICIAL,
                         "skill", 1, importOptionsJson()))), 400,
@@ -143,6 +157,13 @@ public class AiResourceImportAdminApiOpenApiITCase extends AiAdminApiBaseITCase 
                 queryFrom(importValidateForm(IMPORT_RESOURCE_TYPE_SKILL, UNKNOWN_SOURCE,
                         selectedItems, importOptionsJson(), true))), 404,
                 ErrorCode.RESOURCE_NOT_FOUND, "plugin not found");
+    }
+
+    @Test
+    @DisabledIfSystemProperty(named = AI_IMPORTER_PLUGIN_PROPERTY, matches = "false")
+    public void testValidateRejectsResourceTypeThatSourceDoesNotSupport() throws Exception {
+        String selectedItems = importSelectedItemsJson("external-skill", "openapi-skill",
+                "1.0.0");
         assertError(postRaw(ADMIN_IMPORT_VALIDATE_PATH,
                 queryFrom(importValidateForm(IMPORT_RESOURCE_TYPE_MCP, SOURCE_SKILLS_SH,
                         selectedItems, importOptionsJson(), false))), 400,
@@ -177,6 +198,12 @@ public class AiResourceImportAdminApiOpenApiITCase extends AiAdminApiBaseITCase 
                 queryFrom(importExecuteForm(IMPORT_RESOURCE_TYPE_MCP, UNKNOWN_SOURCE,
                         selectedItems, importOptionsJson(), true, false))), 404,
                 ErrorCode.RESOURCE_NOT_FOUND, "plugin not found");
+    }
+
+    @Test
+    @DisabledIfSystemProperty(named = AI_IMPORTER_PLUGIN_PROPERTY, matches = "false")
+    public void testExecuteRejectsResourceTypeThatSourceDoesNotSupport() throws Exception {
+        String selectedItems = importSelectedItemsJson("external-mcp", "openapi-mcp", "1.0.0");
         assertError(postRaw(ADMIN_IMPORT_EXECUTE_PATH,
                 queryFrom(importExecuteForm(IMPORT_RESOURCE_TYPE_SKILL, SOURCE_MCP_OFFICIAL,
                         selectedItems, importOptionsJson(), false, true))), 400,

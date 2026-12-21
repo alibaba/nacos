@@ -99,6 +99,11 @@ Java Client SDK 扩展点运行在应用进程内。它们从客户端 classpath
 | 配置 filter | `IConfigFilter` 和 `ConfigService#addConfigFilter` | 按稳定顺序拦截配置发布请求和查询响应。 |
 | 配置加密 | `ConfigEncryptionFilter` 加 `EncryptionPluginService` | 当算法插件存在时，在发布前加密 `cipher-{algorithm}-` 配置，并在查询后解密匹配配置。 |
 
+配置 filter 按 `IConfigFilter#getOrder()` 升序执行；order 相同时保持注册顺序。
+filter 名称决定链成员身份：注册同名 filter 时，链中保留首次注册的实例，新实例被忽略。
+`ConfigService#addConfigFilter` 在忽略重复实例前仍会调用 `IConfigFilter#init`，因此初始化
+副作用保持不变，只跳过链成员添加。
+
 客户端扩展不得重新定义 Nacos 资源身份，也不得扩大 Client SDK 的能力面。扩展如果需要管理
 访问，应使用 Maintainer SDK 或 Admin API，而不是向运行时客户端增加高权限操作。
 
@@ -134,7 +139,7 @@ context，而不是修改请求 payload 或让无关 SDK 调用失败。默认 N
 | 监听 | `addListener`, `removeListener` | 添加或移除监听器。回调应优先使用 listener 提供的 executor。 |
 | 发布 | `publishConfig`, `publishConfigCas` | 用于创建或更新配置的兼容写入面。CAS 发布必须比较上一次 md5。 |
 | 删除 | `removeConfig` | 用于删除配置的兼容写入面。用户文档定义删除不存在的配置也视为成功。 |
-| Filter | `addConfigFilter` | 添加客户端侧配置 filter。 |
+| Filter | `addConfigFilter` | 添加客户端侧配置 filter。同名 filter 以首次注册为准；后续同名注册仍会初始化，但不会加入链。 |
 | 模糊订阅 | `fuzzyWatch`, `fuzzyWatchWithGroupKeys`, `cancelFuzzyWatch` | 按 group 或 dataId pattern 订阅配置 key，接收 key 变更事件。 |
 | 状态/生命周期 | `getServerStatus`, `shutDown` | 查询状态并释放资源。 |
 
@@ -355,6 +360,23 @@ Maintainer SDK 中暴露存储 ID 选择器的方法，例如批量删除中的 
 该重载用于独立控制台转发；已有发布签名及共享 HTTP 客户端的响应读取行为保持不变。
 此处定义目标合同；新增公开方法前须审阅签名，并更新 SDK IT、场景及覆盖登记。
 
+原生 CAS 正式发布桥接增加以下 `@Since("3.3.0")` 十一参数完整元数据重载；既有九参数及
+十参数方法保持不带 CAS 的普通创建或更新发布：
+
+```java
+boolean publishConfig(String dataId, String groupName, String namespaceId,
+    String content, String appName, String srcUser, String configTags, String desc,
+    String type, String changeMessage, String casMd5)
+    throws NacosException;
+```
+
+官方实现复用既有发布实现，以已有 HTTP 请求头传递非空白 `casMd5`，不先查询再写入。
+无 CAS 时保留普通创建或更新语义。独立控制台仅在 CAS 非空白时选择新重载，保留完整
+元数据及可选 `changeMessage`；普通发布沿用既有重载路径。Beta 方法及请求形态不变。
+接口兼容默认实现将无 CAS 调用委托给既有说明重载；不支持的 CAS 调用以
+`SERVER_NOT_IMPLEMENTED` 拒绝，不得静默丢弃条件。CAS 错误保留既有
+`RESOURCE_CONFLICT` detail code 及异常映射。共享 HTTP 响应处理不变。
+
 ### 7.3 NamingMaintainerService
 
 `NamingMaintainerService` 包含：
@@ -379,6 +401,12 @@ Maintainer SDK 中暴露存储 ID 选择器的方法，例如批量删除中的 
 - `skill()`：Skill 管理；
 - `agentSpec()`：AgentSpec 管理；
 - `pipeline()`：Pipeline 管理。
+
+当 `skillCard` 非空白时，Java Maintainer SDK 使用 `multipart/form-data` 发送 Skill
+的 `createDraft` 和 `updateDraft` 请求，所有草稿参数均作为 UTF-8 文本字段写入请求体。
+直接调用 SDK 和通过远程 Console 调用时，编码均由 SDK 内部选择。未提供 `skillCard`
+或其值为空白时（包括仅基于已有版本创建草稿），沿用 URL 编码。ZIP 上传和其他操作
+保持原有编码方式。
 
 Agent 管理委托为 `agent()`，返回 `AgentMaintainerService`，并与 Agent Admin HTTP
 API 一一映射。实例不绑定 namespace；各操作提供显式 namespace 形式，以及使用默认

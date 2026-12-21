@@ -44,6 +44,11 @@
         <nacos.test.auth.anonymous.username>__nacos_anonymous__</nacos.test.auth.anonymous.username>
         <nacos.test.auth.anonymous-ai.enabled>false</nacos.test.auth.anonymous-ai.enabled>
         <nacos.test.auth.anonymous-ai.source>DEFAULT</nacos.test.auth.anonymous-ai.source>
+        <!-- A plugin counts as present unless its property is false. Only a workflow that tests a server
+             without the plugin, such as the Native Image workflow, sets it with -D. -->
+        <nacos.test.plugin.ai-importer.enabled>true</nacos.test.plugin.ai-importer.enabled>
+        <nacos.test.plugin.ldap-auth.enabled>true</nacos.test.plugin.ldap-auth.enabled>
+        <nacos.test.plugin.oidc-auth.enabled>true</nacos.test.plugin.oidc-auth.enabled>
     </properties>
 
     <dependencies>
@@ -192,6 +197,9 @@
                                 <nacos.test.auth.anonymous.username>${nacos.test.auth.anonymous.username}</nacos.test.auth.anonymous.username>
                                 <nacos.test.auth.anonymous-ai.enabled>${nacos.test.auth.anonymous-ai.enabled}</nacos.test.auth.anonymous-ai.enabled>
                                 <nacos.test.auth.anonymous-ai.source>${nacos.test.auth.anonymous-ai.source}</nacos.test.auth.anonymous-ai.source>
+                                <nacos.test.plugin.ai-importer.enabled>${nacos.test.plugin.ai-importer.enabled}</nacos.test.plugin.ai-importer.enabled>
+                                <nacos.test.plugin.ldap-auth.enabled>${nacos.test.plugin.ldap-auth.enabled}</nacos.test.plugin.ldap-auth.enabled>
+                                <nacos.test.plugin.oidc-auth.enabled>${nacos.test.plugin.oidc-auth.enabled}</nacos.test.plugin.oidc-auth.enabled>
                                 <nacos.agent.it.server.publication.capacity>${nacos.agent.it.server.publication.capacity}</nacos.agent.it.server.publication.capacity>
                                 <nacos.agent.it.server.watch.capacity>${nacos.agent.it.server.watch.capacity}</nacos.agent.it.server.watch.capacity>
                                 <nacos.agent.it.server.http.watch.waiter.capacity>${nacos.agent.it.server.http.watch.waiter.capacity}</nacos.agent.it.server.http.watch.waiter.capacity>
