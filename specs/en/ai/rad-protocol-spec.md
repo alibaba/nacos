@@ -980,6 +980,105 @@ await agent.runAgent({ tools: [] });
 This example covers only HTTP/SSE. Other AG-UI transports require their own
 protocol and transport mapping.
 
+### 13.6 ACP Registry Descriptor and Declared Endpoint
+
+The Console ACP preset uses `protocol=agent-client-protocol`. A consumer can
+select the interface with a Discover filter such as
+`{ "protocols": ["agent-client-protocol"] }`. A stdio-only imported registry
+entry has no callable declared Endpoint: its distribution metadata stays inside
+`nativeDescriptor.registry`, and Discover returns an empty `DECLARED` set
+instead of inventing an Endpoint from archive or package URLs.
+
+```json
+{
+  "protocol": "agent-client-protocol",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "registry": {
+      "id": "acme.research",
+      "name": "Acme Research",
+      "version": "1.2.3",
+      "distribution": {
+        "npx": {
+          "package": "@acme/research@1.2.3",
+          "args": ["acp"]
+        }
+      }
+    }
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"]
+}
+```
+
+When the publisher explicitly configures a remote ACP transport, the descriptor
+adds `remote` and the adapter derives exactly one declared Endpoint from that
+pair. `protocolVersion` is the optional ACP wire-protocol version and is
+independent of the registry entry `version` (the agent release).
+
+```json
+{
+  "protocol": "agent-client-protocol",
+  "protocolVersion": "0.1.0",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "registry": {
+      "id": "acme.research",
+      "name": "Acme Research",
+      "version": "1.2.3",
+      "distribution": {
+        "npx": {
+          "package": "@acme/research@1.2.3",
+          "args": ["acp"]
+        }
+      }
+    },
+    "remote": {
+      "uri": "https://agents.example.com/acp/v1",
+      "transport": "HTTP+JSON"
+    }
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"],
+  "endpointSets": [{
+    "source": "DECLARED",
+    "endpoints": [{
+      "uri": "https://agents.example.com/acp/v1",
+      "transport": "HTTP+JSON"
+    }]
+  }]
+}
+```
+
+Remote configuration is explicit: both `uri` and `transport` are required
+together, no default transport is assumed, and only the provided remote URI
+becomes the declared Endpoint. Archive URLs and package names from
+`distribution` never become callable Endpoints. A consumer filters by protocol
+and either uses the discovered declared Endpoint or starts the distribution
+locally from `nativeDescriptor.registry`:
+
+```ts
+const callInterface = result.callInterfaces.find(
+  (item) => item.protocol === "agent-client-protocol",
+);
+if (!callInterface) {
+  throw new Error("No ACP Agent Call Interface discovered");
+}
+const declaredEndpoint = callInterface.endpointSets
+  ?.find((set) => set.source === "DECLARED")
+  ?.endpoints[0];
+if (declaredEndpoint) {
+  // Connect over the explicitly configured remote transport.
+  console.log(declaredEndpoint.uri, declaredEndpoint.transport);
+} else {
+  // Stdio-only: start the local agent from the registry distribution.
+  console.log(callInterface.nativeDescriptor.registry.distribution);
+}
+```
+
+Credential values and request headers are client configuration and MUST NOT be
+stored in the registry entry, `remote`, or Endpoint metadata. See the
+[ACP Registry format](https://github.com/agentclientprotocol/registry/blob/main/FORMAT.md)
+and [ACP transports](https://agentclientprotocol.com/protocol/transports).
+
 Java binding: the shared Agent/RAD package, abstract field bases and concrete model boundaries
 follow [Agent API Spec — Java model binding](./agent-api-spec.md#java-model-binding).
 This organization does not rename protocol/schema concepts or change storage and discovery semantics.
