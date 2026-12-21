@@ -49,6 +49,16 @@ public class ConsoleCopilotConfig {
     
     private List<CopilotConnectionInfo> connections;
     
+    private boolean writeEnabled;
+    
+    public boolean isWriteEnabled() {
+        return writeEnabled;
+    }
+    
+    public void setWriteEnabled(boolean writeEnabled) {
+        this.writeEnabled = writeEnabled;
+    }
+    
     public String getApiKey() {
         return apiKey;
     }

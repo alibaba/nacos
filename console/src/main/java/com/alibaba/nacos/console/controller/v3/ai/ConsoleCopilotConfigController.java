@@ -102,14 +102,18 @@ public class ConsoleCopilotConfigController {
     
     private final ConfigProxy configProxy;
     
+    private final boolean writeEnabled;
+    
     @Value("${nacos.copilot.config.namespace:public}")
     private String configNamespace;
     
     @Autowired
     public ConsoleCopilotConfigController(CopilotAgentManager agentManager,
-        ConfigProxy configProxy) {
+        ConfigProxy configProxy,
+        @Value("${nacos.copilot.console-config-write-enabled:false}") boolean writeEnabled) {
         this.agentManager = agentManager;
         this.configProxy = configProxy;
+        this.writeEnabled = writeEnabled;
     }
     
     /**
@@ -130,6 +134,7 @@ public class ConsoleCopilotConfigController {
             storedConfig == null ? new CopilotProperties() : storedConfig;
         
         ConsoleCopilotConfig view = new ConsoleCopilotConfig();
+        view.setWriteEnabled(writeEnabled);
         view.setApiKey(maskApiKey(config.getApiKey()));
         view.setModel(config.getModel());
         view.setStudioUrl(config.getStudioUrl());
@@ -165,7 +170,9 @@ public class ConsoleCopilotConfigController {
      * @param request HTTP servlet request.
      * @param config configuration fields to update, other fields are ignored
      * @return success result
+     * @deprecated Configure named Copilot connections and selection in deployment configuration.
      */
+    @Deprecated(since = "3.4.0", forRemoval = true)
     @Since("3.2.0")
     @PostMapping
     @Secured(resource = CONSOLE_RESOURCE_NAME_PREFIX + "copilot/config",
@@ -173,6 +180,12 @@ public class ConsoleCopilotConfigController {
     public Result<Boolean> saveConfig(HttpServletRequest request,
         @RequestBody ConsoleCopilotConfigForm config)
         throws NacosException {
+        if (!writeEnabled) {
+            throw new NacosApiException(HttpStatus.FORBIDDEN.value(),
+                ErrorCode.API_FUNCTION_DISABLED,
+                "Copilot console configuration writes are disabled. Migrate to "
+                    + "nacos.copilot.connections.<name>.* and nacos.copilot.selectedConnection.");
+        }
         if (config == null) {
             throw new NacosException(NacosException.INVALID_PARAM, "Configuration cannot be null");
         }

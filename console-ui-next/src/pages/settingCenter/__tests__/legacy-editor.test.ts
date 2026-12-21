@@ -50,13 +50,13 @@ afterEach(() => vi.clearAllMocks());
 
 function renderLoadedSettings(
   config: CopilotConfigView,
-  current: CopilotLegacyFieldState = {}
+  current: CopilotLegacyFieldState & { selectedConnection?: string } = {}
 ): string {
   // SSR cannot run loadConfig's effect; seed only the page's loaded form state.
   const storedSelection = config.selectedConnection ?? '';
   const loadedLegacy = { apiKey: config.apiKey || '', model: config.model || 'qwen-turbo' };
   const formState = [
-    false, false, false, config, storedSelection, storedSelection,
+    false, false, false, config, current.selectedConnection ?? storedSelection, storedSelection,
     current.apiKey ?? loadedLegacy.apiKey, current.model ?? loadedLegacy.model, loadedLegacy,
   ];
   for (const value of formState) {
@@ -70,6 +70,57 @@ async function invokeSave() {
   if (!onClick) throw new Error('Save callback was not rendered');
   await onClick({} as MouseEvent<HTMLButtonElement>);
 }
+
+describe('Copilot write compatibility', () => {
+  const config = {
+    apiKey: 'st******ey',
+    connections: [{ name: 'prod-qwen', enabled: true, configValid: true }],
+  };
+  const changes = { model: 'qwen-plus', selectedConnection: 'prod-qwen' };
+
+  it.each([
+    ['explicit false', { writeEnabled: false }],
+    ['omitted flag', {}],
+    ['string true', { writeEnabled: 'true' as unknown as boolean }],
+  ] as const)('shows read-only guidance and disables all controls with %s', (_case, flag) => {
+    const html = renderLoadedSettings({ ...config, ...flag });
+
+    expect(html).toContain('settings.copilotReadOnly');
+    expect(html).toContain('settings.copilotMigration');
+    expect(html).not.toContain('settings.copilotWriteDeprecated');
+    expect(html).toMatch(/<input[^>]*id="copilot-api-key"[^>]*disabled=""/);
+    expect(html).toMatch(/<button[^>]*role="combobox"[^>]*disabled=""/);
+    for (const id of ['automatic', 'prod-qwen']) {
+      const radio = html.match(new RegExp(`<button[^>]*id="copilot-connection-${id}"[^>]*>`))?.[0];
+      expect(radio).toContain('disabled=""');
+    }
+    expect(vi.mocked(Button).mock.lastCall?.[0].disabled).toBe(true);
+  });
+
+  it.each([
+    ['explicit false', { writeEnabled: false }],
+    ['omitted flag', {}],
+  ] as const)('does not POST even if the save callback is invoked with %s', async (_case, flag) => {
+    renderLoadedSettings({ ...config, ...flag }, changes);
+
+    await invokeSave();
+    expect(client.post).not.toHaveBeenCalled();
+  });
+
+  it('keeps saving available with explicit true and warns that POST is deprecated', async () => {
+    const html = renderLoadedSettings({ ...config, writeEnabled: true }, changes);
+
+    expect(html).toContain('settings.copilotWriteDeprecated');
+    expect(html).toContain('settings.copilotMigration');
+    expect(html).not.toContain('settings.copilotReadOnly');
+    expect(html).not.toContain('disabled=""');
+    await invokeSave();
+    expect(client.post).toHaveBeenCalledExactlyOnceWith(
+      'v3/console/copilot/config', JSON.stringify({ selectedConnection: 'prod-qwen', model: 'qwen-plus' }),
+      { headers: { 'Content-Type': 'application/json' } }
+    );
+  });
+});
 
 describe('canonical connection IDs', () => {
   it('uses the backend ID independently of the display name and model', () => {
@@ -104,6 +155,7 @@ describe('stored and effective selection diagnostics', () => {
     { source: 'NONE' as const, stored: '', effective: '', mismatch: false },
   ])('keeps the saved selection for $source with stored="$stored"', async ({ source, stored, effective, mismatch }) => {
     const html = renderLoadedSettings({
+      writeEnabled: true,
       selectedConnection: stored,
       effectiveSelectedConnection: effective,
       selectedConnectionSource: source,
@@ -148,6 +200,7 @@ describe('deprecated legacy editor', () => {
     },
   ])('keeps stored fields editable with $name', ({ connections }) => {
     const html = renderLoadedSettings({
+      writeEnabled: true,
       connections,
       apiKey: 'st******ey',
       model: 'qwen-max',
@@ -171,7 +224,7 @@ describe('deprecated legacy editor', () => {
   it.each(['new******ey', 'st******new'])(
     'shows an accessible inline error and blocks saving a partial mask edit: %s',
     (apiKey) => {
-      const html = renderLoadedSettings({ apiKey: 'st******ey' }, { apiKey });
+      const html = renderLoadedSettings({ writeEnabled: true, apiKey: 'st******ey' }, { apiKey });
       const input = html.match(/<input[^>]*type="password"[^>]*>/)?.[0];
       expect(input).toContain('aria-invalid="true"');
       expect(input).toContain('aria-describedby="copilot-api-key-error"');
@@ -182,7 +235,7 @@ describe('deprecated legacy editor', () => {
   );
 
   it('rejects a partial mask edit at the save-handler entry point', async () => {
-    renderLoadedSettings({ apiKey: 'st******ey' }, { apiKey: 'new******ey' });
+    renderLoadedSettings({ writeEnabled: true, apiKey: 'st******ey' }, { apiKey: 'new******ey' });
     // Bypass the disabled button to ensure the handler itself also rejects the edit.
     await invokeSave();
     expect(client.post).not.toHaveBeenCalled();
@@ -194,7 +247,7 @@ describe('deprecated legacy editor', () => {
     { name: 'cleared key', apiKey: '', payload: { apiKey: '', model: 'qwen-plus' } },
   ])('allows saving with $name', async ({ apiKey, payload }) => {
     const html = renderLoadedSettings(
-      { apiKey: 'st******ey', model: 'qwen-turbo' },
+      { writeEnabled: true, apiKey: 'st******ey', model: 'qwen-turbo' },
       { apiKey, model: 'qwen-plus' }
     );
     expect(html).not.toContain('settings.apiKeyMaskEditError');
@@ -209,6 +262,7 @@ describe('deprecated legacy editor', () => {
 
   it('keeps declared connections selectable and reports an invalid declaration', () => {
     const html = renderLoadedSettings({
+      writeEnabled: true,
       connections: [{
         name: 'legacy',
         source: 'LEGACY',
