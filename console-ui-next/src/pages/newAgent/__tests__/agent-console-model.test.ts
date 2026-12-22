@@ -546,6 +546,38 @@ describe('Agent Console editor model', () => {
     expect(rebuilt).toEqual(callInterface);
   });
 
+  it.each([
+    ['binary', { binary: ACP_ENTRY.distribution.binary }],
+    ['npx', { npx: ACP_ENTRY.distribution.npx }],
+    ['uvx', { uvx: { package: 'acme-research==1.2.3', args: ['acp'] } }],
+  ] as const)('round-trips a stdio-only ACP entry with only %s distribution', (type, distribution) => {
+    const entry = { ...ACP_ENTRY, distribution };
+    const projection = projectAcpRegistryEntry(JSON.stringify(entry));
+    expect(projection.distributionTypes).toEqual([type]);
+    expect(projection.protocolEditor.declaredEndpoints).toEqual([]);
+
+    const draft = buildDraftCreateData(
+      'public',
+      acpValuesFromProjection(projection),
+      true,
+      'direct',
+      [projection.protocolEditor],
+    );
+    expect(draft.description).toBe(entry.description);
+    const callInterface = parseInterface(draft);
+    expect(callInterface.nativeDescriptor).toEqual({ registry: entry });
+    expect(callInterface.endpointSets).toBeUndefined();
+
+    const editors = callInterfacesToProtocolEditors([callInterface]);
+    expect(editors[0].protocolEditorKind).toBe('acp');
+    expect(JSON.parse(editors[0].acpRegistryEntry)).toEqual(entry);
+    expect(parseInterface(buildDraftUpdateData(
+      'public',
+      values({ changeDescription: 'Description-only save' }),
+      editors,
+    ))).toEqual(callInterface);
+  });
+
   it('derives one ACP declared endpoint only from explicit remote transport fields', () => {
     const remoteUri = 'https://agents.example.com/acp/v1?team=core';
     const projection = projectAcpRegistryEntry(JSON.stringify(ACP_ENTRY), {

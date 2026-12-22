@@ -69,6 +69,18 @@ describe('Agent Console source contract', () => {
     expect(nextApi).toContain("client.get(`${BASE}/runtime-endpoints`, { params })");
   });
 
+  it('shows the projected ACP description in the import preview', () => {
+    const nextPage = fs.readFileSync(
+      path.join(ROOT, 'console-ui-next/src/pages/newAgent/index.tsx'),
+      'utf8',
+    );
+    const acpPreview = nextPage.slice(nextPage.indexOf('{acpProjection && ('));
+
+    expect(acpPreview).toContain(
+      '<PreviewField label={t(\'agent.description\')} value={acpProjection.description} />',
+    );
+  });
+
   it('keeps next Console editable endpoint rows mounted while their URI changes', () => {
     const nextPage = fs.readFileSync(
       path.join(ROOT, 'console-ui-next/src/pages/newAgent/index.tsx'),

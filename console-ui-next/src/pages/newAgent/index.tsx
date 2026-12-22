@@ -798,6 +798,9 @@ function KnownProtocolImport({
                 label={t('agent.declaredEndpoints')}
                 value={String(acpProjection.protocolEditor.declaredEndpoints.length)}
               />
+              <div className="sm:col-span-2">
+                <PreviewField label={t('agent.description')} value={acpProjection.description} />
+              </div>
             </div>
           </div>
         )}
