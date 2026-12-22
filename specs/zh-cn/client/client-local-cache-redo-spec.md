@@ -58,6 +58,7 @@ switch 类初始化时每个 JVM 只读取一次该属性，因此之后在同�
 
 Config listener 发送 listener check 前必须检查本地 failover 文件。当 failover 文件出现、变化
 或消失时，必须更新 listener state，并可按 `CacheData` MD5 规则触发 listener callback。
+检测到 failover 文件删除的监听同步轮次，必须将该配置项纳入服务端检查。
 
 ## 3. Config Listener 与 Fuzzy Watch 恢复
 

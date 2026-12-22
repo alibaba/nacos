@@ -68,6 +68,8 @@ Config listeners must check local failover files before sending listener checks.
 When a failover file appears, changes, or disappears, the listener state must be
 updated and listener callbacks may be triggered according to `CacheData` MD5
 rules.
+The listener sync cycle that detects removal of a failover file must include
+that entry in the server check.
 
 ## 3. Config Listener And Fuzzy Watch Recovery
 
