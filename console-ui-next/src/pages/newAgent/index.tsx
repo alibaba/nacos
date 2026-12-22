@@ -54,6 +54,7 @@ import {
   metadataToEditorValues,
   projectA2aAgentCard,
   updateA2aAgentCardEndpoints,
+  validateAgUiRunUrl,
 } from './agent-console-model';
 
 type CreatePath = 'choose' | 'import' | 'new';
@@ -95,6 +96,7 @@ function emptyValues(
     extensions: '',
     status: 'enable',
     protocolEditorKind: 'a2a',
+    agUiUrl: '',
     agentCard: DEFAULT_AGENT_CARD,
     customProtocol: '',
     customProtocolVersion: '',
@@ -832,7 +834,9 @@ function MultiProtocolEditor({
                 <TabsTrigger key={`${editor.protocolEditorKind}-${index}`} value={String(index)}>
                   {editor.protocolEditorKind === 'a2a'
                     ? 'A2A'
-                    : editor.customProtocol.trim() || t('agent.protocolNumber', { number: index + 1 })}
+                    : editor.protocolEditorKind === 'ag-ui'
+                      ? 'AG-UI'
+                      : editor.customProtocol.trim() || t('agent.protocolNumber', { number: index + 1 })}
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -927,6 +931,14 @@ function StructuredProtocolFields({
     }
     onChange(updated);
   };
+  let agUiUrlError = '';
+  if (editor.protocolEditorKind === 'ag-ui' && editor.agUiUrl.trim()) {
+    try {
+      validateAgUiRunUrl(editor.agUiUrl);
+    } catch {
+      agUiUrlError = t('agent.agUiInvalidUrl');
+    }
+  }
 
   return (
     <div className="space-y-5">
@@ -935,6 +947,7 @@ function StructuredProtocolFields({
         value={editor.protocolEditorKind}
         options={[
           { value: 'a2a', label: 'A2A' },
+          { value: 'ag-ui', label: 'AG-UI' },
           { value: 'custom', label: t('agent.customProtocol') },
         ]}
         onChange={(value) => setEditorValue(
@@ -970,6 +983,30 @@ function StructuredProtocolFields({
             onChange={setDeclaredEndpoints}
             onUpdate={updateEndpoint}
           />
+        </div>
+      )}
+      {editor.protocolEditorKind === 'ag-ui' && (
+        <div className="space-y-5">
+          <EndpointSourceSelect
+            value={editor.endpointSourceMode}
+            onChange={(value) => setEditorValue('endpointSourceMode', value)}
+          />
+          <div className="space-y-2">
+            <Field
+              label={t('agent.agUiRunUrl')}
+              required
+              value={editor.agUiUrl}
+              placeholder="https://agents.example.com/support/run"
+              onChange={(value) => setEditorValue('agUiUrl', value)}
+            />
+            {agUiUrlError ? (
+              <p className="text-xs leading-5 text-destructive">{agUiUrlError}</p>
+            ) : (
+              <p className="text-xs leading-5 text-muted-foreground">
+                {t('agent.agUiRunUrlHelp')}
+              </p>
+            )}
+          </div>
         </div>
       )}
       {editor.protocolEditorKind === 'custom' && (
