@@ -23,7 +23,6 @@ import com.alibaba.nacos.common.http.client.response.HttpClientResponse;
 import com.alibaba.nacos.common.http.client.response.JdkHttpClientResponse;
 import com.alibaba.nacos.common.http.param.Header;
 import com.alibaba.nacos.common.http.param.MediaType;
-import com.alibaba.nacos.common.http.param.Query;
 import com.alibaba.nacos.common.model.RequestHttpEntity;
 import com.alibaba.nacos.common.utils.IoUtils;
 import com.alibaba.nacos.api.utils.json.JsonUtils;
@@ -109,16 +108,11 @@ public class JdkHttpClientRequest implements HttpClientRequest {
                     handleFileUpload(conn, (File) body, requestHttpEntity.isBodyRepeatable());
                 } else {
                     String contentType = headers.getValue(HttpHeaderConsts.CONTENT_TYPE);
-                    String bodyStr;
-                    if (body instanceof Query
-                        && MediaType.APPLICATION_FORM_URLENCODED.equals(contentType)) {
-                        bodyStr = ((Query) body).toQueryUrl();
-                    } else {
-                        bodyStr = body instanceof String ? (String) body : JsonUtils.toJson(body);
-                        if (MediaType.APPLICATION_FORM_URLENCODED.equals(contentType)) {
-                            Map<String, String> map = JsonUtils.toObj(bodyStr, HashMap.class);
-                            bodyStr = HttpUtils.encodingParams(map, headers.getCharset());
-                        }
+                    String bodyStr =
+                        body instanceof String ? (String) body : JsonUtils.toJson(body);
+                    if (MediaType.APPLICATION_FORM_URLENCODED.equals(contentType)) {
+                        Map<String, String> map = JsonUtils.toObj(bodyStr, HashMap.class);
+                        bodyStr = HttpUtils.encodingParams(map, headers.getCharset());
                     }
                     if (bodyStr != null) {
                         conn.setDoOutput(true);

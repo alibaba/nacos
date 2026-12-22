@@ -42,6 +42,11 @@ Config change events follow the
 CAS publish must compare the supplied `casMd5` with the stored md5. A mismatch
 is a resource conflict and must not overwrite the stored config.
 
+For formal Config updates, omitting `configTags` or `desc` preserves that
+field, explicitly passing an empty string clears it, and passing a non-empty
+value updates it. This applies independently to each field in ordinary and CAS
+publishes. A CAS conflict preserves both the stored content and metadata.
+
 ## 2. Delete
 
 Deleting a formal Config removes the resource identified by

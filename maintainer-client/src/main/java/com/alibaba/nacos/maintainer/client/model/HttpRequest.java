@@ -16,7 +16,6 @@
 
 package com.alibaba.nacos.maintainer.client.model;
 
-import com.alibaba.nacos.common.http.param.Query;
 import com.alibaba.nacos.plugin.auth.api.RequestResource;
 
 import java.util.HashMap;
@@ -38,8 +37,6 @@ public class HttpRequest {
     private Map<String, String> paramValues;
     
     private String body;
-    
-    private Query formBody;
     
     private RequestResource resource;
     
@@ -112,10 +109,6 @@ public class HttpRequest {
         this.body = body;
     }
     
-    public Query getFormBody() {
-        return formBody;
-    }
-    
     public RequestResource getResource() {
         return resource;
     }
@@ -161,8 +154,6 @@ public class HttpRequest {
         
         private String body;
         
-        private Query formBody;
-        
         private RequestResource resource;
         
         private byte[] fileBytes;
@@ -195,17 +186,6 @@ public class HttpRequest {
         
         public Builder setBody(String body) {
             this.body = body;
-            return this;
-        }
-        
-        /**
-         * Set a URL-encoded form body that retains explicitly empty fields.
-         *
-         * @param formBody form fields
-         * @return this builder
-         */
-        public Builder setFormBody(Query formBody) {
-            this.formBody = formBody;
             return this;
         }
         
@@ -247,7 +227,6 @@ public class HttpRequest {
                     fileBytes, fileName,
                     fileFieldName);
             request.multipartForm = multipartForm;
-            request.formBody = formBody;
             return request;
         }
     }

@@ -39,6 +39,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -149,6 +151,50 @@ class NacosConfigMaintainerServiceImplTest {
         
         assertFalse(result);
         verify(clientHttpProxy, times(1)).executeSyncHttpRequest(any(HttpRequest.class));
+    }
+    
+    @ParameterizedTest
+    @CsvSource(value = {
+        "NULL,NULL, /v3/admin/cs/config, NULL",
+        "'','', /v3/admin/cs/config?configTags=&desc=, NULL",
+        "'',NULL, /v3/admin/cs/config?configTags=, previous-md5",
+        "NULL,'', /v3/admin/cs/config?desc=, previous-md5",
+        "'',description, /v3/admin/cs/config?configTags=, NULL",
+        "tags,'', /v3/admin/cs/config?desc=, NULL",
+        "tags,description, /v3/admin/cs/config, previous-md5"
+    }, nullValues = "NULL")
+    void testPublishConfigRoutesOnlyEmptyMetadataToQuery(String configTags, String desc,
+        String expectedPath, String casMd5) throws Exception {
+        HttpRestResult<String> response = new HttpRestResult<>();
+        response.setData(JacksonUtils.toJson(new Result<>(true)));
+        when(clientHttpProxy.executeSyncHttpRequest(any(HttpRequest.class))).thenReturn(response);
+        assertTrue(nacosConfigMaintainerServiceImpl.publishConfig("dataId", "group", "public",
+            "content", "app", "user", configTags, desc, "text", "save settings", casMd5));
+        
+        ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(clientHttpProxy).executeSyncHttpRequest(captor.capture());
+        HttpRequest request = captor.getValue();
+        assertEquals("POST", request.getHttpMethod());
+        assertEquals(expectedPath, request.getPath());
+        Map<String, String> params = request.getParamValues();
+        assertEquals("dataId", params.get("dataId"));
+        assertEquals("group", params.get("groupName"));
+        assertEquals("public", params.get("namespaceId"));
+        assertEquals("content", params.get("content"));
+        assertEquals("app", params.get("appName"));
+        assertEquals("user", params.get("srcUser"));
+        assertEquals("text", params.get("type"));
+        assertEquals("save settings", params.get("changeMessage"));
+        assertEquals("".equals(configTags) ? null : configTags, params.get("configTags"));
+        assertEquals("".equals(desc) ? null : desc, params.get("desc"));
+        if ("".equals(configTags)) {
+            assertFalse(params.containsKey("configTags"));
+        }
+        if ("".equals(desc)) {
+            assertFalse(params.containsKey("desc"));
+        }
+        assertEquals(casMd5, request.getHeaders().get("casMd5"));
+        assertFalse(request.getHeaders().containsKey("betaIps"));
     }
     
     @Test
@@ -376,6 +422,23 @@ class NacosConfigMaintainerServiceImplTest {
                 Constants.DEFAULT_GROUP,
                 Constants.DEFAULT_NAMESPACE_ID, content, null, null, null, null, null, ""),
             "betaIps is empty, not publish beta configuration, please use `publishConfig` directly");
+    }
+    
+    @Test
+    void testPublishBetaConfigKeepsExistingFormRequestWithEmptyMetadata() throws Exception {
+        HttpRestResult<String> response = new HttpRestResult<>();
+        response.setData(JacksonUtils.toJson(new Result<>(true)));
+        when(clientHttpProxy.executeSyncHttpRequest(any(HttpRequest.class))).thenReturn(response);
+        assertTrue(nacosConfigMaintainerServiceImpl.publishBetaConfig("dataId", "group", "public",
+            "content", null, null, "", "", "text", "127.0.0.1"));
+        
+        ArgumentCaptor<HttpRequest> captor = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(clientHttpProxy).executeSyncHttpRequest(captor.capture());
+        HttpRequest request = captor.getValue();
+        assertEquals("/v3/admin/cs/config", request.getPath());
+        assertEquals("", request.getParamValues().get("configTags"));
+        assertEquals("", request.getParamValues().get("desc"));
+        assertEquals("127.0.0.1", request.getHeaders().get("betaIps"));
     }
     
     @Test
