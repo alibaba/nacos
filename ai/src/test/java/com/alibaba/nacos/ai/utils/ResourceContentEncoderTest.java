@@ -168,6 +168,23 @@ class ResourceContentEncoderTest {
     }
     
     @Test
+    void shouldCanonicalizeBase64AndPreserveCustomMetadata() throws NacosApiException {
+        SkillResource resource = new SkillResource();
+        resource.setName("config.snippet");
+        Map<String, Object> metadata = Map.of("encoding", "base64", "custom", Map.of("id", 1));
+        resource.setMetadata(metadata);
+        resource.setContent("YQ");
+        ResourceContentEncoder.normalizeSkillResource(resource);
+        assertEquals("YQ==", resource.getContent());
+        assertEquals(metadata, resource.getMetadata());
+        
+        resource.setName("config.md");
+        ResourceContentEncoder.normalizeSkillResource(resource);
+        assertEquals("a", resource.getContent());
+        assertEquals(Map.of("custom", Map.of("id", 1)), resource.getMetadata());
+    }
+    
+    @Test
     void shouldPreserveAlreadyEncodedBinaryAndPlainText() throws NacosApiException {
         SkillResource image = new SkillResource();
         image.setName("logo.png");

@@ -137,6 +137,8 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     
     private static final String DEFAULT_INITIAL_UPLOAD_VERSION = "0.0.1";
     
+    private static final String RESOURCE_METADATA = "resourceMetadata";
+    
     private static final String FRONT_MATTER = "frontMatter";
     
     private static final String FRONT_MATTER_VERSION = "frontMatterVersion";
@@ -1446,7 +1448,7 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     }
     
     /**
-     * Build storage metadata JSON for version row (provider + scope + file list + optional contentMd5).
+     * Build the version descriptor using the same paths and normalized metadata as the stored files.
      *
      * @param contentMd5 published content MD5; may be {@code null} or blank when the caller does not
      *                   yet need to persist the listener-related fingerprint
@@ -1457,6 +1459,16 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         json.put("provider", provider);
         json.put("scope", namespaceId + ":" + skill.getName() + ":" + version);
         json.put("files", files);
+        Map<String, Map<String, Object>> byPath = new LinkedHashMap<>();
+        if (skill.getResource() != null) {
+            for (SkillResource resource : skill.getResource().values()) {
+                if (resource != null) {
+                    byPath.put(buildResourceFilePath(resource), resource.getMetadata() == null
+                        ? Collections.emptyMap() : resource.getMetadata());
+                }
+            }
+        }
+        json.put(RESOURCE_METADATA, byPath);
         json.put(FRONT_MATTER, SkillZipParser.parseYamlFrontMatterFromMarkdown(skillMd));
         if (StringUtils.isNotBlank(contentMd5)) {
             json.put(Constants.Skills.STORAGE_KEY_CONTENT_MD5, contentMd5);
@@ -1732,32 +1744,24 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     /**
      * Parse the file path list from storage JSON.
      */
-    @SuppressWarnings("unchecked")
     private static List<String> parseStorageFiles(String storageJson) {
-        if (StringUtils.isBlank(storageJson)) {
-            return null;
-        }
-        try {
-            Map<String, Object> map = JacksonUtils.toObj(storageJson, Map.class);
-            Object files = map.get("files");
-            if (files instanceof List) {
-                return (List<String>) files;
-            }
-        } catch (Exception ignored) {
-        }
-        return null;
+        return storageFiles(parseMetadata(storageJson));
+    }
+    
+    @SuppressWarnings("unchecked")
+    private static List<String> storageFiles(Map<String, Object> descriptor) {
+        Object files = descriptor.get("files");
+        return files instanceof List ? (List<String>) files : null;
     }
     
     private static String parseStorageProvider(String storageJson) {
-        if (StringUtils.isNotBlank(storageJson)) {
-            try {
-                Map<String, Object> map = JacksonUtils.toObj(storageJson, Map.class);
-                Object provider = map.get("provider");
-                if (provider instanceof String && StringUtils.isNotBlank((String) provider)) {
-                    return ((String) provider).trim();
-                }
-            } catch (Exception ignored) {
-            }
+        return storageProvider(parseMetadata(storageJson));
+    }
+    
+    private static String storageProvider(Map<String, Object> descriptor) {
+        Object provider = descriptor.get("provider");
+        if (provider instanceof String && StringUtils.isNotBlank((String) provider)) {
+            return ((String) provider).trim();
         }
         return STORAGE_PROVIDER_NACOS_CONFIG;
     }
@@ -1943,28 +1947,30 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     
     private Skill loadSkillFromStorage(String namespaceId, String skillName, String version,
         String storageJson) throws NacosException {
-        List<String> files = parseStorageFiles(storageJson);
+        Map<String, Object> descriptor = parseMetadata(storageJson);
+        List<String> files = storageFiles(descriptor);
         if (files == null || files.isEmpty()) {
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
                 "No files found in storage for skill: " + skillName + "@" + version);
         }
         String physicalVersion =
             governanceExtension.resolvePhysicalStorageVersion(version, storageJson);
-        String provider = parseStorageProvider(storageJson);
+        String provider = storageProvider(descriptor);
         try {
-            return loadSkillFromFiles(namespaceId, skillName, physicalVersion, provider, files);
+            return loadSkillFromFiles(namespaceId, skillName, physicalVersion, provider, files,
+                descriptor);
         } catch (NacosException ex) {
             if (ex.getErrCode() != NacosException.NOT_FOUND) {
                 throw ex;
             }
             return governanceExtension.recoverOnStorageFileNotFound(namespaceId, skillName, version,
                 storageJson, ex, (pv, p, fs, sj) -> loadSkillFromFiles(namespaceId, skillName,
-                    pv, p, fs));
+                    pv, p, fs, parseMetadata(sj)));
         }
     }
     
     private Skill loadSkillFromFiles(String namespaceId, String skillName, String version,
-        String provider, List<String> files) throws NacosException {
+        String provider, List<String> files, Map<String, Object> descriptor) throws NacosException {
         Skill skill = new Skill();
         skill.setNamespaceId(namespaceId);
         Map<String, SkillResource> resourceMap = new HashMap<>(files.size());
@@ -1982,7 +1988,8 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                 skill.setSkillMd(fileContent);
                 parseSkillBaseInfoFromSkillMd(fileContent, skill);
             } else {
-                SkillResource resource = buildResourceFromStoredFile(filePath, fileContent);
+                SkillResource resource =
+                    buildResourceFromStoredFile(filePath, fileContent, descriptor);
                 String resourceId =
                     SkillUtils.generateResourceId(resource.getType(), resource.getName());
                 resourceMap.put(resourceId, resource);
@@ -2003,9 +2010,11 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     
     /**
      * Reconstruct a SkillResource from a stored file path and its raw content.
-     * Splits the path into type/name and detects binary encoding.
+     * Only legacy versions without resource metadata infer encoding from the current file name.
      */
-    private static SkillResource buildResourceFromStoredFile(String filePath, String content) {
+    @SuppressWarnings("unchecked")
+    private static SkillResource buildResourceFromStoredFile(String filePath, String content,
+        Map<String, Object> descriptor) throws NacosException {
         SkillResource resource = new SkillResource();
         int idx = filePath.lastIndexOf('/');
         String type = idx > 0 ? filePath.substring(0, idx) : "";
@@ -2013,7 +2022,16 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         resource.setType(type);
         resource.setName(name);
         resource.setContent(content);
-        if (isBinaryResource(name)) {
+        if (descriptor.containsKey(RESOURCE_METADATA)) {
+            if (!(descriptor.get(RESOURCE_METADATA) instanceof Map<?, ?> byPath)
+                || !(byPath.get(filePath) instanceof Map<?, ?> metadata)) {
+                throw new NacosException(NacosException.SERVER_ERROR,
+                    "Invalid Skill resource metadata for " + filePath);
+            }
+            if (!metadata.isEmpty()) {
+                resource.setMetadata((Map<String, Object>) metadata);
+            }
+        } else if (isBinaryResource(name)) {
             Map<String, Object> metadata = new HashMap<>(2);
             metadata.put(SkillZipParser.METADATA_ENCODING, SkillZipParser.METADATA_ENCODING_BASE64);
             resource.setMetadata(metadata);

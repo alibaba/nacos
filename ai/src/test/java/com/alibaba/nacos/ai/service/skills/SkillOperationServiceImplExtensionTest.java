@@ -407,6 +407,8 @@ class SkillOperationServiceImplExtensionTest {
         assertSame(SkillModelExtension.DEFAULT, support.modelExtension());
         assertEquals(Collections.singletonList("SKILL.md"),
             support.parseStorageFiles("{\"files\":[\"SKILL.md\"]}"));
+        assertNull(support.parseStorageFiles("{\"files\":\"SKILL.md\"}"));
+        assertEquals("nacos_config", support.parseStorageProvider("{\"provider\":\"  \"}"));
         
         // updateFormalVersionManifest with null published -> SERVER_ERROR
         assertThrows(NacosApiException.class,
@@ -602,6 +604,54 @@ class SkillOperationServiceImplExtensionTest {
     }
     
     @Test
+    void testInvalidResourceMetadataDoesNotFallBackToFileName() throws Exception {
+        SkillDraftSupport support =
+            (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
+        String path = "assets/demo.snippet";
+        when(mockStorage.get(any(StorageKey.class)))
+            .thenReturn("test".getBytes(StandardCharsets.UTF_8));
+        for (Object invalid : List.of("invalid", Map.of(), Map.of(path, "invalid"))) {
+            String descriptor =
+                JacksonUtils.toJson(Map.of("files", List.of(path), "resourceMetadata", invalid));
+            NacosException error = assertThrows(NacosException.class,
+                () -> support.loadSkillFromStorage(NS, "s", "1.0.0", descriptor));
+            assertEquals(NacosException.SERVER_ERROR, error.getErrCode());
+            assertTrue(error.getMessage().contains(path));
+        }
+    }
+    
+    @Test
+    void testStoredMetadataOverridesFileClassificationOnlyForNewVersions() throws Exception {
+        SkillDraftSupport support =
+            (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
+        when(mockStorage.get(any(StorageKey.class)))
+            .thenReturn("dGVzdA==".getBytes(StandardCharsets.UTF_8));
+        String binaryPath = "assets/icons/config.snippet";
+        String textPath = "references/guide.md";
+        Map<String, Object> descriptor = new HashMap<>();
+        descriptor.put("files", List.of(binaryPath, textPath));
+        String binaryId = SkillUtils.generateResourceId("assets/icons", "config.snippet");
+        String textId = SkillUtils.generateResourceId("references", "guide.md");
+        Skill legacy =
+            support.loadSkillFromStorage(NS, "s", "1.0.0", JacksonUtils.toJson(descriptor));
+        assertEquals(Map.of("encoding", "base64"),
+            legacy.getResource().get(binaryId).getMetadata());
+        assertNull(legacy.getResource().get(textId).getMetadata());
+        
+        // Simulate a whitelist change in both directions without changing global state.
+        Map<String, Object> encoded = Map.of("encoding", "base64", "owner", Map.of("id", 7));
+        Map<String, Object> metadata = Map.of(binaryPath, Map.of(), textPath, encoded);
+        descriptor.put("resourceMetadata", metadata);
+        Skill loaded =
+            support.loadSkillFromStorage(NS, "s", "2.0.0", JacksonUtils.toJson(descriptor));
+        assertNull(loaded.getResource().get(binaryId).getMetadata());
+        assertEquals(encoded, loaded.getResource().get(textId).getMetadata());
+        String json = support.buildStorageJson(NS, loaded, "2.0.0", List.of(binaryPath, textPath),
+            null, "nacos_config");
+        assertEquals(metadata, JacksonUtils.toObj(json, Map.class).get("resourceMetadata"));
+    }
+    
+    @Test
     void testDefaultSkipsMissingStorageFileAndReadsZeroByteFile() throws Exception {
         SkillDraftSupport defaultSupport =
             (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
@@ -649,8 +699,10 @@ class SkillOperationServiceImplExtensionTest {
                 String version, String failedStorageJson, NacosException cause,
                 SkillStorageLoader loader) throws NacosException {
                 recoverCalls.incrementAndGet();
-                return loader.load("1.0.0", "nacos_config",
-                    Collections.singletonList("SKILL.md"), failedStorageJson);
+                String path = "assets/demo.snippet";
+                String refreshed = JacksonUtils.toJson(Map.of("resourceMetadata",
+                    Map.of(path, Map.of("source", "recovered"))));
+                return loader.load("1.0.0", "nacos_config", List.of("SKILL.md", path), refreshed);
             }
         };
         SkillOperationServiceImpl strictSvc = new SkillOperationServiceImpl(
@@ -664,11 +716,15 @@ class SkillOperationServiceImplExtensionTest {
         when(mockStorage.get(any(StorageKey.class)))
             .thenReturn(null)
             .thenReturn("---\nname: s-strict\ndescription: recovered\n---\nbody"
-                .getBytes(StandardCharsets.UTF_8));
+                .getBytes(StandardCharsets.UTF_8))
+            .thenReturn("test".getBytes(StandardCharsets.UTF_8));
         Skill recovered = strictSupport.loadSkillFromStorage(NS, "s-strict", "1.0.0",
             "{\"provider\":\"nacos_config\",\"files\":[\"SKILL.md\"]}");
         assertEquals("s-strict", recovered.getName());
         assertEquals("recovered", recovered.getDescription());
+        SkillResource file =
+            recovered.getResource().get(SkillUtils.generateResourceId("assets", "demo.snippet"));
+        assertEquals(Map.of("source", "recovered"), file.getMetadata());
         assertEquals(1, recoverCalls.get());
         
         // Non-NOT_FOUND exception from validateStorageFile propagates without recovery

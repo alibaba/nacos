@@ -133,9 +133,11 @@ Standard-compatible Skill packages follow these rules:
   resources.
 - Draft creation and updates through `skillCard` must preserve the same file
   bytes as ZIP uploads. Resource content without an encoding marker is UTF-8
-  text, even when it looks like Base64. A resource marked with
-  `metadata.encoding=base64` is already encoded. Normalize resources before
-  writing files and computing the version digest.
+  text, even when it looks like Base64. Decode inputs marked with
+  `metadata.encoding=base64` to bytes and apply the ZIP upload encoding rules
+  to every resource. Reject malformed Base64 and invalid UTF-8 in decoded text
+  resources before writing any files. Compute the version digest from the
+  normalized content so equivalent Base64 inputs have the same digest.
 - Ordinary resource files may be zero-byte or whitespace-only. Storage, reads,
   and downloads must preserve the files and their content instead of treating
   empty content as a missing file.
@@ -184,6 +186,14 @@ storage descriptor. Reads and deletes must route through that persisted
 provider. The effective AI Resource storage provider controls new writes only and
 must not redirect existing versions. A legacy descriptor without `provider`
 belongs to `nacos_config`.
+
+New Skill version descriptors must include `resourceMetadata`, keyed by the
+same relative paths as `files`, excluding `SKILL.md`. Store the normalized
+encoding and any custom resource metadata. Use `{}` for a resource without
+metadata. Reads must use these entries even if file classification rules
+change. If the field exists but a resource has a missing or malformed entry,
+report a storage error. Only legacy descriptors without `resourceMetadata`
+infer encoding from file names.
 
 Updating or overwriting a draft replaces the complete Skill package content.
 After the replacement files are written, files referenced by the previous

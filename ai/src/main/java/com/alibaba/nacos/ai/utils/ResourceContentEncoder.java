@@ -36,7 +36,7 @@ import java.util.Set;
  *
  * <p>Decision policy: a file is treated as plain text only when its name (or extension)
  * matches the text whitelist; everything else is encoded as Base64 with metadata
- * {@code encoding=base64}. Skill storage reconstructs that marker from the file name on read.
+ * {@code encoding=base64}. Skill versions persist this marker alongside custom metadata.
  *
  * @author nacos
  */
@@ -158,43 +158,42 @@ public final class ResourceContentEncoder {
     }
     
     /**
-     * Align a Skill resource with the encoding inferred from its name on read.
-     * Only explicit metadata identifies Base64 input, even when plain text looks like Base64.
+     * Decode the declared input encoding and apply the same storage policy as ZIP uploads.
+     * Unmarked text is UTF-8, even when it looks like Base64.
      *
      * @param resource resource to normalize before storage
-     * @throws NacosApiException if declared Base64 content cannot be decoded for a text file
+     * @throws NacosApiException for invalid Base64 or non-UTF-8 bytes in a text resource
      */
     public static void normalizeSkillResource(SkillResource resource) throws NacosApiException {
+        Map<String, Object> metadata = resource.getMetadata() == null
+            ? new HashMap<>() : new HashMap<>(resource.getMetadata());
+        boolean base64 = METADATA_ENCODING_BASE64.equals(metadata.remove(METADATA_ENCODING));
         String content = resource.getContent();
-        if (content == null || content.isEmpty()) {
-            return;
-        }
-        Map<String, Object> metadata = resource.getMetadata();
-        boolean base64 = metadata != null
-            && METADATA_ENCODING_BASE64.equals(metadata.get(METADATA_ENCODING));
-        if (base64 == isBinary(resource.getName())) {
-            return;
-        }
-        Map<String, Object> updated = metadata == null ? new HashMap<>() : new HashMap<>(metadata);
-        if (base64) {
-            // A resource may have been renamed from a binary extension to a text extension.
-            try {
-                byte[] bytes = Base64.getDecoder().decode(content);
-                resource.setContent(
-                    StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
-            } catch (IllegalArgumentException | CharacterCodingException e) {
-                throw new NacosApiException(NacosApiException.INVALID_PARAM,
-                    ErrorCode.PARAMETER_VALIDATE_ERROR,
-                    "Invalid Base64 or UTF-8 content for text resource: " + resource.getName());
-            }
-            updated.remove(METADATA_ENCODING);
-        } else {
-            EncodedContent encoded =
-                encode(content.getBytes(StandardCharsets.UTF_8), resource.getName());
+        if (content != null) {
+            byte[] bytes = base64 ? decodeBase64(content, resource.getName())
+                : content.getBytes(StandardCharsets.UTF_8);
+            EncodedContent encoded = encode(bytes, resource.getName());
             resource.setContent(encoded.getContent());
-            updated.putAll(encoded.getMetadata());
+            if (encoded.getMetadata() != null) {
+                metadata.putAll(encoded.getMetadata());
+            }
         }
-        resource.setMetadata(updated.isEmpty() ? null : updated);
+        resource.setMetadata(metadata.isEmpty() ? null : metadata);
+    }
+    
+    private static byte[] decodeBase64(String content, String name) throws NacosApiException {
+        try {
+            byte[] bytes = Base64.getDecoder().decode(content);
+            if (isText(name)) {
+                // Reject invalid text instead of silently substituting replacement characters.
+                StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes));
+            }
+            return bytes;
+        } catch (IllegalArgumentException | CharacterCodingException e) {
+            throw new NacosApiException(NacosApiException.INVALID_PARAM,
+                ErrorCode.PARAMETER_VALIDATE_ERROR,
+                "Invalid Base64 or UTF-8 content for resource: " + name);
+        }
     }
     
     private static String stripDirectory(String name) {
