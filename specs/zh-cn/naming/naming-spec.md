@@ -107,6 +107,10 @@ Naming 发现结果不是原始存储 dump。查询和订阅结果可能经过 c
 服务端内部过滤规则和保护阈值过滤。SDK selection 会在服务端提供的 `ServiceInfo` 视图之上继续做
 客户端 selector 和权重选择。
 
+内置 DNS 在 `nacos.naming.dns.namespace` 未设置或为空白时查询 `public` 命名空间。
+域名未指定分组时使用 `nacos.naming.dns.default-group`，该配置为空白时使用
+`DEFAULT_GROUP`。域名显式指定的分组优先。
+
 ### 5.5 推送更新客户端视图
 
 gRPC 订阅推送携带已订阅服务的最新 `ServiceInfo` 状态。客户端将推送状态保存到内存和磁盘缓存，
