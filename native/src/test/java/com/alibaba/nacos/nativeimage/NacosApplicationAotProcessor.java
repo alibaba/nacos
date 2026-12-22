@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-package com.alibaba.nacos.bootstrap;
+package com.alibaba.nacos.nativeimage;
 
 import com.alibaba.nacos.NacosServerBasicApplication;
 import com.alibaba.nacos.NacosServerWebApplication;
@@ -147,7 +147,7 @@ public final class NacosApplicationAotProcessor {
                 }
             }
             new FileNativeConfigurationWriter(output.resolve("resources"), "com.alibaba.nacos",
-                "nacos-bootstrap-aot").write(hints);
+                "nacos-native-aot").write(hints);
             System.out.println("AOT_GENERATED deployment=" + deployment + ", datasource="
                 + initializers.getProperty("datasource")
                 + ", contexts=" + contexts.size());

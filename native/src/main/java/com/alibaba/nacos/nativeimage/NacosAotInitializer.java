@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-package com.alibaba.nacos.bootstrap;
+package com.alibaba.nacos.nativeimage;
 
 import org.springframework.aot.AotDetector;
-import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.SpringApplication;
 import org.springframework.boot.context.event.ApplicationPreparedEvent;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -39,9 +39,9 @@ final class NacosAotInitializer {
     private NacosAotInitializer() {
     }
     
-    static SpringApplicationBuilder configure(SpringApplicationBuilder builder, String phase) {
+    static boolean configure(SpringApplication application, String phase) {
         if (!AotDetector.useGeneratedArtifacts()) {
-            return builder;
+            return false;
         }
         Properties index;
         try {
@@ -58,12 +58,13 @@ final class NacosAotInitializer {
             AotApplicationContextInitializer.forInitializerClasses(initializer);
         // Nacos custom environment plugins run during contextLoaded. Validate the final
         // environment on ApplicationPreparedEvent, after those plugins and before refresh.
-        builder.listeners((ApplicationListener<ApplicationPreparedEvent>) event -> {
-            if (event.getSpringApplication() == builder.application()) {
+        application.addListeners((ApplicationListener<ApplicationPreparedEvent>) event -> {
+            if (event.getSpringApplication() == application) {
                 NacosAotManifest.validate(index, event.getApplicationContext().getEnvironment(),
                     event.getApplicationContext().getClassLoader());
             }
         });
-        return builder.initializers(generated);
+        application.addInitializers(generated);
+        return true;
     }
 }

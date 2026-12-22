@@ -18,7 +18,7 @@
 --initialize-at-run-time=io.grpc.netty.shaded.io.netty,io.netty
 # Replace the old console tracing snapshot with current AOT + exercised metadata.
 --exclude-config
-.*nacos-console.*
+.*
 META-INF/native-image/com.alibaba.nacos/nacos-console/.*
 # Nacos excludes Bolt from its dependencies and selects NacosGrpcRaftRpcFactory. GraalVM 25.0.2
 # does not mind, but 25.2.4 otherwise compiles the optional Bolt provider that META-INF/services
