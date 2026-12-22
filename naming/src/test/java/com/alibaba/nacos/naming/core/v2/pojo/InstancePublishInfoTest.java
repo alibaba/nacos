@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InstancePublishInfoTest {
@@ -32,5 +33,23 @@ class InstancePublishInfoTest {
         assertEquals("1.1.1.1:8848:cluster", instancePublishInfo.getMetadataId());
         assertTrue(instancePublishInfo.equals(instancePublishInfo));
         assertFalse(instancePublishInfo.equals("other"));
+    }
+    
+    @Test
+    void testEqualsAndHashCodeIncludeCluster() {
+        InstancePublishInfo east = new InstancePublishInfo("127.0.0.1", 16000);
+        east.setCluster("east");
+        east.setHealthy(true);
+        InstancePublishInfo west = new InstancePublishInfo("127.0.0.1", 16000);
+        west.setCluster("west");
+        west.setHealthy(true);
+        InstancePublishInfo eastAgain = new InstancePublishInfo("127.0.0.1", 16000);
+        eastAgain.setCluster("east");
+        eastAgain.setHealthy(true);
+        
+        assertNotEquals(east, west);
+        assertNotEquals(east.hashCode(), west.hashCode());
+        assertEquals(east, eastAgain);
+        assertEquals(east.hashCode(), eastAgain.hashCode());
     }
 }
