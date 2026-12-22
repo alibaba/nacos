@@ -97,4 +97,14 @@ describe('parseFrontmatter / updateFrontmatterField', () => {
       '---\nname: demo\n---\nBody\n',
     );
   });
+
+  it('stops at the first delimiter line for empty frontmatter before a Setext heading', () => {
+    const md = '---\n---\nTitle\n---\n';
+    expect(stripFrontmatter(md)).toBe('Title\n---\n');
+    expect(hasNonFrontmatterMarkdownBody(md)).toBe(true);
+    expect(parseFrontmatter(md)).toEqual({});
+    expect(updateFrontmatterField(md, 'name', 'demo')).toBe(
+      '---\nname: demo\n---\nTitle\n---\n',
+    );
+  });
 });

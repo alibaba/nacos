@@ -4,7 +4,7 @@
 export function stripFrontmatter(md: string): string {
   // Both delimiters must be whole lines: a `---` inside a frontmatter value
   // (e.g. description: "Split on ---") must not end the frontmatter early.
-  return md.replace(/^---[ \t]*\r?\n(?:[\s\S]*?\r?\n)?---[ \t]*(?:\r?\n|$)/, '');
+  return md.replace(/^---[ \t]*\r?\n(?:---[ \t]*(?:\r?\n|$)|[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$))/, '');
 }
 
 /**
@@ -67,7 +67,9 @@ export function prepareSkillMarkdownPreview(md: string): string {
   return result.join('\n');
 }
 
-const FRONTMATTER_RE = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?=\r?\n|$)/;
+// Empty frontmatter is matched first so a following Setext heading underline
+// (a later whole-line `---`) is not swallowed as the closing delimiter.
+export const FRONTMATTER_RE = /^---[ \t]*\r?\n(?:---[ \t]*(?=\r?\n|$)|([\s\S]*?)\r?\n---[ \t]*(?=\r?\n|$))/;
 
 /**
  * Parse simple key-value pairs from YAML frontmatter.
