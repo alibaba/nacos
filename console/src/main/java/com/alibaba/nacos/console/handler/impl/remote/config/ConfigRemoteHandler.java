@@ -71,8 +71,10 @@ public class ConfigRemoteHandler implements ConfigHandler {
     public Page<ConfigBasicInfo> getConfigList(int pageNo, int pageSize, String dataId,
         String group,
         String namespaceId, Map<String, Object> configAdvanceInfo) throws NacosException {
-        String search = dataId.contains(ALL_PATTERN) ? Constants.CONFIG_SEARCH_BLUR
-            : Constants.CONFIG_SEARCH_ACCURATE;
+        boolean hasWildcard =
+            StringUtils.contains(dataId, ALL_PATTERN) || StringUtils.contains(group, ALL_PATTERN);
+        String search =
+            hasWildcard ? Constants.CONFIG_SEARCH_BLUR : Constants.CONFIG_SEARCH_ACCURATE;
         return listConfigInfo(search, pageNo, pageSize, dataId, group, namespaceId,
             configAdvanceInfo);
     }
