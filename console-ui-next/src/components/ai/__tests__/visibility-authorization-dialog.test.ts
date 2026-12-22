@@ -24,7 +24,9 @@ describe('VisibilityAuthorizationDialog source contract', () => {
   it('uses only the visibility grant API and never generic role or permission APIs', () => {
     expect(SOURCE).toContain('grant: authApi.grantVisibility');
     expect(SOURCE).toContain('revoke: authApi.revokeVisibility');
-    expect(SOURCE).toContain('authApi.listUsers({ pageNo: 1, pageSize: 500');
+    expect(SOURCE).toContain('authApi.listUsers(');
+    expect(SOURCE).toContain("{ pageNo: 1, pageSize: 500, search: 'blur' }");
+    expect(SOURCE).toContain('{ silentError: true }');
     expect(SOURCE).not.toContain('createRole');
     expect(SOURCE).not.toContain('createPermission');
     expect(SOURCE).not.toContain('deletePermission');
