@@ -88,15 +88,21 @@ public class ConfigQueryChainService {
             ConfigQueryChainResponse response = chain.handle(request);
             if (response.getStatus() == ConfigQueryChainResponse.ConfigQueryStatus.CONFIG_NOT_FOUND
                 && configInfoPersistService != null) {
-                ConfigInfoWrapper persisted =
-                    configInfoPersistService.findConfigInfo(request.getDataId(),
-                        request.getGroup(), request.getTenant());
-                if (persisted != null && ConfigCacheService.dumpWithMd5(persisted.getDataId(),
-                    persisted.getGroup(), persisted.getTenant(), persisted.getContent(),
-                    persisted.getMd5(),
-                    persisted.getLastModified(), persisted.getType(),
-                    persisted.getEncryptedDataKey())) {
-                    response = chain.handle(request);
+                try {
+                    ConfigInfoWrapper persisted =
+                        configInfoPersistService.findConfigInfo(request.getDataId(),
+                            request.getGroup(), request.getTenant());
+                    if (persisted != null && ConfigCacheService.dumpWithMd5(persisted.getDataId(),
+                        persisted.getGroup(), persisted.getTenant(), persisted.getContent(),
+                        persisted.getMd5(),
+                        persisted.getLastModified(), persisted.getType(),
+                        persisted.getEncryptedDataKey())) {
+                        response = chain.handle(request);
+                    }
+                } catch (ConfigDiskPathException e) {
+                    throw e;
+                } catch (Exception e) {
+                    LOGGER.warn("[Config query] Failed to repair cache miss from persistence", e);
                 }
             }
             return response;

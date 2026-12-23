@@ -118,6 +118,20 @@ class ConfigQueryChainServiceTest {
     }
     
     @Test
+    void testCacheMissKeepsNotFoundWhenPersistenceLookupFails() throws Exception {
+        ConfigQueryChainResponse notFound = new ConfigQueryChainResponse();
+        notFound.setStatus(ConfigQueryChainResponse.ConfigQueryStatus.CONFIG_NOT_FOUND);
+        ConfigQueryChainRequest request = new ConfigQueryChainRequest();
+        ConfigInfoPersistService persistService = mock(ConfigInfoPersistService.class);
+        when(persistService.findConfigInfo(request.getDataId(), request.getGroup(),
+            request.getTenant()))
+            .thenThrow(new IllegalStateException("database unavailable"));
+        ConfigQueryChainService service = createServiceWithHandler(persistService, notFound, null);
+        
+        assertSame(notFound, service.handle(request));
+    }
+    
+    @Test
     void testHandleReturnsInvalidParamWhenDiskPathIsRejected() throws Exception {
         ConfigQueryChainService service = createServiceWithHandler(null,
             new ConfigDiskPathException("group", ".."));
