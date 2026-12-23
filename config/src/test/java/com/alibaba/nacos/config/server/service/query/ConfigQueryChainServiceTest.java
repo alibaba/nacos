@@ -19,6 +19,9 @@ package com.alibaba.nacos.config.server.service.query;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.common.spi.NacosServiceLoader;
 import com.alibaba.nacos.config.server.exception.NacosConfigException;
+import com.alibaba.nacos.config.server.model.ConfigInfoWrapper;
+import com.alibaba.nacos.config.server.service.ConfigCacheService;
+import com.alibaba.nacos.config.server.service.repository.ConfigInfoPersistService;
 import com.alibaba.nacos.config.server.service.dump.disk.ConfigDiskPathException;
 import com.alibaba.nacos.config.server.service.query.enums.ResponseCode;
 import com.alibaba.nacos.config.server.service.query.handler.ConfigQueryHandler;
@@ -39,6 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verify;
 
 class ConfigQueryChainServiceTest {
     
@@ -81,6 +85,39 @@ class ConfigQueryChainServiceTest {
     }
     
     @Test
+    void testCacheMissHydratesFromPersistenceAndRetriesQuery() throws Exception {
+        ConfigQueryChainResponse notFound = new ConfigQueryChainResponse();
+        notFound.setStatus(ConfigQueryChainResponse.ConfigQueryStatus.CONFIG_NOT_FOUND);
+        ConfigQueryChainResponse found = new ConfigQueryChainResponse();
+        found.setContent("enabled: true");
+        ConfigQueryChainRequest request = new ConfigQueryChainRequest();
+        request.setDataId("application.yaml");
+        request.setGroup("DEFAULT_GROUP");
+        request.setTenant("damp");
+        ConfigInfoWrapper persisted = new ConfigInfoWrapper();
+        persisted.setDataId(request.getDataId());
+        persisted.setGroup(request.getGroup());
+        persisted.setTenant(request.getTenant());
+        persisted.setContent("enabled: true");
+        persisted.setMd5("md5");
+        persisted.setLastModified(123L);
+        persisted.setType("yaml");
+        ConfigInfoPersistService persistService = mock(ConfigInfoPersistService.class);
+        when(persistService.findConfigInfo(request.getDataId(), request.getGroup(),
+            request.getTenant())).thenReturn(persisted);
+        ConfigQueryChainService service = createServiceWithHandler(persistService, notFound, found);
+        try (MockedStatic<ConfigCacheService> cacheService =
+            Mockito.mockStatic(ConfigCacheService.class)) {
+            cacheService.when(
+                () -> ConfigCacheService.dumpWithMd5("application.yaml", "DEFAULT_GROUP", "damp",
+                    "enabled: true", "md5", 123L, "yaml", null))
+                .thenReturn(true);
+            assertSame(found, service.handle(request));
+            verify(persistService).findConfigInfo("application.yaml", "DEFAULT_GROUP", "damp");
+        }
+    }
+    
+    @Test
     void testHandleReturnsInvalidParamWhenDiskPathIsRejected() throws Exception {
         ConfigQueryChainService service = createServiceWithHandler(null,
             new ConfigDiskPathException("group", ".."));
@@ -101,12 +138,31 @@ class ConfigQueryChainServiceTest {
     
     private ConfigQueryChainService createServiceWithHandler(ConfigQueryChainResponse response,
         Exception exception) throws Exception {
+        return createServiceWithHandler(null, response, exception, null);
+    }
+    
+    private ConfigQueryChainService createServiceWithHandler(
+        ConfigInfoPersistService persistService,
+        ConfigQueryChainResponse response, ConfigQueryChainResponse retryResponse)
+        throws Exception {
+        return createServiceWithHandler(persistService, response, null, retryResponse);
+    }
+    
+    private ConfigQueryChainService createServiceWithHandler(
+        ConfigInfoPersistService persistService,
+        ConfigQueryChainResponse response, Exception exception,
+        ConfigQueryChainResponse retryResponse) throws Exception {
         try (MockedStatic<EnvUtil> envUtilMock = Mockito.mockStatic(EnvUtil.class);
             MockedStatic<NacosServiceLoader> serviceLoaderMock =
                 Mockito.mockStatic(NacosServiceLoader.class)) {
             ConfigQueryHandler handler = mock(ConfigQueryHandler.class);
             if (exception == null) {
-                when(handler.handle(any(ConfigQueryChainRequest.class))).thenReturn(response);
+                if (retryResponse == null) {
+                    when(handler.handle(any(ConfigQueryChainRequest.class))).thenReturn(response);
+                } else {
+                    when(handler.handle(any(ConfigQueryChainRequest.class))).thenReturn(response,
+                        retryResponse);
+                }
             } else {
                 when(handler.handle(any(ConfigQueryChainRequest.class))).thenThrow(exception);
             }
@@ -119,7 +175,7 @@ class ConfigQueryChainServiceTest {
             serviceLoaderMock.when(
                 () -> NacosServiceLoader.load(ConfigQueryHandlerChainBuilder.class))
                 .thenReturn(Collections.singletonList(builder));
-            return new ConfigQueryChainService();
+            return new ConfigQueryChainService(persistService);
         }
     }
 }

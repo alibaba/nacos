@@ -108,6 +108,11 @@ fallback 到正式配置。
 
 ## 8. 失败与恢复
 
+- 当正式 Config 查询在本地服务 cache 中找不到条目时，服务端必须针对相同的
+  `dataId`、`groupName` 和 `namespaceId` 执行一次持久化层查询。如果持久化记录存在，必须使用该
+  记录通过正常 dump/cache 路径回填，并在返回 `CONFIG_NOT_FOUND` 前重试查询；持久化层也不存在时，
+  仍返回 `CONFIG_NOT_FOUND`。该修复路径必须复用常规 dump 的磁盘路径校验和 cache 元数据规则，
+  不得创建新的权威记录。
 - 持久化 Config identity 被磁盘路径安全校验拒绝时，必须使用有长度边界且已处理控制字符的字段和值记录
   日志。批量、change 和 full dump 必须先继续处理其他独立 identity，再为被拒绝的 identity 保留原有的
   失败、重试及启动失败语义；不得把该拒绝转换为成功。

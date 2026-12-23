@@ -125,6 +125,13 @@ only on the persisted Config identity for the current model.
 
 ## 8. Failure And Recovery
 
+- When a formal Config query finds no local serving-cache entry, the server
+  must perform one persistence lookup for the same `dataId`, `groupName`, and
+  `namespaceId`. If a persisted record exists, the server must hydrate the
+  normal dump/cache path with that record and retry the query before returning
+  `CONFIG_NOT_FOUND`. A missing persisted record remains `CONFIG_NOT_FOUND`.
+  This repair path must use the same disk-path validation and cache metadata
+  rules as a regular dump and must not create a new authoritative record.
 - A persisted Config identity rejected by disk-path safety validation must be
   logged with a bounded, control-character-safe field and value. Batch, change,
   and full dump processing must continue independent identities before

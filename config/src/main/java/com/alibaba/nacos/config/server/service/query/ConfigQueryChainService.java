@@ -18,7 +18,10 @@ package com.alibaba.nacos.config.server.service.query;
 
 import com.alibaba.nacos.common.spi.NacosServiceLoader;
 import com.alibaba.nacos.config.server.exception.NacosConfigException;
+import com.alibaba.nacos.config.server.model.ConfigInfoWrapper;
+import com.alibaba.nacos.config.server.service.ConfigCacheService;
 import com.alibaba.nacos.config.server.service.dump.disk.ConfigDiskPathException;
+import com.alibaba.nacos.config.server.service.repository.ConfigInfoPersistService;
 import com.alibaba.nacos.config.server.service.query.enums.ResponseCode;
 import com.alibaba.nacos.config.server.service.query.model.ConfigQueryChainRequest;
 import com.alibaba.nacos.config.server.service.query.model.ConfigQueryChainResponse;
@@ -26,6 +29,7 @@ import com.alibaba.nacos.sys.env.EnvUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.util.Optional;
 
@@ -41,7 +45,20 @@ public class ConfigQueryChainService {
     
     private final ConfigQueryHandlerChain chain;
     
+    private final ConfigInfoPersistService configInfoPersistService;
+    
     public ConfigQueryChainService() {
+        this(null);
+    }
+    
+    /**
+     * Creates a query service with the persistence fallback used to repair a cache miss.
+     *
+     * @param configInfoPersistService configuration persistence service
+     */
+    @Autowired
+    public ConfigQueryChainService(ConfigInfoPersistService configInfoPersistService) {
+        this.configInfoPersistService = configInfoPersistService;
         String curChain = EnvUtil.getProperty("nacos.config.query.chain.builder", "nacos");
         Optional<ConfigQueryHandlerChainBuilder> optionalBuilder =
             NacosServiceLoader.load(ConfigQueryHandlerChainBuilder.class)
@@ -68,7 +85,21 @@ public class ConfigQueryChainService {
      */
     public ConfigQueryChainResponse handle(ConfigQueryChainRequest request) {
         try {
-            return chain.handle(request);
+            ConfigQueryChainResponse response = chain.handle(request);
+            if (response.getStatus() == ConfigQueryChainResponse.ConfigQueryStatus.CONFIG_NOT_FOUND
+                && configInfoPersistService != null) {
+                ConfigInfoWrapper persisted =
+                    configInfoPersistService.findConfigInfo(request.getDataId(),
+                        request.getGroup(), request.getTenant());
+                if (persisted != null && ConfigCacheService.dumpWithMd5(persisted.getDataId(),
+                    persisted.getGroup(), persisted.getTenant(), persisted.getContent(),
+                    persisted.getMd5(),
+                    persisted.getLastModified(), persisted.getType(),
+                    persisted.getEncryptedDataKey())) {
+                    response = chain.handle(request);
+                }
+            }
+            return response;
         } catch (ConfigDiskPathException e) {
             LOGGER.error("[Error] Config query rejected unsafe disk path: {}", e.getMessage(), e);
             return ConfigQueryChainResponse.buildFailResponse(e.getErrCode(), e.getMessage());
