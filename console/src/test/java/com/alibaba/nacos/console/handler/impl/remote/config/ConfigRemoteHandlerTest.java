@@ -84,6 +84,14 @@ class ConfigRemoteHandlerTest extends AbstractRemoteHandlerTest {
     }
     
     @Test
+    void getConfigListWithGroupPatternOnly() throws NacosException {
+        configRemoteHandler.getConfigList(1, 100, "", "*PROBE*", "namespaceId",
+            Collections.emptyMap());
+        Mockito.verify(configMaintainerService).searchConfigByDetails("", "*PROBE*", "namespaceId",
+            "blur", "", "", "", "", 1, 100);
+    }
+    
+    @Test
     void getConfigListWithoutPattern() throws NacosException {
         Page<ConfigBasicInfo> mockPage = new Page<>();
         when(configMaintainerService.searchConfigByDetails(eq("dataId"), eq("group"),

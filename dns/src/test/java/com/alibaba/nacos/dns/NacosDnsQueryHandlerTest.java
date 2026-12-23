@@ -16,12 +16,17 @@
 
 package com.alibaba.nacos.dns;
 
+import com.alibaba.nacos.api.common.Constants;
 import com.alibaba.nacos.api.naming.pojo.Instance;
 import com.alibaba.nacos.api.naming.pojo.ServiceInfo;
 import com.alibaba.nacos.naming.core.InstanceOperatorClientImpl;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.xbill.DNS.ARecord;
 import org.xbill.DNS.AAAARecord;
 import org.xbill.DNS.DClass;
@@ -157,35 +162,61 @@ class NacosDnsQueryHandlerTest {
         assertEquals(Rcode.NXDOMAIN, response.getHeader().getRcode());
     }
     
-    @Test
-    void testServiceOnlyUsesDefaultGroup() {
+    @ParameterizedTest
+    @ValueSource(ints = {Type.A, Type.AAAA, Type.SRV})
+    void testServiceOnlyUsesDefaultNamespaceAndGroup(int queryType) {
         InstanceOperatorClientImpl op = mock(InstanceOperatorClientImpl.class);
-        when(op.listInstance(anyString(), eq("DEFAULT_GROUP"),
-            eq("test-service"), any(), any(), anyBoolean()))
-            .thenReturn(buildServiceInfo(Arrays.asList(buildInstance("10.0.0.1", true, true))));
+        when(
+            op.listInstance(Constants.DEFAULT_NAMESPACE_ID, Constants.DEFAULT_GROUP, "test-service",
+                null, null, true))
+            .thenReturn(buildServiceInfo(Arrays.asList(
+                buildInstance("10.0.0.1", true, true), buildInstance("2001:db8::1", true, true))));
         
         NacosDnsQueryHandler handler =
-            new NacosDnsQueryHandler(op, buildProperties(), buildMetrics());
-        Message query = buildQuery("test-service.nacos.", Type.A, DClass.IN);
-        Message response = handler.handleQuery(query);
+            new NacosDnsQueryHandler(op, new NacosDnsProperties(), buildMetrics());
+        Message response =
+            handler.handleQuery(buildQuery("test-service.nacos.", queryType, DClass.IN));
         
         assertEquals(Rcode.NOERROR, response.getHeader().getRcode());
         List<Record> answers = response.getSection(Section.ANSWER);
-        assertEquals(1, answers.size());
-        assertEquals(Type.A, answers.get(0).getType());
+        assertEquals(queryType == Type.SRV ? 2 : 1, answers.size());
+        assertEquals(queryType, answers.get(0).getType());
     }
     
-    @Test
-    void testServiceWithGroupInDomain() {
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {" "})
+    void testBlankConfiguredDefaultGroupUsesDefaultGroup(String configuredGroup) {
         InstanceOperatorClientImpl op = mock(InstanceOperatorClientImpl.class);
-        when(op.listInstance(anyString(), eq("my-group"),
-            eq("my-service"), any(), any(), anyBoolean()))
+        when(
+            op.listInstance(Constants.DEFAULT_NAMESPACE_ID, Constants.DEFAULT_GROUP, "test-service",
+                null, null, true))
+            .thenReturn(buildServiceInfo(Arrays.asList(
+                buildInstance("10.0.0.1", true, true))));
+        
+        NacosDnsProperties properties = buildProperties();
+        properties.setNamespace(Constants.DEFAULT_NAMESPACE_ID);
+        properties.setDefaultGroup(configuredGroup);
+        NacosDnsQueryHandler handler = new NacosDnsQueryHandler(op, properties, buildMetrics());
+        Message response =
+            handler.handleQuery(buildQuery("test-service.nacos.", Type.A, DClass.IN));
+        
+        assertEquals(Rcode.NOERROR, response.getHeader().getRcode());
+        assertEquals(1, response.getSection(Section.ANSWER).size());
+    }
+    
+    @ParameterizedTest
+    @CsvSource({"my-service.nacos., custom-group", "my-service.my-group.nacos., my-group"})
+    void testServiceUsesConfiguredNamespaceAndResolvesGroup(String domain, String groupName) {
+        InstanceOperatorClientImpl op = mock(InstanceOperatorClientImpl.class);
+        when(op.listInstance("custom-namespace", groupName, "my-service", null, null, true))
             .thenReturn(buildServiceInfo(Arrays.asList(buildInstance("10.0.0.2", true, true))));
         
-        NacosDnsQueryHandler handler =
-            new NacosDnsQueryHandler(op, buildProperties(), buildMetrics());
-        Message query = buildQuery("my-service.my-group.nacos.", Type.A, DClass.IN);
-        Message response = handler.handleQuery(query);
+        NacosDnsProperties properties = buildProperties();
+        properties.setNamespace("custom-namespace");
+        properties.setDefaultGroup("custom-group");
+        NacosDnsQueryHandler handler = new NacosDnsQueryHandler(op, properties, buildMetrics());
+        Message response = handler.handleQuery(buildQuery(domain, Type.A, DClass.IN));
         
         assertEquals(Rcode.NOERROR, response.getHeader().getRcode());
         assertEquals(1, response.getSection(Section.ANSWER).size());

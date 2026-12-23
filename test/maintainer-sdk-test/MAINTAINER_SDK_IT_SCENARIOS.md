@@ -70,6 +70,14 @@ Current in-scope maintained surfaces: 11.
 - Strict coverage: 9 / 11 = 81.8%
 - Effective coverage: (9 + 2 * 0.5) / 11 = 90.9%
 
+## Config publish metadata
+
+The configuration publish suite checks ordinary and CAS updates with omitted,
+explicitly empty, and non-empty tags and descriptions, including clearing either
+field while preserving the other and combining an empty field with a non-empty
+update. A stale CAS request with explicitly empty metadata must preserve the
+stored content, tags, description, and history.
+
 ## Config detail schema (#15853)
 
 `ConfigMaintainerServiceMaintainerSdkITCase.shouldQueryConfigHistory` verifies

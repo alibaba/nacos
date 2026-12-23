@@ -1,5 +1,5 @@
 # Builds the Server as a GraalVM Native executable and runs the OpenAPI, Java SDK and Maintainer SDK
-# integration suites of it-new.yml against it. See bootstrap/README-AOT.md, "Native integration tests".
+# integration suites of it-new.yml against it. See native/README-AOT.md, "Native integration tests".
 
 name: Native Integration Test
 
@@ -59,7 +59,7 @@ jobs:
       # enables the ARD adaptor and the MCP registry; the OpenAPI suite calls both on port 9080.
       # The compiler runs with the defaults of the native profile (8 GB heap, parallelism 2) and peaks at
       # about 9.5 GiB resident. A heap of 5 GB is not enough and 6 GB peaks at 7.5 GiB, so the build does
-      # not fit the 7.5 GB self-hosted runners, see "Native integration tests" in bootstrap/README-AOT.md.
+      # not fit the 7.5 GB self-hosted runners, see "Native integration tests" in native/README-AOT.md.
       - name: Build Native Distribution
         run: |
           cat > "$RUNNER_TEMP/native-build.properties" <<'EOF'
@@ -330,8 +330,8 @@ jobs:
             test/*/target/surefire-reports/
             ${{ runner.temp }}/native-server/nacos/logs/
             ${{ runner.temp }}/nacos-it-config-summary.txt
-            bootstrap/target/native/aot-manifest.properties
-            bootstrap/target/native/classpath.args
+            native/target/native/aot-manifest.properties
+            native/target/native/classpath.args
           if-no-files-found: warn
 
       - name: Stop Server

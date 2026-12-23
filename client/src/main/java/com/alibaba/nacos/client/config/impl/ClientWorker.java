@@ -1156,6 +1156,7 @@ public class ClientWorker implements Closeable {
             // If use local config info, but the failover file is deleted, switch back to server config.
             if (cacheData.isUseLocalConfigInfo() && !file.exists()) {
                 cacheData.setUseLocalConfigInfo(false);
+                cacheData.setConsistentWithServer(false);
                 LOGGER.warn(
                     "[{}] [failover-change] failover file deleted. dataId={}, group={}, tenant={}",
                     envName,

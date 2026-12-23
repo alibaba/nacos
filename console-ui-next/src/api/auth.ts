@@ -71,13 +71,16 @@ export const authApi = {
     client.post('v3/auth/user/admin', data) as Promise<AdminResponse>,
 
   /* ---- Users ---- */
-  listUsers: (params: {
-    pageNo: number;
-    pageSize: number;
-    username?: string;
-    search?: string;
-  }): ApiResult<UserListResponse> =>
-    client.get('v3/auth/user/list', { params }) as ApiResult<UserListResponse>,
+  listUsers: (
+    params: {
+      pageNo: number;
+      pageSize: number;
+      username?: string;
+      search?: string;
+    },
+    config?: { silentError?: boolean },
+  ): ApiResult<UserListResponse> =>
+    client.get('v3/auth/user/list', { params, ...config } as never) as ApiResult<UserListResponse>,
 
   createUser: (data: { username: string; password: string }): ApiResult<boolean> =>
     client.post('v3/auth/user', data) as ApiResult<boolean>,

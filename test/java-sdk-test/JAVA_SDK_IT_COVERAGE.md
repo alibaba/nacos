@@ -38,6 +38,22 @@ HTTP API IT CI and should build this module without executing SDK IT cases.
 Destructive restart and cluster cases run through
 [`../DEFAULT_AUTH_RELIABILITY_IT.md`](../DEFAULT_AUTH_RELIABILITY_IT.md).
 
+## Config listener recovery after local failover
+
+`ClientWorkerTest.testResyncsListenerWhenFailoverFileIsRemoved` verifies that
+removing an override triggers a server check in the same listener cycle,
+delivers the server content, and does not repeat the callback on the next
+check. The shared standalone suite uses a JVM-wide Config cache path. This
+filesystem scenario is verified separately with an isolated SDK process and
+a temporary `JM.SNAPSHOT.PATH`.
+
+## Naming registration snapshots on reconnect
+
+`NamingServiceJavaSdkITCase.shouldRedoEphemeralRegistrationAndSubscriptionAfterRealServerRestart`
+changes the original instance's port and metadata and reuses the batch list after
+publishing. After restart it checks that the server exposes the original
+single and batch registrations.
+
 ## Naming push notification flag (#15902)
 
 `NamingServiceJavaSdkITCase.testCacheReplayAndPushNotificationFlags` verifies cache replay

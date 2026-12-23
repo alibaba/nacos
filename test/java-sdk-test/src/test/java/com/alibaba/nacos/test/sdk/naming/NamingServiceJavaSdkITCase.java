@@ -43,6 +43,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
@@ -56,6 +57,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -518,9 +520,15 @@ public class NamingServiceJavaSdkITCase extends JavaSdkBaseITCase {
         NamingService publisher = createNamingService();
         NamingService subscriber = createNamingService();
         String serviceName = randomServiceName("restart-redo");
+        String batchService = randomServiceName("restart-batch");
         String groupName = randomGroup("restart-redo");
-        Instance beforeRestart = buildInstance(randomPort(), Constants.DEFAULT_CLUSTER_NAME);
+        int originalPort = randomPort();
+        Instance beforeRestart = buildInstance(originalPort, Constants.DEFAULT_CLUSTER_NAME);
         Instance afterRestart = buildInstance(randomPort(), Constants.DEFAULT_CLUSTER_NAME);
+        List<Integer> batchPorts = Arrays.asList(randomPort(), randomPort());
+        List<Instance> batch = batchPorts.stream()
+                .map(port -> buildInstance(port, Constants.DEFAULT_CLUSTER_NAME))
+                .collect(Collectors.toCollection(ArrayList::new));
         AtomicReference<List<Instance>> received = new AtomicReference<>();
         EventListener listener = event -> {
             if (event instanceof NamingEvent
@@ -530,13 +538,22 @@ public class NamingServiceJavaSdkITCase extends JavaSdkBaseITCase {
         };
         addCleanup(() -> subscriber.unsubscribe(serviceName, groupName, listener));
         addCleanup(() -> publisher.deregisterInstance(serviceName, groupName, afterRestart));
-        addCleanup(() -> publisher.deregisterInstance(serviceName, groupName, beforeRestart));
+        addCleanup(() -> publisher.deregisterInstance(serviceName, groupName,
+                buildInstance(originalPort, Constants.DEFAULT_CLUSTER_NAME)));
+        addCleanup(() -> publisher.batchRegisterInstance(batchService, groupName, Collections.emptyList()));
 
         publisher.registerInstance(serviceName, groupName, beforeRestart);
+        publisher.batchRegisterInstance(batchService, groupName, batch);
         waitUntil("the initial ephemeral instance should become visible",
-                () -> containsInstance(subscriber.getAllInstances(serviceName, groupName, false),
-                        beforeRestart.getPort()));
+                () -> containsInstance(subscriber.getAllInstances(serviceName, groupName, false), originalPort));
+        waitUntil("the registered batch should become visible",
+                () -> subscriber.getAllInstances(batchService, groupName, false).size() == batchPorts.size());
         subscriber.subscribe(serviceName, groupName, listener);
+
+        beforeRestart.setPort(afterRestart.getPort());
+        beforeRestart.addMetadata("source", "changed-after-register");
+        batch.clear();
+        batch.add(buildInstance(afterRestart.getPort(), Constants.DEFAULT_CLUSTER_NAME));
         writeMarker(ready, serviceName);
 
         waitForMarker(serverStopped, "external harness should stop the standalone server");
@@ -545,8 +562,8 @@ public class NamingServiceJavaSdkITCase extends JavaSdkBaseITCase {
                 () -> "DOWN".equals(publisher.getServerStatus())
                         && "DOWN".equals(subscriber.getServerStatus()));
         assertTrue(containsInstance(subscriber.getAllInstances(serviceName, groupName, true),
-                beforeRestart.getPort()), "discovery with an active intent should keep the cached view while DOWN");
-        assertEquals(beforeRestart.getPort(),
+                originalPort), "discovery with an active intent should keep the cached view while DOWN");
+        assertEquals(originalPort,
                 subscriber.selectOneHealthyInstance(serviceName, groupName, true).getPort());
         writeMarker(downObserved, serviceName);
         waitForMarker(serverRestarted, "external harness should restart the standalone server");
@@ -555,10 +572,18 @@ public class NamingServiceJavaSdkITCase extends JavaSdkBaseITCase {
                 RECONNECT_TIMEOUT_MILLIS,
                 () -> "UP".equals(publisher.getServerStatus())
                         && "UP".equals(subscriber.getServerStatus()));
-        waitUntil("Naming redo should restore the pre-restart ephemeral instance",
+        waitUntil("Naming redo should restore single and batch registrations",
                 RECONNECT_TIMEOUT_MILLIS,
-                () -> containsInstance(subscriber.getAllInstances(serviceName, groupName, false),
-                        beforeRestart.getPort()));
+                () -> !subscriber.getAllInstances(serviceName, groupName, false).isEmpty()
+                        && !subscriber.getAllInstances(batchService, groupName, false).isEmpty());
+        Instance restored = subscriber.getAllInstances(serviceName, groupName, false).get(0);
+        List<Integer> restoredPorts = subscriber.getAllInstances(batchService, groupName, false).stream()
+                .map(Instance::getPort).sorted().collect(Collectors.toList());
+        assertAll(
+                () -> assertEquals(originalPort, restored.getPort()),
+                () -> assertEquals("java-sdk-test", restored.getMetadata().get("source")),
+                () -> assertEquals(batchPorts.stream().sorted().collect(Collectors.toList()), restoredPorts));
+
         publisher.registerInstance(serviceName, groupName, afterRestart);
         waitUntil("the subscription registered before restart should receive a later change",
                 RECONNECT_TIMEOUT_MILLIS,
