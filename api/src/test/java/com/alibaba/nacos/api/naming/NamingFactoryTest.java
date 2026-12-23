@@ -34,6 +34,13 @@ class NamingFactoryTest {
     }
     
     @Test
+    void testGrpcConnectionStateUnsupportedByLegacyImplementation() throws NacosException {
+        NacosNamingService.IS_THROW_EXCEPTION.set(false);
+        NamingService service = NamingFactory.createNamingService(new Properties());
+        assertThrows(UnsupportedOperationException.class, service::isGrpcConnected);
+    }
+    
+    @Test
     void testCreateNamingServiceByPropertiesFailure() {
         NacosNamingService.IS_THROW_EXCEPTION.set(true);
         assertThrows(NacosException.class,

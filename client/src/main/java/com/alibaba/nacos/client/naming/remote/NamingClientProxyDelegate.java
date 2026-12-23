@@ -216,6 +216,11 @@ public class NamingClientProxyDelegate implements NamingClientProxy {
     }
     
     @Override
+    public boolean isGrpcConnected() {
+        return grpcClientProxy.isGrpcConnected();
+    }
+    
+    @Override
     public boolean serverHealthy() {
         return grpcClientProxy.serverHealthy() || httpClientProxy.serverHealthy();
     }

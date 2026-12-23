@@ -704,6 +704,11 @@ public class NacosNamingService implements NamingService {
     }
     
     @Override
+    public boolean isGrpcConnected() {
+        return clientProxy.isGrpcConnected();
+    }
+    
+    @Override
     public void shutDown() throws NacosException {
         serviceInfoHolder.shutdown();
         clientProxy.shutdown();

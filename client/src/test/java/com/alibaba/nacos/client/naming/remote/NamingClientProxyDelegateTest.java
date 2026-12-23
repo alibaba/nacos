@@ -374,9 +374,29 @@ class NamingClientProxyDelegateTest {
     }
     
     @Test
-    void testServerHealthy() {
-        Mockito.when(mockGrpcClient.serverHealthy()).thenReturn(true);
+    void testGrpcConnectionStateIgnoresHttpFallback() {
+        NamingClientProxy httpClient = httpClientProxyConstruction.constructed().get(0);
+        when(mockGrpcClient.isGrpcConnected()).thenReturn(false, true);
+        when(mockGrpcClient.serverHealthy()).thenReturn(false);
+        when(httpClient.serverHealthy()).thenReturn(true);
+        
+        assertFalse(delegate.isGrpcConnected());
+        assertTrue(delegate.isGrpcConnected());
+        verify(mockGrpcClient, times(2)).isGrpcConnected();
+        verify(mockGrpcClient, Mockito.never()).serverHealthy();
+        verify(httpClient, Mockito.never()).serverHealthy();
+        
         assertTrue(delegate.serverHealthy());
+        verify(httpClient).serverHealthy();
+    }
+    
+    @Test
+    void testServerHealthySkipsHttpWhenGrpcIsHealthy() {
+        NamingClientProxy httpClient = httpClientProxyConstruction.constructed().get(0);
+        when(mockGrpcClient.serverHealthy()).thenReturn(true);
+        
+        assertTrue(delegate.serverHealthy());
+        verify(httpClient, Mockito.never()).serverHealthy();
     }
     
     @Test
