@@ -806,6 +806,7 @@
     "acpRegistrySingleEntry": "请粘贴单条 ACP Registry Agent 条目，不要粘贴 Registry 索引或数组。",
     "acpRegistryMissingFields": "ACP Registry 条目缺少必填字段：{{fields}}。",
     "acpRegistryInvalidVersion": "ACP Registry 条目 version 必须是合法的语义化版本：{{version}}。",
+    "acpRegistryDisplayNameTooLong": "ACP Registry 条目 name 不能超过 {{max}} 个 Unicode 码点。",
     "acpRegistryUnsupportedDistribution": "ACP Registry 条目必须包含受支持的分发方式：binary、npx 或 uvx。",
     "acpRemotePairRequired": "ACP 远程 URI 和传输协议需同时填写，或同时留空。",
     "acpRemoteInvalidUri": "请输入完整的 ACP 远程 URI（使用受支持的传输 scheme）；不支持相对 URI、凭据、片段或非法主机。",

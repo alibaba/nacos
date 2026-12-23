@@ -339,10 +339,12 @@ Agent 条目。`agent-client-protocol` 是存储模型和 RAD 过滤使用的协
 | `endpointSets[source=DECLARED].endpoints` | 纯 stdio 条目省略；显式配置远程调用时，包含恰好一个由 `nativeDescriptor.remote` 派生的 Endpoint。 |
 | `endpointSourceOrder` | 由用户选择声明优先或运行时优先。 |
 
-导入单条条目时，使用 Registry `id` 预填 `agentName`，允许单独调整；预览与提交共用 Nacos
-身份约束：1～64 个可打印 ASCII 字符，且不能全为空格。Registry `name` 用作 `displayName`，
-`version` 投影为 Agent Version，`description` 投影为 Agent 描述；原始条目（包括 `id` 和 `name`）
-保持不变。可选的 `protocolVersion` 遵循服务端 1～64 个可打印 ASCII 字符约束，留空时省略。
+导入单条条目时，使用 Registry `id` 预填 `agentName`，允许单独调整；未手动修改时
+预填值跟随 Registry `id`，手动修改后继续编辑条目 JSON 会保留手填名称。预览与提交共用 Nacos
+身份约束：1～64 个可打印 ASCII 字符（0x20～0x7E），且不能全为空格。Registry `name` 用作 `displayName`，
+预览与提交按服务端 128 个 Unicode 码点的展示名限制校验其码点数；原始条目（包括 `id` 和 `name`）
+保持不变。`version` 投影为 Agent Version，`description` 投影为 Agent 描述。可选的 `protocolVersion`
+遵循服务端 1～64 个非空白可打印 ASCII 字符（0x21～0x7E）约束，留空时省略。
 之后修改 Agent Version 时不会改写条目 version：Console 会提示警告，并将两者独立保存。
 粘贴整个 Registry 索引、数组、非对象 JSON、缺少 `id`、`name`、`version` 或 `distribution`
 的条目、非法语义化版本，以及不含受支持分发方式（`binary`、`npx` 或 `uvx`）的条目，

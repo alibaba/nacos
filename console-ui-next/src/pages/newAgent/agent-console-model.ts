@@ -103,6 +103,7 @@ export type AcpValidationErrorCode =
   | 'acpRegistrySingleEntry'
   | 'acpRegistryMissingFields'
   | 'acpRegistryInvalidVersion'
+  | 'acpRegistryDisplayNameTooLong'
   | 'acpRegistryUnsupportedDistribution'
   | 'acpRegistryInvalidBinaryTarget'
   | 'acpAgentNameInvalid'
@@ -215,6 +216,7 @@ function validateTransport(value: string): string {
 }
 
 const MAX_ENDPOINT_URI_LENGTH = 2048;
+const MAX_ACP_DISPLAY_NAME_CODE_POINTS = 128;
 
 function isIpv4Candidate(host: string): boolean {
   let dots = 0;
@@ -609,6 +611,13 @@ function validateAcpRegistryEntry(parsed: unknown): AcpRegistryEntrySummary {
       'ACP registry entry must contain a supported distribution: binary, npx, or uvx',
     );
   }
+  if ([...name].length > MAX_ACP_DISPLAY_NAME_CODE_POINTS) {
+    throw new AcpValidationError(
+      'acpRegistryDisplayNameTooLong',
+      `ACP registry entry name must be at most ${MAX_ACP_DISPLAY_NAME_CODE_POINTS} Unicode code points`,
+      { max: String(MAX_ACP_DISPLAY_NAME_CODE_POINTS) },
+    );
+  }
   return {
     entry: parsed,
     id,
@@ -651,7 +660,7 @@ function validateAcpProtocolVersion(value: string): string | undefined {
   if (!protocolVersion) {
     return undefined;
   }
-  if (!/^[\x20-\x7E]{1,64}$/.test(protocolVersion)) {
+  if (!/^[\x21-\x7E]{1,64}$/.test(protocolVersion)) {
     throw new AcpValidationError(
       'acpProtocolVersionInvalid',
       'ACP protocol version must contain 1 to 64 printable ASCII characters',

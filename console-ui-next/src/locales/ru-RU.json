@@ -806,6 +806,7 @@
     "acpRegistrySingleEntry": "Вставьте одну запись агента ACP Registry, а не индекс реестра или массив.",
     "acpRegistryMissingFields": "В записи ACP Registry отсутствуют обязательные поля: {{fields}}.",
     "acpRegistryInvalidVersion": "Версия записи ACP Registry должна быть корректной семантической версией: {{version}}.",
+    "acpRegistryDisplayNameTooLong": "name записи ACP Registry не должен превышать {{max}} кодовых точек Unicode.",
     "acpRegistryUnsupportedDistribution": "Запись ACP Registry должна содержать поддерживаемый способ распространения: binary, npx или uvx.",
     "acpRemotePairRequired": "Укажите одновременно URI и транспорт удалённого ACP или оставьте оба поля пустыми.",
     "acpRemoteInvalidUri": "Введите полный URI удалённого ACP с поддерживаемой схемой; относительные URI, учётные данные, фрагменты и недопустимые хосты запрещены.",

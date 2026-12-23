@@ -806,6 +806,7 @@
     "acpRegistrySingleEntry": "Paste a single ACP registry agent entry, not the registry index or an array.",
     "acpRegistryMissingFields": "ACP registry entry is missing required fields: {{fields}}.",
     "acpRegistryInvalidVersion": "ACP registry entry version must be a valid semantic version: {{version}}.",
+    "acpRegistryDisplayNameTooLong": "ACP Registry entry name must be at most {{max}} Unicode code points.",
     "acpRegistryUnsupportedDistribution": "ACP registry entry must contain a supported distribution: binary, npx, or uvx.",
     "acpRemotePairRequired": "Fill both ACP remote URI and transport, or leave both empty.",
     "acpRemoteInvalidUri": "Enter a complete ACP remote URI with a supported transport scheme. Relative URIs, credentials, fragments, and invalid hosts are not allowed.",

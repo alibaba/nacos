@@ -393,12 +393,16 @@ The preset creates one `AgentCallInterface` with this mapping:
 | `endpointSourceOrder` | Declared-first or runtime-first user selection. |
 
 Importing a single entry prefills `agentName` from the registry `id` and allows
-an independent override. Preview and submission enforce the Nacos identity
-constraint: 1 to 64 printable ASCII characters, not only spaces. The registry
-`name` becomes `displayName`, `version` becomes the Agent Version, and
-`description` becomes the Agent description. The registry entry remains unchanged,
-including its `id` and `name`. Optional `protocolVersion` follows the server's
-1 to 64 printable ASCII character constraint and is omitted when empty.
+an independent override. While the user has not edited the Agent name, the
+prefill follows the registry `id`; once edited manually, the value is kept when
+the entry JSON changes. Preview and submission enforce the Nacos identity
+constraint: 1 to 64 printable ASCII characters (0x20 to 0x7E), not only spaces.
+The registry `name` becomes `displayName`, `version` becomes the Agent Version,
+and `description` becomes the Agent description. Preview and submission validate
+the registry `name` against the server's 128 Unicode code point `displayName`
+limit; the registry entry remains unchanged, including its `id` and `name`.
+Optional `protocolVersion` follows the server's 1 to 64 non-whitespace printable
+ASCII character (0x21 to 0x7E) constraint and is omitted when empty.
 If the agent version is changed later, the entry version is not rewritten: the
 Console shows a warning and stores both values independently. The entire registry
 index, arrays, non-object JSON, entries missing `id`, `name`, `version`, or

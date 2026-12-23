@@ -464,10 +464,7 @@ export default function NewAgentPage() {
           onProtocolChange={setImportProtocol}
           onAgentCardChange={setImportAgentCard}
           onFallbackVersionChange={setImportVersion}
-          onAcpRegistryEntryChange={(value) => {
-            setImportAcpRegistryEntry(value);
-            setImportAcpAgentName(null);
-          }}
+          onAcpRegistryEntryChange={setImportAcpRegistryEntry}
           onAcpAgentNameChange={setImportAcpAgentName}
           onAcpProtocolVersionChange={setImportAcpProtocolVersion}
           onAcpRemoteUriChange={setImportAcpRemoteUri}

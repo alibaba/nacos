@@ -729,6 +729,43 @@ describe('Agent Console editor model', () => {
     expect(parseInterface(draft).nativeDescriptor).toEqual({ registry: entry });
   });
 
+  it('validates the ACP displayName limit by Unicode code points in preview and submit', () => {
+    for (const name of ['a'.repeat(128), '😀'.repeat(128)]) {
+      const entry = { ...ACP_ENTRY, id: 'code-agent', name };
+      const projection = projectAcpRegistryEntry(JSON.stringify(entry));
+      expect(projection.displayName).toBe(name);
+      const draft = buildDraftCreateData('public', acpValuesFromProjection(projection), true,
+        'direct', [projection.protocolEditor]);
+      expect(draft.displayName).toBe(name);
+      expect(parseInterface(draft).nativeDescriptor).toEqual({ registry: entry });
+      expect(JSON.parse(projection.protocolEditor.acpRegistryEntry)).toEqual(entry);
+    }
+
+    for (const name of ['a'.repeat(129), '😀'.repeat(129)]) {
+      const entry = { ...ACP_ENTRY, id: 'code-agent', name };
+      const text = JSON.stringify(entry);
+      expect(() => projectAcpRegistryEntry(text))
+        .toThrow('ACP registry entry name must be at most 128 Unicode code points');
+      expect(validateAcpEditor(text, '', '').entryError?.code)
+        .toBe('acpRegistryDisplayNameTooLong');
+      expect(() => buildDraftCreateData('public', values({
+        protocolEditorKind: 'acp', acpRegistryEntry: text,
+      }), true, 'direct')).toThrow(AcpValidationError);
+    }
+  });
+
+  it('preserves a manually overridden ACP agent name while the Registry entry is edited', () => {
+    const entry = { ...ACP_ENTRY, id: 'code-agent' };
+    const editedEntry = { ...entry, description: 'Updated description' };
+    const projection = projectAcpRegistryEntry(JSON.stringify(editedEntry), { agentName: 'team-a' });
+    expect(projection.agentName).toBe('team-a');
+    expect(projection.displayName).toBe(entry.name);
+    const draft = buildDraftCreateData('public', acpValuesFromProjection(projection), true, 'direct',
+      [projection.protocolEditor]);
+    expect(draft.agentName).toBe('team-a');
+    expect(parseInterface(draft).nativeDescriptor).toEqual({ registry: editedEntry });
+  });
+
   it('allows overriding the imported Agent identity without rewriting the Registry', () => {
     const projection = projectAcpRegistryEntry(JSON.stringify(ACP_ENTRY), { agentName: 'custom-id' });
     expect(projection.agentName).toBe('custom-id');
@@ -740,7 +777,7 @@ describe('Agent Console editor model', () => {
       .toThrow('Agent name must contain 1 to 64 printable ASCII characters and not be blank');
   });
 
-  it.each(['A'.repeat(65), '协议', 'bad\nversion'])('rejects invalid ACP protocol version %j in preview and submit', (protocolVersion) => {
+  it.each(['A'.repeat(65), '协议', 'bad\nversion', '1 0'])('rejects invalid ACP protocol version %j in preview and submit', (protocolVersion) => {
     expect(() => projectAcpRegistryEntry(JSON.stringify(ACP_ENTRY), { protocolVersion }))
       .toThrow('ACP protocol version must contain 1 to 64 printable ASCII characters');
     expect(validateAcpEditor(JSON.stringify(ACP_ENTRY), '', '', protocolVersion).protocolVersionError?.code)
