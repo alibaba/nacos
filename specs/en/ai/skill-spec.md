@@ -187,13 +187,16 @@ provider. The effective AI Resource storage provider controls new writes only an
 must not redirect existing versions. A legacy descriptor without `provider`
 belongs to `nacos_config`.
 
-New Skill version descriptors must include `resourceMetadata`, keyed by the
-same relative paths as `files`, excluding `SKILL.md`. Store the normalized
-encoding and any custom resource metadata. Use `{}` for a resource without
-metadata. Reads must use these entries even if file classification rules
-change. If the field exists but a resource has a missing or malformed entry,
-report a storage error. Only legacy descriptors without `resourceMetadata`
-infer encoding from file names.
+New Skill version descriptors must always include a top-level `resourceMetadata`
+object. Store only resources with non-empty metadata, keyed by their relative
+paths in `files` (excluding `SKILL.md`). Preserve the normalized encoding and
+any custom metadata. If no resource has metadata, write `"resourceMetadata": {}`.
+
+On read, only legacy descriptors without the top-level field may infer encoding
+from file names. When the field is present, it and every entry value must be
+JSON objects. Report a storage error for any other type, including `null`.
+A missing path or an empty object `{}` means the resource has no metadata
+(`null`), even if its file name would otherwise imply Base64 encoding.
 
 Updating or overwriting a draft replaces the complete Skill package content.
 After the replacement files are written, files referenced by the previous

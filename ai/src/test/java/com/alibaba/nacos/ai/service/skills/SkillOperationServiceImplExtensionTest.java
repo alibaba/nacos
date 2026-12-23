@@ -53,6 +53,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
@@ -603,21 +605,52 @@ class SkillOperationServiceImplExtensionTest {
         assertEquals("s", recovered.getName());
     }
     
-    @Test
-    void testInvalidResourceMetadataDoesNotFallBackToFileName() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "[]", "{\"assets/config.snippet\":null}",
+        "{\"assets/config.snippet\":42}", "{\"unused\":\"invalid\"}"})
+    void testInvalidResourceMetadataDoesNotFallBackToFileName(String metadata) {
         SkillDraftSupport support =
             (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
-        String path = "assets/demo.snippet";
+        String descriptor =
+            "{\"files\":[\"assets/config.snippet\"],\"resourceMetadata\":" + metadata + "}";
+        NacosException error = assertThrows(NacosException.class,
+            () -> support.loadSkillFromStorage(NS, "s", "1.0.0", descriptor));
+        assertEquals(NacosException.SERVER_ERROR, error.getErrCode());
+    }
+    
+    @Test
+    void testEmptyResourceMetadataPreservesPlainSnippet() throws Exception {
+        SkillDraftSupport support =
+            (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
+        String path = "assets/config.snippet";
+        String descriptor =
+            JacksonUtils.toJson(Map.of("files", List.of(path), "resourceMetadata", Map.of()));
         when(mockStorage.get(any(StorageKey.class)))
             .thenReturn("test".getBytes(StandardCharsets.UTF_8));
-        for (Object invalid : List.of("invalid", Map.of(), Map.of(path, "invalid"))) {
-            String descriptor =
-                JacksonUtils.toJson(Map.of("files", List.of(path), "resourceMetadata", invalid));
-            NacosException error = assertThrows(NacosException.class,
-                () -> support.loadSkillFromStorage(NS, "s", "1.0.0", descriptor));
-            assertEquals(NacosException.SERVER_ERROR, error.getErrCode());
-            assertTrue(error.getMessage().contains(path));
-        }
+        
+        Skill loaded = support.loadSkillFromStorage(NS, "s", "1.0.0", descriptor);
+        SkillResource snippet =
+            loaded.getResource().get(SkillUtils.generateResourceId("assets", "config.snippet"));
+        assertEquals("test", snippet.getContent());
+        assertNull(snippet.getMetadata());
+    }
+    
+    @Test
+    void testWriteEmptyResourceMetadataForPlainTextFiles() {
+        SkillDraftSupport support =
+            (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
+        Skill skill = new Skill();
+        skill.setName("s");
+        SkillResource guide = new SkillResource();
+        guide.setName("guide.md");
+        SkillResource notes = new SkillResource();
+        notes.setName("notes.md");
+        notes.setMetadata(Map.of());
+        skill.setResource(Map.of("guide.md", guide, "notes.md", notes));
+        
+        String json = support.buildStorageJson(NS, skill, "1.0.0", List.of("guide.md", "notes.md"),
+            null, "nacos_config");
+        assertEquals(Map.of(), JacksonUtils.toObj(json, Map.class).get("resourceMetadata"));
     }
     
     @Test
@@ -648,7 +681,12 @@ class SkillOperationServiceImplExtensionTest {
         assertEquals(encoded, loaded.getResource().get(textId).getMetadata());
         String json = support.buildStorageJson(NS, loaded, "2.0.0", List.of(binaryPath, textPath),
             null, "nacos_config");
-        assertEquals(metadata, JacksonUtils.toObj(json, Map.class).get("resourceMetadata"));
+        assertEquals(Map.of(textPath, encoded),
+            JacksonUtils.toObj(json, Map.class).get("resourceMetadata"));
+        
+        Skill reloaded = support.loadSkillFromStorage(NS, "s", "2.0.0", json);
+        assertNull(reloaded.getResource().get(binaryId).getMetadata());
+        assertEquals(encoded, reloaded.getResource().get(textId).getMetadata());
     }
     
     @Test

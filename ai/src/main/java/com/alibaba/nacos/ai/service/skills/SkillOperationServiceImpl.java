@@ -70,6 +70,7 @@ import com.alibaba.nacos.common.paramcheck.AbstractParamChecker;
 import com.alibaba.nacos.common.paramcheck.ParamCheckResponse;
 import com.alibaba.nacos.common.paramcheck.ParamCheckerManager;
 import com.alibaba.nacos.common.paramcheck.ParamInfo;
+import com.alibaba.nacos.common.utils.CollectionUtils;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.common.utils.VersionUtils;
@@ -1462,9 +1463,8 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         Map<String, Map<String, Object>> byPath = new LinkedHashMap<>();
         if (skill.getResource() != null) {
             for (SkillResource resource : skill.getResource().values()) {
-                if (resource != null) {
-                    byPath.put(buildResourceFilePath(resource), resource.getMetadata() == null
-                        ? Collections.emptyMap() : resource.getMetadata());
+                if (resource != null && !CollectionUtils.isMapEmpty(resource.getMetadata())) {
+                    byPath.put(buildResourceFilePath(resource), resource.getMetadata());
                 }
             }
         }
@@ -1754,6 +1754,27 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         return files instanceof List ? (List<String>) files : null;
     }
     
+    /**
+     * Return null only for legacy descriptors. An empty map still disables file name inference.
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Map<String, Object>> storageResourceMetadata(
+        Map<String, Object> descriptor) throws NacosException {
+        if (!descriptor.containsKey(RESOURCE_METADATA)) {
+            return null;
+        }
+        if (!(descriptor.get(RESOURCE_METADATA) instanceof Map<?, ?> byPath)) {
+            throw new NacosException(NacosException.SERVER_ERROR, "Invalid Skill resourceMetadata");
+        }
+        for (Map.Entry<?, ?> entry : byPath.entrySet()) {
+            if (!(entry.getValue() instanceof Map<?, ?>)) {
+                throw new NacosException(NacosException.SERVER_ERROR,
+                    "Invalid Skill resource metadata for " + entry.getKey());
+            }
+        }
+        return (Map<String, Map<String, Object>>) byPath;
+    }
+    
     private static String parseStorageProvider(String storageJson) {
         return storageProvider(parseMetadata(storageJson));
     }
@@ -1973,6 +1994,7 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         String provider, List<String> files, Map<String, Object> descriptor) throws NacosException {
         Skill skill = new Skill();
         skill.setNamespaceId(namespaceId);
+        Map<String, Map<String, Object>> resourceMetadata = storageResourceMetadata(descriptor);
         Map<String, SkillResource> resourceMap = new HashMap<>(files.size());
         
         for (String filePath : files) {
@@ -1989,7 +2011,7 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                 parseSkillBaseInfoFromSkillMd(fileContent, skill);
             } else {
                 SkillResource resource =
-                    buildResourceFromStoredFile(filePath, fileContent, descriptor);
+                    buildResourceFromStoredFile(filePath, fileContent, resourceMetadata);
                 String resourceId =
                     SkillUtils.generateResourceId(resource.getType(), resource.getName());
                 resourceMap.put(resourceId, resource);
@@ -2010,11 +2032,10 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     
     /**
      * Reconstruct a SkillResource from a stored file path and its raw content.
-     * Only legacy versions without resource metadata infer encoding from the current file name.
+     * Only legacy descriptors without the resourceMetadata field infer encoding from the file name.
      */
-    @SuppressWarnings("unchecked")
     private static SkillResource buildResourceFromStoredFile(String filePath, String content,
-        Map<String, Object> descriptor) throws NacosException {
+        Map<String, Map<String, Object>> resourceMetadata) {
         SkillResource resource = new SkillResource();
         int idx = filePath.lastIndexOf('/');
         String type = idx > 0 ? filePath.substring(0, idx) : "";
@@ -2022,14 +2043,10 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         resource.setType(type);
         resource.setName(name);
         resource.setContent(content);
-        if (descriptor.containsKey(RESOURCE_METADATA)) {
-            if (!(descriptor.get(RESOURCE_METADATA) instanceof Map<?, ?> byPath)
-                || !(byPath.get(filePath) instanceof Map<?, ?> metadata)) {
-                throw new NacosException(NacosException.SERVER_ERROR,
-                    "Invalid Skill resource metadata for " + filePath);
-            }
-            if (!metadata.isEmpty()) {
-                resource.setMetadata((Map<String, Object>) metadata);
+        if (resourceMetadata != null) {
+            Map<String, Object> metadata = resourceMetadata.get(filePath);
+            if (!CollectionUtils.isMapEmpty(metadata)) {
+                resource.setMetadata(metadata);
             }
         } else if (isBinaryResource(name)) {
             Map<String, Object> metadata = new HashMap<>(2);
