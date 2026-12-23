@@ -49,6 +49,7 @@ interface ChatEditorFields {
 }
 
 export interface StructuredProtocolEditorValues extends ChatEditorFields {
+  originalCustomInterface?: AgentCallInterface;
   protocolEditorKind: StructuredProtocolEditorKind;
   agUiUrl: string;
   agentCard: string;
@@ -82,6 +83,7 @@ export type AgentVersionAction =
   | 'deleteDraft';
 
 export interface AgentEditorValues extends ChatEditorFields {
+  originalCustomInterface?: AgentCallInterface;
   agentName: string;
   version: string;
   displayName: string;
@@ -434,8 +436,8 @@ export function validateChatUrl(value: string): string {
   const query = uri.indexOf('?');
   if (query >= 0) {
     for (const key of new URLSearchParams(uri.slice(query + 1)).keys()) {
-      if (/^((x[-_]?)?api[-_]?key|access[-_]?token|token|authorization|password)$/i.test(key)) {
-        throw new Error('Chat Completions URL must not include credentials');
+      if (/^((x[-_]?)?api[-_]?key|access[-_]?token|token|authorization|password|client[-_]?secret|refresh[-_]?token)$/i.test(key)) {
+        throw new Error('Remove credentials from the Chat Completions URL');
       }
     }
   }
@@ -669,6 +671,7 @@ function editorFromValues(values: AgentEditorValues): StructuredProtocolEditorVa
   }
   return {
     protocolEditorKind: values.protocolEditorKind,
+    originalCustomInterface: values.originalCustomInterface,
     agUiUrl: values.agUiUrl,
     chatUrl: values.chatUrl,
     chatModel: values.chatModel,
@@ -712,6 +715,18 @@ function buildStructuredCallInterface(
       endpointSourceOrder: endpointSourceOrder(editor.endpointSourceMode),
       endpointSets: [{ source: 'DECLARED', endpoints: [{ uri, transport }] }],
     };
+  }
+  if (editor.originalCustomInterface) {
+    // The editor cannot distinguish an absent DECLARED set from an explicitly empty one.
+    const original = protocolEditorFields(editor.originalCustomInterface);
+    if (editor.customProtocol === original.customProtocol
+        && editor.customProtocolVersion === original.customProtocolVersion
+        && editor.customDescriptorMediaType === original.customDescriptorMediaType
+        && editor.customNativeDescriptor === original.customNativeDescriptor
+        && editor.endpointSourceMode === original.endpointSourceMode
+        && JSON.stringify(editor.declaredEndpoints) === JSON.stringify(original.declaredEndpoints)) {
+      return editor.originalCustomInterface;
+    }
   }
   const nativeDescriptor = parseJson(
     required(editor.customNativeDescriptor, 'nativeDescriptor'),
@@ -1121,6 +1136,7 @@ function protocolEditorFields(callInterface: AgentCallInterface): ProtocolEditor
   return {
     ...common,
     protocolEditorKind: 'custom',
+    originalCustomInterface: callInterface,
     customProtocol: callInterface.protocol,
     customProtocolVersion: callInterface.protocolVersion || '',
     customDescriptorMediaType: callInterface.descriptorMediaType || '',

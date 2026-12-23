@@ -292,6 +292,38 @@ describe('Agent Console editor model', () => {
       }), true, 'direct')).toThrow('Chat Completions URL');
     });
 
+    it.each([
+      'client_secret', 'refresh_token', 'Client-Secret', 'REFRESH-TOKEN',
+      'clientSecret', 'refreshToken', 'ClIeNt%5FSeCrEt', 'REFRESH%5ftoKEN',
+    ])(
+      'rejects %s on create and edit without exposing the URL',
+      (key) => {
+        const chatUrl = url + '?team=a&' + key + '=demo';
+        const create = { ...createStructuredProtocolEditor(protocol), chatUrl };
+        const [edit] = callInterfacesToProtocolEditors([preset]);
+        edit.chatUrl = chatUrl;
+        const message = /^Remove credentials from the Chat Completions URL$/;
+        expect(() => buildDraftCreateData('public', values(), true, 'direct', [create]))
+          .toThrow(message);
+        expect(() => buildDraftUpdateData('public', values(), [edit])).toThrow(message);
+      },
+    );
+
+    it.each([
+      'api-version=2025-01-01&team=a',
+      'pageToken=next&key=region&client.secret=label&refresh.token=label',
+      'max_tokens=1024&token_limit=512&keyspace=a&route=token%2Fsecret&team=a&team=b',
+    ])('preserves non-sensitive query parameters in both URL projections: %s', (query) => {
+      const chatUrl = url + '?' + query;
+      const editor = { ...createStructuredProtocolEditor(protocol), chatUrl };
+      const saved = parseInterface(buildDraftCreateData('public', values(), true, 'direct', [editor]));
+      expect(saved.nativeDescriptor).toEqual({ url: chatUrl });
+      expect(saved.endpointSets?.[0].endpoints[0].uri).toBe(chatUrl);
+      const editors = callInterfacesToProtocolEditors([saved]);
+      expect(editors[0].protocolEditorKind).toBe(protocol);
+      expect(parseInterface(buildDraftUpdateData('public', values(), editors))).toEqual(saved);
+    });
+
     it('does not echo credentials in Chat Completions URL errors', () => {
       expect(() => validateChatUrl('https://user:secret@example.com/chat'))
         .toThrow(/^Invalid Chat Completions URL$/);
@@ -305,6 +337,58 @@ describe('Agent Console editor model', () => {
       const update = buildDraftUpdateData('public', values({ changeDescription }), editors);
       expect(update.changeDescription).toBe(changeDescription);
       expect(JSON.parse(update.callInterfaces)).toEqual([chat]);
+    });
+
+    it.each([false, true])('preserves Custom DECLARED set presence (%s) until edited', (present) => {
+      const original: AgentCallInterface = {
+        protocol,
+        descriptorMediaType: 'application/json',
+        nativeDescriptor: { url, extra: true },
+        endpointSourceOrder: ['DECLARED', 'RUNTIME'],
+      };
+      if (present) {
+        original.endpointSets = [{ source: 'DECLARED', endpoints: [] }];
+      }
+      const editors = callInterfacesToProtocolEditors([original]);
+      const single = callInterfacesToEditorValues([original]);
+      const changeDescription = 'Only change the description';
+      expect(editors[0].protocolEditorKind).toBe('custom');
+      for (const update of [
+        buildDraftUpdateData('public', values({ changeDescription }), editors),
+        buildDraftUpdateData('public', values({ ...single, changeDescription })),
+      ]) {
+        expect(update.changeDescription).toBe(changeDescription);
+        expect(JSON.parse(update.callInterfaces)).toStrictEqual([original]);
+      }
+      editors[0].declaredEndpoints = [endpoint];
+      expect(parseInterface(buildDraftUpdateData('public', values(), editors))).toEqual({
+        ...original, endpointSets: [{ source: 'DECLARED', endpoints: [endpoint] }],
+      });
+    });
+
+    it('rebuilds an edited Custom descriptor without changing adjacent interfaces', () => {
+      const original = { ...preset, nativeDescriptor: { url, extra: true } };
+      const nativeDescriptor = { url, extra: false };
+      const customNativeDescriptor = JSON.stringify(nativeDescriptor);
+      const single = callInterfacesToEditorValues([original]);
+      const updated = buildDraftUpdateData('public', values({ ...single, customNativeDescriptor }));
+      expect(parseInterface(updated)).toEqual({ ...original, nativeDescriptor });
+
+      const editors = callInterfacesToProtocolEditors([...CALL_INTERFACES, original]);
+      editors[1].customNativeDescriptor = customNativeDescriptor;
+      const multi = buildDraftUpdateData('public', values(), editors);
+      expect(JSON.parse(multi.callInterfaces)).toStrictEqual([
+        ...CALL_INTERFACES, { ...original, nativeDescriptor },
+      ]);
+    });
+
+    it('uses the selected preset after switching away from Custom', () => {
+      const original = { ...preset, nativeDescriptor: { url, extra: true } };
+      const [editor] = callInterfacesToProtocolEditors([original]);
+      editor.protocolEditorKind = protocol;
+      editor.chatUrl = url;
+      const updated = buildDraftUpdateData('public', values(), [editor]);
+      expect(parseInterface(updated)).toEqual({ ...preset, nativeDescriptor: { url } });
     });
 
     const customCases: Partial<AgentCallInterface>[] = [
@@ -1091,6 +1175,7 @@ describe('Agent Console editor model', () => {
     });
     expect(callInterfacesToEditorValues(CALL_INTERFACES)).toEqual({
       protocolEditorKind: 'custom',
+      originalCustomInterface: CALL_INTERFACES[0],
       customProtocol: 'custom',
       customProtocolVersion: '1.0.0',
       customDescriptorMediaType: 'application/json',
