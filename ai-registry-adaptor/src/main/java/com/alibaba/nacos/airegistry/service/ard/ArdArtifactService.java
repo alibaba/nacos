@@ -41,6 +41,7 @@ import com.alibaba.nacos.airegistry.config.ConditionalOnArdEnabled;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.airegistry.constant.ArdProtocolConstants;
+import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
@@ -115,7 +116,9 @@ public class ArdArtifactService {
             }
             McpServerDetailInfo detail = mcpServerOperationService.getMcpServerDetail(namespaceId,
                 null, resourceName, version);
-            return new ArdArtifact(ArdProtocolConstants.MEDIA_TYPE_MCP, detail);
+            McpServerDetailInfo artifact = new McpServerDetailInfo();
+            BeanUtils.copyProperties(detail, artifact, "sharedConfig");
+            return new ArdArtifact(ArdProtocolConstants.MEDIA_TYPE_MCP, artifact);
         }
         if (Constants.Agent.RESOURCE_TYPE_AGENT.equals(resourceType)) {
             return agentArtifact(namespaceId, resourceName, version, contentDigest,

@@ -31,6 +31,7 @@ import com.alibaba.nacos.api.ai.constant.AiConstants;
 import com.alibaba.nacos.api.ai.model.mcp.McpEndpointSpec;
 import com.alibaba.nacos.api.ai.model.mcp.McpResourceSpecification;
 import com.alibaba.nacos.api.ai.model.mcp.McpServerBasicInfo;
+import com.alibaba.nacos.api.ai.model.mcp.McpSharedConfig;
 import com.alibaba.nacos.api.ai.model.mcp.McpServerDetailInfo;
 import com.alibaba.nacos.api.ai.model.mcp.McpServerVersionInfo;
 import com.alibaba.nacos.api.ai.model.mcp.McpToolSpecification;
@@ -205,6 +206,29 @@ class LegacyMcpOperationServiceTest {
         verify(mcpServerIndex).removeMcpServerById(MCP_ID);
         verify(indexMaintenanceService).schedule(NAMESPACE_ID,
             AiResourceConstants.RESOURCE_TYPE_MCP, MCP_NAME);
+    }
+    
+    @Test
+    void testLegacyUpdateRetainsSharedConfigForOlderWriters() throws Exception {
+        when(manifestStorage.get(NAMESPACE_ID, MCP_ID)).thenReturn(manifest(VERSION_ONE));
+        when(mcpServerIndex.getMcpServerByName(NAMESPACE_ID, MCP_NAME))
+            .thenReturn(McpServerIndexData.newIndexData(MCP_ID, NAMESPACE_ID));
+        McpServerStorageInfo previous = server(VERSION_ONE, false, false);
+        McpSharedConfig config = new McpSharedConfig();
+        config.setFormat("json");
+        config.setContent("{\"region\":\"west\"}");
+        previous.setSharedConfig(config);
+        when(versionStorageService.loadIfPresent(any())).thenReturn(
+            new McpVersionStorageContents(serverBytes(previous), null, null));
+        service.updateMcpServer(NAMESPACE_ID, true, specification(VERSION_ONE, "changed"),
+            null, null, null, true);
+        ArgumentCaptor<McpVersionStorageContents> contents =
+            ArgumentCaptor.forClass(McpVersionStorageContents.class);
+        verify(versionStorageService).save(any(), contents.capture());
+        McpServerStorageInfo stored = JacksonUtils.toObj(
+            new String(contents.getValue().getServerContent(), StandardCharsets.UTF_8),
+            McpServerStorageInfo.class);
+        assertEquals(config.getContent(), stored.getSharedConfig().getContent());
     }
     
     @Test

@@ -288,6 +288,7 @@ public class McpLifecycleOperationService implements McpOperationService {
             identity.name, RESOURCE_TYPE, identity.version);
         requireWorkingPointer(lifecycle.resource, identity.version,
             AiResourceConstants.VERSION_STATUS_DRAFT);
+        retainServerSettings(lifecycle, row, serverSpecification, false);
         serverSpecification.setId(lifecycle.mcpId);
         PreparedVersion prepared = prepareVersion(normalizedNamespace, lifecycle.mcpId,
             serverSpecification, toolSpecification, resourceSpecification, endpointSpecification,
@@ -614,6 +615,7 @@ public class McpLifecycleOperationService implements McpOperationService {
         LifecycleResource lifecycle = new LifecycleResource(resource, mcpId, latest,
             Collections.singletonList(row));
         McpServerDetailInfo result = loadMcpServerContent(lifecycle, row);
+        result.setSharedConfig(null);
         result.setDescription(resource.getDesc());
         ServerVersionDetail versionDetail = copyVersionDetail(result.getVersionDetail());
         versionDetail.setVersion(latest);
@@ -726,13 +728,11 @@ public class McpLifecycleOperationService implements McpOperationService {
         }
         if (isPublish) {
             requireVersionDetail(serverSpecification).setRelease_date(now());
-        } else if (existingVersion != null
-            && StringUtils.isBlank(requireVersionDetail(serverSpecification).getRelease_date())) {
-            LoadedVersion existing = loadVersion(lifecycle, existingVersion);
-            if (existing.server.getVersionDetail() != null) {
-                requireVersionDetail(serverSpecification).setRelease_date(
-                    existing.server.getVersionDetail().getRelease_date());
-            }
+        }
+        boolean retainDate = !isPublish
+            && StringUtils.isBlank(requireVersionDetail(serverSpecification).getRelease_date());
+        if (existingVersion != null) {
+            retainServerSettings(lifecycle, existingVersion, serverSpecification, retainDate);
         }
         PreparedVersion prepared = prepareVersion(normalizedNamespace, lifecycle.mcpId,
             serverSpecification, toolSpecification, resourceSpecification, endpointSpecification,
@@ -975,6 +975,8 @@ public class McpLifecycleOperationService implements McpOperationService {
         boolean overrideExisting) throws NacosException {
         McpServerStorageInfo server = new McpServerStorageInfo();
         BeanUtils.copyProperties(serverSpecification, server);
+        server.setSharedConfig(
+            McpSharedConfigSupport.forStorage(serverSpecification.getSharedConfig()));
         server.setId(mcpId);
         ServerVersionDetail versionDetail = copyVersionDetail(
             requireVersionDetail(serverSpecification));
@@ -1240,7 +1242,7 @@ public class McpLifecycleOperationService implements McpOperationService {
         LoadedVersion latestVersion = loadVersion(lifecycle, latestRow);
         McpServerVersionInfo manifest = new McpServerVersionInfo();
         if (retainedServingPresentation == null) {
-            BeanUtils.copyProperties(latestVersion.server, manifest);
+            BeanUtils.copyProperties(latestVersion.server, manifest, "sharedConfig");
         } else {
             if (!lifecycle.mcpId.equals(retainedServingPresentation.getId())
                 || !resource.getName().equals(retainedServingPresentation.getName())) {
@@ -1249,7 +1251,7 @@ public class McpLifecycleOperationService implements McpOperationService {
                         + resource.getName(),
                     null);
             }
-            BeanUtils.copyProperties(retainedServingPresentation, manifest);
+            BeanUtils.copyProperties(retainedServingPresentation, manifest, "sharedConfig");
         }
         manifest.setId(lifecycle.mcpId);
         manifest.setName(resource.getName());
@@ -1297,7 +1299,7 @@ public class McpLifecycleOperationService implements McpOperationService {
         AiResourceVersion selected = resolveVersion(lifecycle, null);
         LoadedVersion loaded = loadVersion(lifecycle, selected);
         McpServerVersionInfo result = new McpServerVersionInfo();
-        BeanUtils.copyProperties(loaded.server, result);
+        BeanUtils.copyProperties(loaded.server, result, "sharedConfig");
         result.setId(lifecycle.mcpId);
         result.setNamespaceId(lifecycle.resource.getNamespaceId());
         result.setEnabled(isResourceEnabled(lifecycle.resource)
@@ -1509,7 +1511,30 @@ public class McpLifecycleOperationService implements McpOperationService {
         validateVersionRow(lifecycle.resource, row);
         McpVersionStorageDescriptor descriptor = descriptor(row);
         McpVersionStorageContents contents = versionStorageService.load(descriptor);
-        McpServerStorageInfo server = decode(contents.getServerContent(),
+        return new LoadedVersion(row, contents,
+            decodeServer(lifecycle, row, contents.getServerContent()));
+    }
+    
+    private void retainServerSettings(LifecycleResource lifecycle, AiResourceVersion row,
+        McpServerBasicInfo replacement, boolean retainDate) throws NacosException {
+        if (!retainDate && replacement.getSharedConfig() != null) {
+            return;
+        }
+        validateVersionRow(lifecycle.resource, row);
+        McpServerStorageInfo existing = decodeServer(lifecycle, row,
+            versionStorageService.loadServer(descriptor(row)));
+        if (replacement.getSharedConfig() == null) {
+            replacement.setSharedConfig(existing.getSharedConfig());
+        }
+        if (retainDate) {
+            requireVersionDetail(replacement).setRelease_date(
+                existing.getVersionDetail().getRelease_date());
+        }
+    }
+    
+    private McpServerStorageInfo decodeServer(LifecycleResource lifecycle, AiResourceVersion row,
+        byte[] content) throws NacosException {
+        McpServerStorageInfo server = decode(content,
             McpServerStorageInfo.class, "Server", row.getName(), row.getVersion());
         String contentVersion = server.getVersionDetail() == null ? server.getVersion()
             : server.getVersionDetail().getVersion();
@@ -1522,7 +1547,7 @@ public class McpLifecycleOperationService implements McpOperationService {
             throw integrityFailure("MCP Server content identity does not match lifecycle Version "
                 + row.getName() + ':' + row.getVersion(), null);
         }
-        return new LoadedVersion(row, contents, server);
+        return server;
     }
     
     private void injectOptionalContent(LoadedVersion loaded, McpServerDetailInfo result,
@@ -1692,6 +1717,7 @@ public class McpLifecycleOperationService implements McpOperationService {
         if (StringUtils.isBlank(serverSpecification.getName())) {
             throw invalidParameter("MCP server name must not be blank", null);
         }
+        McpSharedConfigSupport.validate(serverSpecification.getSharedConfig());
         ServerVersionDetail versionDetail = requireVersionDetail(serverSpecification);
         return new VersionIdentity(serverSpecification.getName(), versionDetail.getVersion());
     }

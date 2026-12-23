@@ -164,6 +164,11 @@ export interface McpIcon {
 
 // ===== Server Basic Info =====
 
+export interface McpSharedConfig {
+  format: 'json' | 'yaml';
+  content: string;
+}
+
 export interface McpServerBasicInfo {
   id?: string;
   name: string;
@@ -178,6 +183,7 @@ export interface McpServerBasicInfo {
   versionDetail?: McpVersionDetail;
   version?: string;
   remoteServerConfig?: McpRemoteServerConfig;
+  sharedConfig?: McpSharedConfig;
   localServerConfig?: Record<string, unknown>;
   enabled: boolean;
   status?: McpStatus;

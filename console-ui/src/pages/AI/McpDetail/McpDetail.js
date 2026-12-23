@@ -1345,6 +1345,15 @@ class McpDetail extends React.Component {
 
           <Divider></Divider>
 
+          {this.state.serverConfig?.sharedConfig && (
+            <div className="mcp-margin-bottom-24">
+              <h2 className="mcp-section-title">
+                {locale.sharedConfig} ({this.state.serverConfig.sharedConfig.format.toUpperCase()})
+              </h2>
+              <pre className="mcp-code-block">{this.state.serverConfig.sharedConfig.content}</pre>
+            </div>
+          )}
+
           {/* 响应式布局：桌面端左右分栏，移动端上下堆叠 */}
           <div className="responsive-layout">
             {/* 左侧：Package 和 Tool 信息 */}

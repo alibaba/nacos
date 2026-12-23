@@ -48,6 +48,24 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class McpPublishClientOpenApiITCase extends McpClientOpenApiBaseITCase {
 
     @Test
+    public void testSharedConfigOnRelease() throws Exception {
+        String name = randomAiName("shared-release");
+        Map<String, String> form = mcpServerForm(name, "1.0.0", "shared", "lookup", "doc");
+        setMcpSharedConfig(form, "json", "{");
+        assertError(postFormRaw(MCP_CLIENT_PATH, form), 400,
+                ErrorCode.PARAMETER_VALIDATE_ERROR, "sharedConfig");
+
+        String content = "{\"region\":\"west\"}";
+        setMcpSharedConfig(form, "json", content);
+        String id = postFormOk(MCP_CLIENT_PATH, form).path("data").asText();
+        addCleanup(() -> deleteMcpServerQuietly(name, id));
+        JsonNode detail = getJsonOk(MCP_CLIENT_PATH, Query.newInstance().addParam("mcpName", name))
+                .path("data");
+        assertEquals("json", detail.at("/sharedConfig/format").asText());
+        assertEquals(content, detail.at("/sharedConfig/content").asText());
+    }
+
+    @Test
     public void testCompatibilityReleaseQueryAndDraftChoice() throws Exception {
         String defaultName = randomAiName("mcp-client-default");
         Map<String, String> defaultRelease = mcpServerForm(defaultName, "1.0.0",

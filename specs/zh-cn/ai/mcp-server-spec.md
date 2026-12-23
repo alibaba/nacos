@@ -219,6 +219,33 @@ MCP lifecycle/application service
 
 保留 Config 和 Naming 指的是保留物理兼容性，而不是保留 Service 直接访问 Config 的错误分层。
 
+### 4.4 服务版本的公共配置
+
+可选字段 `serverSpecification.sharedConfig` 保存一个 MCP 服务版本下多个工具共享的业务配置。
+例如，消费方读取服务时只需获取一次路由策略，就可以在调用多个工具时使用它。
+
+```json
+{
+  "sharedConfig": {
+    "format": "yaml",
+    "content": "routing:\n  region: west\n"
+  }
+}
+```
+
+- `format` 为 `json` 或 `yaml`。写入资源、端点或版本前校验内容为单个 JSON 对象或 YAML 映射，
+  键不可重复。YAML 使用安全类型，不允许引用集合的别名。格式错误时返回参数错误，
+  错误信息不回显原文。保存时保留缩进和 YAML 注释。
+- 新建服务或新版本时，省略字段或传 null 表示无配置。为兼容旧写入方，替换同一版本时，
+  省略字段或传 null 保留该版本已有值。传入有效格式和空字符串或纯空白字符串可清除配置。
+  控制台基于已有版本创建草稿时回填所选来源版本的配置。
+- 配置只随现有版本的 Server Config 存储。管理端精确版本详情通过 `serverSpecification` 返回，
+  兼容详情和 Client 查询通过所选服务的 `sharedConfig` 返回，遵循原有可见性和发布规则。
+  Manifest、列表、搜索文档、外部注册表表示及生成的客户端启动配置均不包含此字段。
+  有权读取服务定义的用户也能读取公共配置，请勿填写密钥。
+- 本地和远程服务都提供独立的 JSON/YAML 编辑区。切换格式时保留原文，由用户编辑。
+  消费方决定如何使用配置。Nacos 保持工具元数据、模板、安全配置和调用行为不变，允许服务没有工具。
+
 ## 5. Endpoint 与 Serving 兼容
 
 公开 Endpoint 模型和当前解析算法保持不变：
