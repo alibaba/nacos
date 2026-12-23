@@ -22,6 +22,7 @@ import com.alibaba.nacos.api.ai.model.mcp.FrontEndpointConfig;
 import com.alibaba.nacos.api.ai.model.mcp.McpEndpointSpec;
 import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.config.server.service.query.model.ConfigQueryChainResponse;
+import com.alibaba.nacos.config.server.utils.ParamUtils;
 
 import java.util.Arrays;
 
@@ -60,6 +61,16 @@ public class McpConfigUtils {
     
     public static String formatServerResourceSpecDataId(String id, String version) {
         return String.format(Constants.SERVER_RESOURCE_SPEC_CONFIG_DATA_ID_TEMPLATE, id, version);
+    }
+    
+    /**
+     * Whether the config module can store and read back the data ids that contain the version.
+     *
+     * @param version mcp server version
+     * @return {@code true} if the version contains no character that is illegal in a data id
+     */
+    public static boolean isValidVersion(String version) {
+        return ParamUtils.isValid(formatServerSpecInfoDataId(StringUtils.EMPTY, version));
     }
     
     public static String formatServerNameTagBlurSearchValue(String serverName) {

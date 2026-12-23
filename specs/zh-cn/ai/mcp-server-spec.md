@@ -143,6 +143,10 @@ namespaceId + type=mcp + mcpName + version
 Version 字符串保持不变；在共享 Version 字段长度范围内，历史非 SemVer 值继续作为有效的精确身份。
 首期迁移不引入 MCP Version Range。
 
+Version 是存储其内容的 Config dataId 的一部分，因此创建或更新 Version 时只接受 dataId 允许的字符：
+字母、数字、`_`、`-`、`.` 和 `:`。其他 Version（例如带 SemVer build metadata 的 `1.0.0+build`）
+会在写入任何内容之前以参数校验错误拒绝。
+
 Runtime 查询仍然只暴露 Enable Resource 和 Online Version。省略 Version 时解析服务端管理的
 `latest` label；管理读取可以检查所有生命周期状态。
 

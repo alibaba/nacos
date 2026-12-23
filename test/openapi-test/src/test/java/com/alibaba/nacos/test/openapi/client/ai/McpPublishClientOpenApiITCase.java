@@ -38,7 +38,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *     direct-online release, exact/latest queries return the same Version, and true creates a
  *     lifecycle draft in the stable managed state.</li>
  *     <li>Boundary/validation: namespace defaulting, optional Tools/Resources/Endpoint content,
- *     strict boolean parsing, required Server name/Version, and name consistency are covered.</li>
+ *     strict boolean parsing, required Server name/Version, illegal Version characters, and name
+ *     consistency are covered.</li>
  *     <li>Exception/error handling: duplicate release, missing query target, malformed JSON,
  *     and malformed JSON return controlled error envelopes.</li>
  * </ul>
@@ -125,6 +126,10 @@ public class McpPublishClientOpenApiITCase extends McpClientOpenApiBaseITCase {
         missingVersion.put("serverSpecification", JacksonUtils.toJson(server));
         assertError(postFormRaw(MCP_CLIENT_PATH, missingVersion), 400,
                 ErrorCode.PARAMETER_MISSING, "versionDetail.version");
+
+        assertError(postFormRaw(MCP_CLIENT_PATH, mcpServerForm(name, "1.0.0+build.5",
+                "illegal version", "tool_illegal", "resource_illegal")), 400,
+                ErrorCode.PARAMETER_VALIDATE_ERROR, "1.0.0+build.5");
     }
 
     private void assertServing(String mcpName, String version, String description)
