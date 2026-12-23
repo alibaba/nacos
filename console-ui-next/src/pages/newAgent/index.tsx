@@ -58,6 +58,7 @@ import {
   projectAcpRegistryEntry,
   updateA2aAgentCardEndpoints,
   validateAcpEditor,
+  validateAcpAgentName,
   validateAgUiRunUrl,
 } from './agent-console-model';
 
@@ -158,6 +159,7 @@ export default function NewAgentPage() {
   const [importAgentCard, setImportAgentCard] = useState('');
   const [importVersion, setImportVersion] = useState('0.0.1');
   const [importAcpRegistryEntry, setImportAcpRegistryEntry] = useState('');
+  const [importAcpAgentName, setImportAcpAgentName] = useState<string | null>(null);
   const [importAcpProtocolVersion, setImportAcpProtocolVersion] = useState('');
   const [importAcpRemoteUri, setImportAcpRemoteUri] = useState('');
   const [importAcpRemoteTransport, setImportAcpRemoteTransport] = useState('');
@@ -212,6 +214,7 @@ export default function NewAgentPage() {
       return {
         protocol: 'acp',
         value: projectAcpRegistryEntry(importAcpRegistryEntry, {
+          agentName: importAcpAgentName,
           protocolVersion: importAcpProtocolVersion,
           remoteUri: importAcpRemoteUri,
           remoteTransport: importAcpRemoteTransport,
@@ -229,6 +232,7 @@ export default function NewAgentPage() {
     }
   }, [
     createPath,
+    importAcpAgentName,
     importAcpProtocolVersion,
     importAcpRegistryEntry,
     importAcpRemoteTransport,
@@ -343,6 +347,7 @@ export default function NewAgentPage() {
       if (mode === 'create' && createPath === 'import') {
         if (importProtocol === 'acp') {
           const projection = projectAcpRegistryEntry(importAcpRegistryEntry, {
+            agentName: importAcpAgentName,
             protocolVersion: importAcpProtocolVersion,
             remoteUri: importAcpRemoteUri,
             remoteTransport: importAcpRemoteTransport,
@@ -451,6 +456,7 @@ export default function NewAgentPage() {
           agentCard={importAgentCard}
           fallbackVersion={importVersion}
           acpRegistryEntry={importAcpRegistryEntry}
+          acpAgentName={importAcpAgentName}
           acpProtocolVersion={importAcpProtocolVersion}
           acpRemoteUri={importAcpRemoteUri}
           acpRemoteTransport={importAcpRemoteTransport}
@@ -458,7 +464,11 @@ export default function NewAgentPage() {
           onProtocolChange={setImportProtocol}
           onAgentCardChange={setImportAgentCard}
           onFallbackVersionChange={setImportVersion}
-          onAcpRegistryEntryChange={setImportAcpRegistryEntry}
+          onAcpRegistryEntryChange={(value) => {
+            setImportAcpRegistryEntry(value);
+            setImportAcpAgentName(null);
+          }}
+          onAcpAgentNameChange={setImportAcpAgentName}
           onAcpProtocolVersionChange={setImportAcpProtocolVersion}
           onAcpRemoteUriChange={setImportAcpRemoteUri}
           onAcpRemoteTransportChange={setImportAcpRemoteTransport}
@@ -606,6 +616,7 @@ function KnownProtocolImport({
   agentCard,
   fallbackVersion,
   acpRegistryEntry,
+  acpAgentName,
   acpProtocolVersion,
   acpRemoteUri,
   acpRemoteTransport,
@@ -614,6 +625,7 @@ function KnownProtocolImport({
   onAgentCardChange,
   onFallbackVersionChange,
   onAcpRegistryEntryChange,
+  onAcpAgentNameChange,
   onAcpProtocolVersionChange,
   onAcpRemoteUriChange,
   onAcpRemoteTransportChange,
@@ -622,6 +634,7 @@ function KnownProtocolImport({
   agentCard: string;
   fallbackVersion: string;
   acpRegistryEntry: string;
+  acpAgentName: string | null;
   acpProtocolVersion: string;
   acpRemoteUri: string;
   acpRemoteTransport: string;
@@ -630,13 +643,14 @@ function KnownProtocolImport({
   onAgentCardChange: (value: string) => void;
   onFallbackVersionChange: (value: string) => void;
   onAcpRegistryEntryChange: (value: string) => void;
+  onAcpAgentNameChange: (value: string) => void;
   onAcpProtocolVersionChange: (value: string) => void;
   onAcpRemoteUriChange: (value: string) => void;
   onAcpRemoteTransportChange: (value: string) => void;
 }) {
   const { t } = useTranslation();
   const acpValidation = protocol === 'acp'
-    ? validateAcpEditor(acpRegistryEntry, acpRemoteUri, acpRemoteTransport)
+    ? validateAcpEditor(acpRegistryEntry, acpRemoteUri, acpRemoteTransport, acpProtocolVersion)
     : null;
   const acpErrorText = (error: AcpValidationError | null) => (
     error ? t(`agent.${error.code}`, error.params) : ''
@@ -646,6 +660,16 @@ function KnownProtocolImport({
     : '';
   const acpUriError = acpErrorText(acpValidation?.uriError ?? null);
   const acpTransportError = acpErrorText(acpValidation?.transportError ?? null);
+  const acpProtocolVersionError = acpErrorText(acpValidation?.protocolVersionError ?? null);
+  const importedAgentName = acpAgentName ?? acpValidation?.summary?.id ?? '';
+  let acpAgentNameError = '';
+  if (acpAgentName !== null || acpValidation?.summary) {
+    try {
+      validateAcpAgentName(importedAgentName);
+    } catch (error) {
+      acpAgentNameError = acpErrorText(error as AcpValidationError);
+    }
+  }
   const acpProjection = projection?.protocol === 'acp' ? projection.value : null;
   const a2aProjection = projection?.protocol === 'a2a' ? projection : null;
 
@@ -720,13 +744,24 @@ function KnownProtocolImport({
             </div>
             <div className="space-y-2">
               <Field
+                label={t('agent.agentName')}
+                required
+                value={importedAgentName}
+                onChange={onAcpAgentNameChange}
+              />
+              <p className={cn('text-xs leading-5', acpAgentNameError ? 'text-destructive' : 'text-muted-foreground')}>
+                {acpAgentNameError || t('agent.acpAgentNameHelp')}
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Field
                 label={t('agent.protocolVersion')}
                 value={acpProtocolVersion}
                 placeholder={t('agent.acpProtocolVersionPlaceholder')}
                 onChange={onAcpProtocolVersionChange}
               />
-              <p className="text-xs leading-5 text-muted-foreground">
-                {t('agent.acpProtocolVersionHelp')}
+              <p className={cn('text-xs leading-5', acpProtocolVersionError ? 'text-destructive' : 'text-muted-foreground')}>
+                {acpProtocolVersionError || t('agent.acpProtocolVersionHelp')}
               </p>
             </div>
             <div className="space-y-3">
@@ -787,6 +822,7 @@ function KnownProtocolImport({
             </div>
             <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
               <PreviewField label={t('agent.agentName')} value={acpProjection.agentName} />
+              <PreviewField label={t('agent.displayName')} value={acpProjection.displayName} />
               <PreviewField label={t('agent.version')} value={acpProjection.version} />
               <PreviewField label={t('agent.protocol')} value="ACP" />
               <PreviewField label={t('agent.acpRegistryId')} value={acpProjection.registryId} />
@@ -1181,7 +1217,7 @@ function StructuredProtocolFields({
     }
   }
   const acpValidation = editor.protocolEditorKind === 'acp'
-    ? validateAcpEditor(editor.acpRegistryEntry, editor.acpRemoteUri, editor.acpRemoteTransport)
+    ? validateAcpEditor(editor.acpRegistryEntry, editor.acpRemoteUri, editor.acpRemoteTransport, editor.acpProtocolVersion)
     : null;
   const acpErrorText = (error: AcpValidationError | null) => (
     error ? t(`agent.${error.code}`, error.params) : ''
@@ -1191,6 +1227,7 @@ function StructuredProtocolFields({
     : '';
   const acpUriError = acpErrorText(acpValidation?.uriError ?? null);
   const acpTransportError = acpErrorText(acpValidation?.transportError ?? null);
+  const acpProtocolVersionError = acpErrorText(acpValidation?.protocolVersionError ?? null);
   const acpEntryVersion = acpValidation?.summary?.version || '';
   const acpVersionMismatch = Boolean(
     acpEntryVersion && agentVersion.trim() && acpEntryVersion !== agentVersion.trim(),
@@ -1304,8 +1341,8 @@ function StructuredProtocolFields({
                 placeholder={t('agent.acpProtocolVersionPlaceholder')}
                 onChange={(value) => setEditorValue('acpProtocolVersion', value)}
               />
-              <p className="text-xs leading-5 text-muted-foreground">
-                {t('agent.acpProtocolVersionHelp')}
+              <p className={cn('text-xs leading-5', acpProtocolVersionError ? 'text-destructive' : 'text-muted-foreground')}>
+                {acpProtocolVersionError || t('agent.acpProtocolVersionHelp')}
               </p>
             </div>
             <EndpointSourceSelect

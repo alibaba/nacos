@@ -479,7 +479,7 @@ describe('Agent Console editor model', () => {
     const entryText = JSON.stringify(ACP_ENTRY, null, 2);
     const projection = projectAcpRegistryEntry(entryText);
     expect(projection).toEqual({
-      agentName: 'Acme Research',
+      agentName: 'acme.research',
       version: '1.2.3',
       displayName: 'Acme Research',
       description: 'Research with citations over ACP',
@@ -667,6 +667,122 @@ describe('Agent Console editor model', () => {
       acpRemoteUri: remoteUri,
       acpRemoteTransport: 'HTTP+JSON',
     });
+  });
+
+  it('preserves the complete Custom interface when only draft notes change', () => {
+    const remote = { uri: 'https://agents.example.com/acp', transport: 'HTTP+JSON' };
+    const original: AgentCallInterface = {
+      protocol: 'agent-client-protocol',
+      protocolVersion: '0.1.0',
+      descriptorMediaType: 'application/json',
+      nativeDescriptor: { registry: ACP_ENTRY, remote },
+      endpointSourceOrder: ['DECLARED', 'RUNTIME'],
+      endpointSets: [{
+        source: 'DECLARED',
+        sourceRevision: 'revision-1',
+        lastUpdatedTime: 123,
+        endpoints: [{
+          ...remote,
+          priority: 5,
+          weight: 2,
+          healthy: false,
+          enabled: false,
+          metadata: { zone: 'east' },
+          bindings: [{ runtimeVersion: '1.2.3', versionRange: '^1.2.0' }],
+        }],
+      }, {
+        source: 'RUNTIME',
+        sourceRevision: 'runtime-1',
+        lastUpdatedTime: 456,
+        endpoints: [{ uri: 'https://runtime.example.com/acp', transport: 'HTTP+JSON', priority: 8 }],
+      }],
+    };
+    const editors = callInterfacesToProtocolEditors([original]);
+    expect(editors[0].protocolEditorKind).toBe('custom');
+    expect(parseInterface(buildDraftUpdateData(
+      'public', values({ changeDescription: 'Notes only' }), editors,
+    ))).toEqual(original);
+    expect(parseInterface(buildDraftUpdateData(
+      'public', values(callInterfacesToEditorValues([original])),
+    ))).toEqual(original);
+
+    const edited = { ...editors[0], customNativeDescriptor: '{"changed":true}' };
+    expect(parseInterface(buildDraftUpdateData('public', values(), [edited])).nativeDescriptor)
+      .toEqual({ changed: true });
+    const endpointEdited = {
+      ...editors[0],
+      declaredEndpoints: [{ uri: 'https://agents.example.com/changed', transport: remote.transport }],
+    };
+    expect(parseInterface(buildDraftUpdateData('public', values(), [endpointEdited]))
+      .endpointSets?.[0].endpoints[0].uri).toBe('https://agents.example.com/changed');
+  });
+
+  it.each(['代码助手', 'A'.repeat(65)])('uses Registry id for identity and %s for display', (name) => {
+    const entry = { ...ACP_ENTRY, id: 'code-agent', name };
+    const projection = projectAcpRegistryEntry(JSON.stringify(entry));
+    expect(projection.agentName).toBe('code-agent');
+    expect(projection.displayName).toBe(name);
+    const draft = buildDraftCreateData('public', acpValuesFromProjection(projection), true, 'direct',
+      [projection.protocolEditor]);
+    expect(draft.agentName).toBe('code-agent');
+    expect(draft.displayName).toBe(name);
+    expect(parseInterface(draft).nativeDescriptor).toEqual({ registry: entry });
+  });
+
+  it('allows overriding the imported Agent identity without rewriting the Registry', () => {
+    const projection = projectAcpRegistryEntry(JSON.stringify(ACP_ENTRY), { agentName: 'custom-id' });
+    expect(projection.agentName).toBe('custom-id');
+    expect(JSON.parse(projection.protocolEditor.acpRegistryEntry)).toEqual(ACP_ENTRY);
+  });
+
+  it.each(['', ' ', '代码助手', 'A'.repeat(65), 'bad\nname'])('rejects invalid imported identity %j', (agentName) => {
+    expect(() => projectAcpRegistryEntry(JSON.stringify(ACP_ENTRY), { agentName }))
+      .toThrow('Agent name must contain 1 to 64 printable ASCII characters and not be blank');
+  });
+
+  it.each(['A'.repeat(65), '协议', 'bad\nversion'])('rejects invalid ACP protocol version %j in preview and submit', (protocolVersion) => {
+    expect(() => projectAcpRegistryEntry(JSON.stringify(ACP_ENTRY), { protocolVersion }))
+      .toThrow('ACP protocol version must contain 1 to 64 printable ASCII characters');
+    expect(validateAcpEditor(JSON.stringify(ACP_ENTRY), '', '', protocolVersion).protocolVersionError?.code)
+      .toBe('acpProtocolVersionInvalid');
+    expect(() => buildDraftCreateData('public', values({
+      protocolEditorKind: 'acp', acpRegistryEntry: JSON.stringify(ACP_ENTRY), acpProtocolVersion: protocolVersion,
+    }), true, 'direct')).toThrow(AcpValidationError);
+  });
+
+  it('accepts a 64-character ACP protocol version and omits an empty one', () => {
+    expect(projectAcpRegistryEntry(JSON.stringify(ACP_ENTRY), { protocolVersion: 'A'.repeat(64) })
+      .protocolEditor.acpProtocolVersion).toBe('A'.repeat(64));
+    expect(validateAcpEditor(JSON.stringify(ACP_ENTRY), '', '', '').protocolVersionError).toBeNull();
+  });
+
+  it.each([
+    [{ args: ['acp'] }, 'archive'],
+    [{ archive: 'https://downloads.example.com/agent.tar.gz' }, 'cmd'],
+    [{ cmd: './agent' }, 'archive'],
+    [{ archive: 42, cmd: './agent' }, 'archive'],
+    [{ archive: '', cmd: './agent' }, 'archive'],
+    [{ archive: '/agent.tar.gz', cmd: './agent' }, 'archive'],
+    [{ archive: 'https://', cmd: './agent' }, 'archive'],
+    [{ archive: 'https://downloads.example.com/agent.tar.gz', cmd: 42 }, 'cmd'],
+    [{ archive: 'https://downloads.example.com/agent.tar.gz', cmd: ' ' }, 'cmd'],
+  ])('rejects binary target %j with a platform and field error', (target, field) => {
+    const entry = { ...ACP_ENTRY, distribution: { binary: { 'linux-x86_64': target } } };
+    expect(() => parseAcpRegistryEntry(JSON.stringify(entry))).toThrow(AcpValidationError);
+    try {
+      parseAcpRegistryEntry(JSON.stringify(entry));
+    } catch (error) {
+      expect((error as AcpValidationError).code).toBe('acpRegistryInvalidBinaryTarget');
+      expect((error as AcpValidationError).params).toMatchObject({ platform: 'linux-x86_64', field });
+    }
+  });
+
+  it('validates every binary target even when another distribution is usable', () => {
+    const entry = { ...ACP_ENTRY, distribution: {
+      ...ACP_ENTRY.distribution,
+      binary: { ...ACP_ENTRY.distribution.binary, 'linux-x86_64': { args: ['acp'] } },
+    } };
+    expect(() => parseAcpRegistryEntry(JSON.stringify(entry))).toThrow(AcpValidationError);
   });
 
   it('keeps non-round-trippable agent-client-protocol configs in custom mode', () => {
@@ -1440,6 +1556,7 @@ describe('Agent Console editor model', () => {
       declaredEndpoints: [],
     });
     expect(callInterfacesToEditorValues(CALL_INTERFACES)).toEqual({
+      originalCallInterface: CALL_INTERFACES[0],
       protocolEditorKind: 'custom',
       customProtocol: 'custom',
       customProtocolVersion: '1.0.0',

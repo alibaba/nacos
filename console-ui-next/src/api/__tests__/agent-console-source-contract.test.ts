@@ -81,6 +81,18 @@ describe('Agent Console source contract', () => {
     );
   });
 
+  it('shares the ACP identity override between preview and submission and shows validation', () => {
+    const nextPage = fs.readFileSync(
+      path.join(ROOT, 'console-ui-next/src/pages/newAgent/index.tsx'),
+      'utf8',
+    );
+    expect(nextPage.match(/agentName: importAcpAgentName/g)).toHaveLength(2);
+    expect(nextPage).toContain('onAcpAgentNameChange={setImportAcpAgentName}');
+    expect(nextPage).toContain("t('agent.acpAgentNameHelp')");
+    expect(nextPage).toContain("<PreviewField label={t('agent.displayName')} value={acpProjection.displayName} />");
+    expect(nextPage.match(/acpValidation\?\.protocolVersionError/g)).toHaveLength(2);
+  });
+
   it('keeps next Console editable endpoint rows mounted while their URI changes', () => {
     const nextPage = fs.readFileSync(
       path.join(ROOT, 'console-ui-next/src/pages/newAgent/index.tsx'),

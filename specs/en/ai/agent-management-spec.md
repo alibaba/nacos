@@ -392,14 +392,21 @@ The preset creates one `AgentCallInterface` with this mapping:
 | `endpointSets[source=DECLARED].endpoints` | Omitted for stdio-only entries. When remote invocation is configured, contains exactly one Endpoint derived from `nativeDescriptor.remote`. |
 | `endpointSourceOrder` | Declared-first or runtime-first user selection. |
 
-Importing a single entry projects `name` to `agentName` and `displayName`,
-`version` to the Agent Version, and `description` to the Agent description.
-The registry `id` remains in `nativeDescriptor.registry.id`. If the agent
-version is changed later, the entry version is not rewritten: the Console
-shows a warning and stores both values independently. The entire registry
+Importing a single entry prefills `agentName` from the registry `id` and allows
+an independent override. Preview and submission enforce the Nacos identity
+constraint: 1 to 64 printable ASCII characters, not only spaces. The registry
+`name` becomes `displayName`, `version` becomes the Agent Version, and
+`description` becomes the Agent description. The registry entry remains unchanged,
+including its `id` and `name`. Optional `protocolVersion` follows the server's
+1 to 64 printable ASCII character constraint and is omitted when empty.
+If the agent version is changed later, the entry version is not rewritten: the
+Console shows a warning and stores both values independently. The entire registry
 index, arrays, non-object JSON, entries missing `id`, `name`, `version`, or
 `distribution`, invalid semantic versions, and entries without a supported
 distribution (`binary`, `npx`, or `uvx`) produce actionable validation errors.
+Every binary target must provide a non-empty string `archive` containing an
+absolute URI and a non-empty string `cmd`; validation identifies the platform
+and field, even when another distribution is usable.
 
 ACP registry distribution metadata is not callable Endpoint information. Archive
 URLs, package names, executable paths, arguments, and environment variables
@@ -421,7 +428,9 @@ type, only `registry` and optional `remote` fields, valid registry entry, valid
 endpoint source order, and either no `endpointSets` (stdio-only) or exactly one
 declared Endpoint matching the remote configuration. All other configurations
 remain editable in Custom mode and retain their original descriptor and
-Endpoint representations on a description-only save.
+Endpoint representations on a description-only save. Unedited Custom interfaces
+reuse the complete original definition, including Endpoint priority, weight,
+metadata, health, bindings, and source-set information.
 
 Credentials, tokens, or other secrets MUST NOT be stored in the registry entry,
 `remote`, or Endpoint metadata. See the

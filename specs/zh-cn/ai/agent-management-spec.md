@@ -339,12 +339,15 @@ Agent 条目。`agent-client-protocol` 是存储模型和 RAD 过滤使用的协
 | `endpointSets[source=DECLARED].endpoints` | 纯 stdio 条目省略；显式配置远程调用时，包含恰好一个由 `nativeDescriptor.remote` 派生的 Endpoint。 |
 | `endpointSourceOrder` | 由用户选择声明优先或运行时优先。 |
 
-导入单条条目时，`name` 投影为 `agentName` 和 `displayName`，`version` 投影为 Agent Version，
-`description` 投影为 Agent 描述，Registry `id` 保留在 `nativeDescriptor.registry.id`。
+导入单条条目时，使用 Registry `id` 预填 `agentName`，允许单独调整；预览与提交共用 Nacos
+身份约束：1～64 个可打印 ASCII 字符，且不能全为空格。Registry `name` 用作 `displayName`，
+`version` 投影为 Agent Version，`description` 投影为 Agent 描述；原始条目（包括 `id` 和 `name`）
+保持不变。可选的 `protocolVersion` 遵循服务端 1～64 个可打印 ASCII 字符约束，留空时省略。
 之后修改 Agent Version 时不会改写条目 version：Console 会提示警告，并将两者独立保存。
 粘贴整个 Registry 索引、数组、非对象 JSON、缺少 `id`、`name`、`version` 或 `distribution`
 的条目、非法语义化版本，以及不含受支持分发方式（`binary`、`npx` 或 `uvx`）的条目，
-都会给出明确可操作的校验错误。
+都会给出明确可操作的校验错误。每个 binary 平台必须提供非空字符串 `archive`（绝对 URI）
+与 `cmd`；校验错误明确指出平台及字段，即使存在其他可用分发方式也不会跳过。
 
 ACP Registry 的分发信息不是可调用 Endpoint 信息。归档 URL、包名、可执行文件路径、参数和
 环境变量保留在 `nativeDescriptor.registry` 内，不得转换为声明 Endpoint。纯 stdio 条目因此
@@ -360,7 +363,8 @@ Endpoint。
 精确匹配、JSON descriptor media type、descriptor 仅含 `registry` 和可选 `remote`、Registry
 条目合法、endpoint source order 合法，并且要么没有 `endpointSets`（纯 stdio），要么恰好
 有一个与 remote 配置匹配的声明 Endpoint。其余配置继续在 Custom 模式编辑；仅修改草稿说明
-后重新保存时，保留原 descriptor 和 Endpoint 表达。
+后重新保存时，保留原 descriptor 和 Endpoint 表达。未编辑的 Custom 接口直接复用完整原始
+定义，包括 Endpoint 优先级、权重、metadata、健康状态、bindings 和来源集合信息。
 
 Registry 条目、`remote` 和 Endpoint metadata 中不得保存凭据、token 或其他敏感信息。参见
 [ACP Registry 格式](https://github.com/agentclientprotocol/registry/blob/main/FORMAT.md)和
