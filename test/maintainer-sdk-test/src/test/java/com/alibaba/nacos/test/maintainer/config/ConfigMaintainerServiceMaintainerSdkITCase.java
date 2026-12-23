@@ -33,6 +33,8 @@ import com.alibaba.nacos.api.model.Page;
 import com.alibaba.nacos.maintainer.client.config.ConfigMaintainerService;
 import com.alibaba.nacos.test.maintainer.MaintainerSdkBaseITCase;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.util.Collections;
 import java.util.List;
@@ -163,6 +165,53 @@ class ConfigMaintainerServiceMaintainerSdkITCase extends MaintainerSdkBaseITCase
                 () -> maintainerService.getConfig(dataId, group, namespaceId));
     }
 
+    @ParameterizedTest
+    @CsvSource(value = {
+        "false, NULL, NULL",
+        "false, '', ''",
+        "false, '', NULL",
+        "false, NULL, ''",
+        "false, new-tag, new description",
+        "false, '', new description",
+        "false, new-tag, ''",
+        "true, NULL, NULL",
+        "true, '', ''",
+        "true, '', NULL",
+        "true, NULL, ''",
+        "true, new-tag, new description",
+        "true, '', new description",
+        "true, new-tag, ''"
+    }, nullValues = "NULL")
+    void shouldApplyConfigMetadataWhenPublishing(boolean useCas, String configTags, String desc)
+            throws Exception {
+        ConfigMaintainerService service = createConfigMaintainerService();
+        String dataId = randomDataId("publish-metadata");
+        String group = randomGroup("config");
+        String namespaceId = Constants.DEFAULT_NAMESPACE_ID;
+        addCleanup(() -> service.deleteConfig(dataId, group, namespaceId));
+
+        assertTrue(service.publishConfig(dataId, group, namespaceId, "initial=true",
+                null, null, "old-tag", "old description", "properties"));
+        ConfigDetailInfo initial = service.getConfig(dataId, group, namespaceId);
+        assertConfigDetail(initial, dataId, group, namespaceId, "initial=true");
+        assertEquals("old-tag", initial.getConfigTags());
+        assertEquals("old description", initial.getDesc());
+        assertNotNull(initial.getMd5());
+        assertFalse(initial.getMd5().isEmpty());
+        String casMd5 = useCas ? initial.getMd5() : null;
+
+        assertTrue(service.publishConfig(dataId, group, namespaceId, "updated=true",
+                null, null, configTags, desc, "properties", null, casMd5));
+        ConfigDetailInfo updated = service.getConfig(dataId, group, namespaceId);
+        assertConfigDetail(updated, dataId, group, namespaceId, "updated=true");
+        if ("".equals(configTags)) {
+            assertTrue(updated.getConfigTags() == null || updated.getConfigTags().isEmpty());
+        } else {
+            assertEquals(configTags == null ? "old-tag" : configTags, updated.getConfigTags());
+        }
+        assertEquals(desc == null ? "old description" : desc, updated.getDesc());
+    }
+
     @Test
     void shouldPublishAndOverwriteBeforeCasWithMetadataAndMessage() throws Exception {
         ConfigMaintainerService service = createConfigMaintainerService();
@@ -207,11 +256,13 @@ class ConfigMaintainerServiceMaintainerSdkITCase extends MaintainerSdkBaseITCase
         assertEquals("CAS config", history.getChangeMessage());
         NacosApiException stale = assertThrows(NacosApiException.class,
                 () -> service.publishConfig(dataId, group, namespaceId, "stale=true",
-                        null, null, null, null, "text", "must not apply", overwritten.getMd5()));
+                        null, null, "", "", "text", "must not apply", overwritten.getMd5()));
         assertEquals(ErrorCode.RESOURCE_CONFLICT.getCode(), stale.getDetailErrCode());
         ConfigDetailInfo unchanged = service.getConfig(dataId, group, namespaceId);
         assertEquals(updated.getMd5(), unchanged.getMd5());
         assertConfigDetail(unchanged, dataId, group, namespaceId, "cas=true");
+        assertEquals(updated.getConfigTags(), unchanged.getConfigTags());
+        assertEquals(updated.getDesc(), unchanged.getDesc());
         ConfigHistoryDetailInfo unchangedHistory = service.getPreviousConfigHistoryInfo(dataId,
                 group, namespaceId, updated.getId());
         assertNotNull(unchangedHistory);
