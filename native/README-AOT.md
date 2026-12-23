@@ -435,11 +435,13 @@ runs these checks:
   it reuses `native/target/native/classpath.args` produced by the Native build rather than resolving
   dependencies again, compares every versioned owner folder with the resolved jar version, and prints
   the scan time along with the dependency coordinates, metadata directory version and resolved version
-  in the log and the GitHub Actions job summary. Mismatches, including newly introduced ones, are
-  warnings only and never fail the job or block merging. Baseline entries label known mismatches as
-  `baseline`; stale entries are reported. Unversioned Nacos and JDK folders and folders not on the
-  Native classpath (such as the `provided` Derby metadata) are skipped. Locally the Markdown report is
-  written to `native/target/native-metadata-version-report.md`.
+  in the log and the GitHub Actions job summary. The summary also reports the unresolved classpath
+  JAR count and says explicitly when no versioned directory could be compared, instead of claiming
+  that every directory matches. Mismatches, including newly introduced ones, are warnings only and
+  never fail the job or block merging. Baseline entries label known mismatches as `baseline`; stale
+  entries are reported. Unversioned Nacos and JDK folders and folders not on the Native classpath
+  (such as the `provided` Derby metadata) are skipped. Locally the Markdown report is written to
+  `native/target/native-metadata-version-report.md`.
 - A lightweight shell check that the existing JVM server artifact stays unchanged during Native
   preparation and contains no `nacos-native` dependency, Native build helpers or generated AOT index.
 - The H2 standalone Native integration tests in `.github/workflows/native-it.yml`, described below,

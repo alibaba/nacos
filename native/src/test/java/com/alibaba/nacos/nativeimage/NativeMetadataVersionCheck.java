@@ -69,6 +69,11 @@ public final class NativeMetadataVersionCheck {
      * @throws Exception when the inputs cannot be read or are malformed
      */
     public static void main(String[] args) throws Exception {
+        String summary = System.getenv(STEP_SUMMARY_ENV);
+        run(args, summary == null || summary.isBlank() ? null : Path.of(summary));
+    }
+    
+    static void run(String[] args, Path stepSummary) throws Exception {
         if (args.length != 5) {
             throw new IllegalArgumentException("Expected metadata root, classpath args, local "
                 + "repository, baseline file and report file");
@@ -89,7 +94,9 @@ public final class NativeMetadataVersionCheck {
             Files.createDirectories(report.getParent());
         }
         Files.writeString(report, markdown, StandardCharsets.UTF_8);
-        appendStepSummary(markdown);
+        if (stepSummary != null) {
+            appendSummary(stepSummary, markdown);
+        }
     }
     
     static List<String> parseClasspathArgs(Path file) throws IOException {
@@ -330,10 +337,17 @@ public final class NativeMetadataVersionCheck {
         markdown.append("- Mismatched: ").append(result.mismatches.size()).append('\n');
         markdown.append("- Not on the Native classpath (skipped): ").append(result.skipped.size())
             .append('\n');
+        markdown.append("- Unresolved classpath JARs: ").append(result.unresolvedJars.size())
+            .append('\n');
         markdown.append("- Scan time: ").append(formatDuration(result.scanNanos)).append("\n\n");
         if (result.mismatches.isEmpty()) {
-            markdown.append("All versioned metadata directories match the resolved Native ")
-                .append("classpath.\n");
+            if (result.matched == 0) {
+                markdown.append("No versioned metadata directories could be compared.\n");
+            } else {
+                markdown.append("All ").append(result.matched)
+                    .append(" checked versioned metadata directories match the resolved Native ")
+                    .append("classpath.\n");
+            }
         } else {
             markdown.append("Version mismatches are warnings only and do not fail the build.\n\n");
             markdown
@@ -357,14 +371,6 @@ public final class NativeMetadataVersionCheck {
     
     private static String formatDuration(long nanos) {
         return String.format(Locale.ROOT, "%.1f ms", nanos / 1_000_000.0);
-    }
-    
-    private static void appendStepSummary(String markdown) {
-        String summary = System.getenv(STEP_SUMMARY_ENV);
-        if (summary == null || summary.isBlank()) {
-            return;
-        }
-        appendSummary(Path.of(summary), markdown);
     }
     
     static void appendSummary(Path summary, String markdown) {

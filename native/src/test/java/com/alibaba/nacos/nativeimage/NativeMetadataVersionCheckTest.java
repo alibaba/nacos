@@ -59,8 +59,10 @@ class NativeMetadataVersionCheckTest {
         assertEquals(0, result.mismatches.size());
         assertEquals(0, result.skipped.size());
         assertTrue(unresolved.isEmpty());
-        assertTrue(NativeMetadataVersionCheck.formatMarkdown(result)
-            .contains("All versioned metadata directories match"));
+        String markdown = NativeMetadataVersionCheck.formatMarkdown(result);
+        assertTrue(markdown.contains("- Unresolved classpath JARs: 0"));
+        assertTrue(markdown.contains(
+            "All 1 checked versioned metadata directories match the resolved Native classpath"));
     }
     
     @Test
@@ -94,13 +96,16 @@ class NativeMetadataVersionCheckTest {
         Files.writeString(baseline, "# comments and blank lines are ignored\n\n",
             StandardCharsets.UTF_8);
         Path report = temporary.resolve("nested/report.md");
-        NativeMetadataVersionCheck.main(new String[] {metadataRoot.toString(),
+        Path summary = temporary.resolve("summary.md");
+        NativeMetadataVersionCheck.run(new String[] {metadataRoot.toString(),
             classpathArgs.toString(), repository.toString(), baseline.toString(),
-            report.toString()});
+            report.toString()}, summary);
         String markdown = Files.readString(report, StandardCharsets.UTF_8);
         assertTrue(markdown.contains(
             "| `org.example:example-lib` | `org.example/example-lib/1.0.0` | 1.0.0 | 2.0.0 | new |"));
         assertTrue(markdown.contains("warnings only and do not fail the build"));
+        assertTrue(Files.readString(summary, StandardCharsets.UTF_8).contains(
+            "| `org.example:example-lib` | `org.example/example-lib/1.0.0` | 1.0.0 | 2.0.0 | new |"));
     }
     
     @Test
@@ -174,6 +179,43 @@ class NativeMetadataVersionCheckTest {
         assertEquals(1, result.matched);
         assertEquals(0, result.mismatches.size());
         assertTrue(unresolved.isEmpty());
+    }
+    
+    @Test
+    void shouldReportUnresolvedJarsAndNoComparisonInMarkdown() throws Exception {
+        Path unknownJar = temporary.resolve("unknown.jar");
+        try (JarOutputStream stream = new JarOutputStream(Files.newOutputStream(unknownJar))) {
+            stream.putNextEntry(new JarEntry("placeholder"));
+            stream.closeEntry();
+        }
+        Path classpathArgs = writeClasspath(unknownJar);
+        Path metadataRoot = temporary.resolve("metadata");
+        writeMetadata(metadataRoot, "org.example/example-lib/1.0.0");
+        Set<Path> unresolved = new LinkedHashSet<>();
+        Map<String, String> resolved = NativeMetadataVersionCheck.resolveArtifacts(
+            NativeMetadataVersionCheck.parseClasspathArgs(classpathArgs),
+            temporary.resolve("repository"), unresolved);
+        NativeMetadataVersionCheck.Result result = NativeMetadataVersionCheck.scan(metadataRoot,
+            resolved, Set.of());
+        result.unresolvedJars.addAll(unresolved);
+        assertEquals(1, unresolved.size());
+        assertEquals(0, result.matched);
+        String markdown = NativeMetadataVersionCheck.formatMarkdown(result);
+        assertTrue(markdown.contains("- Unresolved classpath JARs: 1"));
+        assertTrue(markdown.contains("No versioned metadata directories could be compared"));
+        assertFalse(markdown.contains("match the resolved Native classpath"));
+    }
+    
+    @Test
+    void shouldReportNoComparisonWhenMetadataRootHasNoVersionedDirectory() throws Exception {
+        Path metadataRoot = temporary.resolve("metadata");
+        Files.createDirectories(metadataRoot);
+        NativeMetadataVersionCheck.Result result = NativeMetadataVersionCheck.scan(metadataRoot,
+            Map.of(), Set.of());
+        String markdown = NativeMetadataVersionCheck.formatMarkdown(result);
+        assertTrue(markdown.contains("- Unresolved classpath JARs: 0"));
+        assertTrue(markdown.contains("No versioned metadata directories could be compared"));
+        assertFalse(markdown.contains("match the resolved Native classpath"));
     }
     
     @Test
