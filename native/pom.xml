@@ -195,7 +195,7 @@
                                         <pathconvert property="nacos.native.classpath" refid="nacos.native.runtime.path"/>
                                         <javac srcdir="${project.basedir}/src/test/java"
                                                destdir="${project.build.directory}/native/tool-classes"
-                                               includes="**/NacosApplicationAotProcessor.java,**/NacosNativeBuild.java"
+                                               includes="**/NacosApplicationAotProcessor.java,**/NacosNativeBuild.java,**/NativeMetadataVersionCheck.java"
                                                includeantruntime="false" release="17" encoding="UTF-8">
                                             <classpath refid="nacos.native.runtime.path"/>
                                         </javac>
@@ -216,6 +216,17 @@
                                             <arg value="${project.build.directory}/native"/>
                                             <arg value="${project.build.outputDirectory}"/>
                                             <arg value="${project.basedir}/src/test/resources/aot/derby-experimental.args"/>
+                                        </java>
+                                        <java classname="com.alibaba.nacos.nativeimage.NativeMetadataVersionCheck"
+                                              fork="true" failonerror="true">
+                                            <classpath>
+                                                <pathelement location="${project.build.directory}/native/tool-classes"/>
+                                            </classpath>
+                                            <arg value="${project.basedir}/src/main/resources/META-INF/native-image"/>
+                                            <arg value="${project.build.directory}/native/classpath.args"/>
+                                            <arg value="${settings.localRepository}"/>
+                                            <arg value="${project.basedir}/metadata-version-baseline.txt"/>
+                                            <arg value="${project.build.directory}/native-metadata-version-report.md"/>
                                         </java>
                                     </target>
                                 </configuration>

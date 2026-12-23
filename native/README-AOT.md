@@ -189,7 +189,13 @@ entry left is removed.
 The version on the folder is the version of that jar on the Native classpath, so that a version
 bump cannot silently reuse the entries of another version: the entries are checked again after a
 bump, and the file moves to the folder of the new version. Nacos and the JDK keep unversioned
-folders; GraalVM does not look at the names of folders.
+folders; GraalVM does not look at the names of folders. When a dependency version changes, the
+version check below lists the folders whose version differs from the jar on the Native classpath.
+Verify the entries against the new jar and run the Native build and integration tests before moving
+a folder to the new version. If the entries cannot be verified yet, keep the folder unchanged and
+record the pair in `metadata-version-baseline.txt` (`<groupId>:<artifactId>:<metadata folder
+version>=<resolved version>`, one per line, `#` comments allowed) for follow-up; the check never
+moves folders.
 
 ### What it covers
 
@@ -418,14 +424,22 @@ described above.
 ## Continuous integration checks
 
 Routine CI uses Maven and GitHub Actions directly, without a standalone build-integration script. It
-runs four checks:
+runs these checks:
 
 - Unit tests and the RAT, Checkstyle, SpotBugs and Spotless checks for `nacos-native`, explicitly,
   because the ordinary JVM reactor excludes this module.
 - One `prepare-package` build for `-Pnative,!dev -pl native` with MySQL selected and the default merged
   deployment after the ordinary `release-nacos` install. It does not rely on a preinstalled
   `nacos-native` artifact; successful generation and compilation of the core, web and console
-  initializers is the check.
+  initializers is the check. The same build runs the advisory reachability metadata version check:
+  it reuses `native/target/native/classpath.args` produced by the Native build rather than resolving
+  dependencies again, compares every versioned owner folder with the resolved jar version, and prints
+  the scan time along with the dependency coordinates, metadata directory version and resolved version
+  in the log and the GitHub Actions job summary. Mismatches, including newly introduced ones, are
+  warnings only and never fail the job or block merging. Baseline entries label known mismatches as
+  `baseline`; stale entries are reported. Unversioned Nacos and JDK folders and folders not on the
+  Native classpath (such as the `provided` Derby metadata) are skipped. Locally the Markdown report is
+  written to `native/target/native-metadata-version-report.md`.
 - A lightweight shell check that the existing JVM server artifact stays unchanged during Native
   preparation and contains no `nacos-native` dependency, Native build helpers or generated AOT index.
 - The H2 standalone Native integration tests in `.github/workflows/native-it.yml`, described below,
