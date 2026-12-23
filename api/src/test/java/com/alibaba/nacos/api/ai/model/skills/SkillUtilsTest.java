@@ -27,10 +27,12 @@ import java.nio.file.Path;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -151,6 +153,46 @@ class SkillUtilsTest {
         assertTrue(Files.exists(skillDir));
         assertTrue(Files.exists(skillDir.resolve("SKILL.md")));
         assertTrue(Files.exists(skillDir.resolve("script").resolve("test.sh")));
+    }
+    
+    @Test
+    void testSyncToLocalCleansUpTempDirOnFailure() throws IOException {
+        Skill skill = createValidSkill();
+        Map<String, SkillResource> resources = new HashMap<>();
+        SkillResource resource = new SkillResource();
+        resource.setName("../../escape.sh");
+        resource.setType("script");
+        resource.setContent("echo escape");
+        resources.put("escape", resource);
+        skill.setResource(resources);
+        Path baseDir = tempDir.resolve("skills-fail");
+        Files.createDirectories(baseDir);
+        
+        assertThrows(SecurityException.class,
+            () -> SkillUtils.syncToLocal(skill, baseDir.toString()));
+        
+        try (Stream<Path> children = Files.list(baseDir)) {
+            assertFalse(children.findAny().isPresent());
+        }
+    }
+    
+    @Test
+    void testSyncToLocalOverwriteDeletesNestedBackupDir() throws IOException {
+        Skill skill = createValidSkill();
+        Path baseDir = tempDir.resolve("skills-overwrite");
+        Path skillDir = baseDir.resolve(skill.getName());
+        Files.createDirectories(skillDir.resolve("script").resolve("nested"));
+        Files.write(skillDir.resolve("script").resolve("nested").resolve("old.sh"),
+            new byte[] {1});
+        
+        SkillUtils.syncToLocal(skill, baseDir.toString(),
+            SkillUtils.ExistingDirectoryStrategy.OVERWRITE);
+        
+        assertTrue(Files.exists(skillDir.resolve("SKILL.md")));
+        assertFalse(Files.exists(skillDir.resolve("script")));
+        try (Stream<Path> children = Files.list(baseDir)) {
+            assertEquals(1, children.count());
+        }
     }
     
     @Test

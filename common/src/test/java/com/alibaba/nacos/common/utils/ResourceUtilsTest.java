@@ -18,14 +18,18 @@ package com.alibaba.nacos.common.utils;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.Reader;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.Properties;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -154,5 +158,48 @@ class ResourceUtilsTest {
         File file = ResourceUtils.getResourceAsFile(ResourceUtils.class.getClassLoader(),
             "resource_utils_test.properties");
         assertNotNull(file);
+    }
+    
+    @Test
+    void testGetResourceAsPropertiesClosesStreamWhenLoadFails() {
+        AtomicBoolean closed = new AtomicBoolean(false);
+        ClassLoader loader = new StreamClassLoader("key=\\uZZZZ", closed);
+        assertThrows(IllegalArgumentException.class,
+            () -> ResourceUtils.getResourceAsProperties(loader, "malformed.properties"));
+        assertTrue(closed.get());
+    }
+    
+    @Test
+    void testGetResourceAsPropertiesClosesStreamOnSuccess() throws IOException {
+        AtomicBoolean closed = new AtomicBoolean(false);
+        ClassLoader loader = new StreamClassLoader("key=value", closed);
+        Properties properties = ResourceUtils.getResourceAsProperties(loader, "ok.properties");
+        assertEquals("value", properties.getProperty("key"));
+        assertTrue(closed.get());
+    }
+    
+    private static class StreamClassLoader extends ClassLoader {
+        
+        private final String content;
+        
+        private final AtomicBoolean closed;
+        
+        StreamClassLoader(String content, AtomicBoolean closed) {
+            super(null);
+            this.content = content;
+            this.closed = closed;
+        }
+        
+        @Override
+        public InputStream getResourceAsStream(String name) {
+            return new ByteArrayInputStream(content.getBytes(StandardCharsets.ISO_8859_1)) {
+                
+                @Override
+                public void close() throws IOException {
+                    closed.set(true);
+                    super.close();
+                }
+            };
+        }
     }
 }
