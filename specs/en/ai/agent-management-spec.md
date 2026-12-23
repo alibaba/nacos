@@ -373,6 +373,34 @@ to the descriptor or Endpoint metadata by this preset. See the
 [AG-UI architecture](https://docs.ag-ui.com/concepts/architecture) and
 [`HttpAgent` contract](https://docs.ag-ui.com/sdk/js/client/http-agent).
 
+### 5.4 OpenAI-compatible Chat Completions Console Binding
+
+The Next Console preset maps a single Chat Completions deployment to one
+`AgentCallInterface`. It uses `protocol=openai-chat-completions`,
+`descriptorMediaType=application/json` and omits `protocolVersion`.
+
+| Input | Mapping |
+| --- | --- |
+| Chat Completions URL | Required. Set both `nativeDescriptor.url` and the single DECLARED endpoint's `uri` to the full HTTP(S) URL. |
+| Model ID / Alias | Trim the model name and store it in `nativeDescriptor.model`. When blank, omit the field and let the caller supply a model if needed. |
+| Streaming support | `nativeDescriptor.streaming` is `true` for supported and `false` for explicitly unsupported. Omit the field when support is unknown. |
+
+Both JSON responses and SSE streams use the same POST URL and `transport=HTTP`.
+The caller selects streaming with `stream: true`. The source order defaults to
+`[DECLARED, RUNTIME]` and can be reversed.
+
+Apply the endpoint URI rules in §5.2. Preserve gateway paths and non-sensitive
+query parameters without requiring or appending a path suffix. Keep credentials
+out of the URL, descriptor and endpoint metadata. The caller supplies them at
+invocation time. The Console does not probe the deployment.
+
+Reopen an interface in this preset only when it can be represented losslessly,
+allowing canonical endpoint URIs and materialized defaults. Keep extended
+descriptors, other transports, multiple endpoints and custom endpoint options
+in Custom. Editing only the draft description must preserve the descriptor,
+source order and declared endpoint settings, including priority, weight and
+metadata. See the [RAD example](./rad-protocol-spec.md#136-openai-compatible-chat-completions).
+
 ## 6. Management Read Models
 
 Management APIs use bounded views rather than one unbounded aggregate:
