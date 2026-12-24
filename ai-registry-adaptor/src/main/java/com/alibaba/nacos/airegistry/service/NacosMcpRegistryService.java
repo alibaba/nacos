@@ -29,6 +29,9 @@ import com.alibaba.nacos.api.ai.model.mcp.registry.ServerResponse;
 import com.alibaba.nacos.api.ai.model.mcp.registry.ServerVersionDetail;
 import com.alibaba.nacos.api.ai.model.mcp.registry.OfficialMeta;
 import com.alibaba.nacos.api.ai.model.mcp.registry.Remote;
+import com.alibaba.nacos.api.ai.model.mcp.registry.KeyValueInput;
+import com.alibaba.nacos.api.ai.model.mcp.registry.Input;
+import com.alibaba.nacos.api.ai.model.mcp.registry.Package;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.model.Page;
 import com.alibaba.nacos.api.model.response.Namespace;
@@ -43,8 +46,12 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static com.alibaba.nacos.ai.constant.Constants.MCP_LIST_SEARCH_BLUR;
@@ -61,6 +68,11 @@ public class NacosMcpRegistryService {
     private static final int DEFAULT_HTTP_PORT = 80;
     
     private static final int DEFAULT_HTTPS_PORT = 443;
+    
+    private static final String REDACTED_VALUE = "******";
+    
+    private static final Pattern SENSITIVE_KEY_PATTERN = Pattern.compile(
+        "(?i)(^|[-_])(authorization|proxy-authorization|api[-_]?key|access[-_]?key|secret|secret[-_]?key|token|password|passwd|credential|credentials|cookie|database[-_]?url)([-_]|$)");
     
     private final McpOperationService mcpServerOperationService;
     
@@ -274,7 +286,7 @@ public class NacosMcpRegistryService {
             remote.setType(type);
             String url = buildUrl(item);
             remote.setUrl(url);
-            remote.setHeaders(item.getHeaders());
+            remote.setHeaders(redactInputs(item.getHeaders()));
             return remote;
         }).collect(Collectors.toList());
     }
@@ -335,7 +347,7 @@ public class NacosMcpRegistryService {
         server.setName(mcpServerDetail.getName());
         server.setDescription(mcpServerDetail.getDescription());
         server.setRepository(mcpServerDetail.getRepository());
-        server.setPackages(mcpServerDetail.getPackages());
+        server.setPackages(redactPackages(mcpServerDetail.getPackages()));
         server.setIcons(mcpServerDetail.getIcons());
         server.setWebsiteUrl(mcpServerDetail.getWebsiteUrl());
         if (mcpServerDetail.getVersionDetail() != null) {
@@ -362,4 +374,90 @@ public class NacosMcpRegistryService {
         meta.setOfficial(official);
         return meta;
     }
+    
+    private List<Package> redactPackages(List<Package> packages) {
+        if (CollectionUtils.isEmpty(packages)) {
+            return packages;
+        }
+        return packages.stream().map(item -> {
+            if (item == null) {
+                return null;
+            }
+            Package copy = new Package();
+            copy.setRegistryType(item.getRegistryType());
+            copy.setRegistryBaseUrl(item.getRegistryBaseUrl());
+            copy.setIdentifier(item.getIdentifier());
+            copy.setVersion(item.getVersion());
+            copy.setFileSha256(item.getFileSha256());
+            copy.setRuntimeHint(item.getRuntimeHint());
+            copy.setRuntimeArguments(item.getRuntimeArguments());
+            copy.setPackageArguments(item.getPackageArguments());
+            copy.setTransport(item.getTransport());
+            copy.setEnvironmentVariables(redactInputs(item.getEnvironmentVariables()));
+            return copy;
+        }).collect(Collectors.toList());
+    }
+    
+    private List<KeyValueInput> redactInputs(List<KeyValueInput> inputs) {
+        if (CollectionUtils.isEmpty(inputs)) {
+            return inputs;
+        }
+        return inputs.stream().map(this::redactInput).collect(Collectors.toList());
+    }
+    
+    private KeyValueInput redactInput(KeyValueInput input) {
+        if (input == null) {
+            return null;
+        }
+        boolean sensitive = Boolean.TRUE.equals(input.getIsSecret()) || isSensitiveKey(input.getName());
+        KeyValueInput copy = new KeyValueInput();
+        copy.setName(input.getName());
+        copy.setDescription(input.getDescription());
+        copy.setIsRequired(input.getIsRequired());
+        copy.setFormat(input.getFormat());
+        copy.setValue(sensitive ? REDACTED_VALUE : input.getValue());
+        copy.setIsSecret(sensitive ? Boolean.TRUE : input.getIsSecret());
+        copy.setDefaultValue(sensitive ? REDACTED_VALUE : input.getDefaultValue());
+        copy.setChoices(input.getChoices());
+        copy.setPlaceholder(input.getPlaceholder());
+        copy.setVariables(redactVariables(input.getVariables(), sensitive));
+        return copy;
+    }
+    
+    private Map<String, Input> redactVariables(Map<String, Input> variables, boolean parentSensitive) {
+        if (variables == null || variables.isEmpty()) {
+            return variables;
+        }
+        Map<String, Input> redacted = new LinkedHashMap<>();
+        for (Map.Entry<String, Input> entry : variables.entrySet()) {
+            redacted.put(entry.getKey(),
+                redactInputValue(entry.getKey(), entry.getValue(), parentSensitive));
+        }
+        return redacted;
+    }
+    
+    private Input redactInputValue(String key, Input value, boolean parentSensitive) {
+        if (value == null) {
+            return null;
+        }
+        boolean sensitive = parentSensitive || isSensitiveKey(key) || Boolean.TRUE.equals(value.getIsSecret());
+        Input copy = new Input();
+        copy.setDescription(value.getDescription());
+        copy.setIsRequired(value.getIsRequired());
+        copy.setFormat(value.getFormat());
+        copy.setValue(sensitive ? REDACTED_VALUE : value.getValue());
+        copy.setIsSecret(sensitive ? Boolean.TRUE : value.getIsSecret());
+        copy.setDefaultValue(sensitive ? REDACTED_VALUE : value.getDefaultValue());
+        copy.setChoices(value.getChoices());
+        copy.setPlaceholder(value.getPlaceholder());
+        return copy;
+    }
+    
+    private boolean isSensitiveKey(String key) {
+        if (StringUtils.isBlank(key)) {
+            return false;
+        }
+        return SENSITIVE_KEY_PATTERN.matcher(key.trim().toUpperCase(Locale.ROOT)).find();
+    }
+
 }
