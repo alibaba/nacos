@@ -25,6 +25,10 @@ import com.alibaba.nacos.api.ai.model.mcp.registry.McpErrorResponse;
 import com.alibaba.nacos.api.ai.model.mcp.registry.McpRegistryServerList;
 import com.alibaba.nacos.api.ai.model.mcp.registry.ServerResponse;
 import com.alibaba.nacos.api.annotation.NacosApi;
+import com.alibaba.nacos.api.common.ApiType;
+import com.alibaba.nacos.auth.annotation.Secured;
+import com.alibaba.nacos.plugin.auth.constant.ActionTypes;
+import com.alibaba.nacos.plugin.auth.constant.SignType;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
 import com.alibaba.nacos.common.constant.HttpHeaderConsts;
@@ -34,6 +38,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -47,6 +52,7 @@ import java.util.Objects;
  */
 @NacosApi
 @RestController
+@RequestMapping("")
 @ExtractorManager.Extractor(httpExtractor = McpHttpParamExtractor.class)
 @ConditionalOnProperty(name = "nacos.ai.mcp.registry.enabled", havingValue = "true")
 public class McpRegistryController {
@@ -73,6 +79,7 @@ public class McpRegistryController {
      */
     @Since("3.2.1")
     @GetMapping(value = {"/v0/servers", "/v0.1/servers"})
+    @Secured(action = ActionTypes.READ, signType = SignType.AI, apiType = ApiType.OPEN_API)
     public McpRegistryServerList listMcpServers(ListServersNacosForm form)
         throws NacosApiException, NacosException {
         form.validate();
@@ -114,6 +121,7 @@ public class McpRegistryController {
      */
     @Since("3.2.1")
     @GetMapping(value = {"/v0/servers/{name}/versions", "/v0.1/servers/{name}/versions"})
+    @Secured(action = ActionTypes.READ, signType = SignType.AI, apiType = ApiType.OPEN_API)
     public Object getServerVersions(@PathVariable String name, GetServerForm form,
         HttpServletResponse response)
         throws NacosException {
@@ -148,6 +156,7 @@ public class McpRegistryController {
     @Since("3.2.1")
     @GetMapping(value = {"/v0/servers/{serverName}/versions/{version}",
         "/v0.1/servers/{serverName}/versions/{version}"})
+    @Secured(action = ActionTypes.READ, signType = SignType.AI, apiType = ApiType.OPEN_API)
     public Object getVersionedServer(@PathVariable String serverName, @PathVariable String version,
         GetServerForm form, HttpServletResponse response)
         throws NacosException {
