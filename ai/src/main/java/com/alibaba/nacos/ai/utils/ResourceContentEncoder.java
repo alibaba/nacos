@@ -16,8 +16,13 @@
 
 package com.alibaba.nacos.ai.utils;
 
+import com.alibaba.nacos.api.ai.model.skills.SkillResource;
+import com.alibaba.nacos.api.exception.api.NacosApiException;
+import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.common.utils.StringUtils;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Collections;
@@ -31,9 +36,7 @@ import java.util.Set;
  *
  * <p>Decision policy: a file is treated as plain text only when its name (or extension)
  * matches the text whitelist; everything else is encoded as Base64 with metadata
- * {@code encoding=base64}. The detection contract used at download time
- * ({@code metadata.encoding == "base64"}) is unchanged, so legacy resources written
- * without metadata continue to be decoded as UTF-8 text.
+ * {@code encoding=base64}. Skill versions persist this marker alongside custom metadata.
  *
  * @author nacos
  */
@@ -152,6 +155,45 @@ public final class ResourceContentEncoder {
         Map<String, Object> metadata = new HashMap<>(2);
         metadata.put(METADATA_ENCODING, METADATA_ENCODING_BASE64);
         return new EncodedContent(Base64.getEncoder().encodeToString(data), metadata);
+    }
+    
+    /**
+     * Decode the declared input encoding and apply the same storage policy as ZIP uploads.
+     * Unmarked text is UTF-8, even when it looks like Base64.
+     *
+     * @param resource resource to normalize before storage
+     * @throws NacosApiException for invalid Base64 or non-UTF-8 bytes in a text resource
+     */
+    public static void normalizeSkillResource(SkillResource resource) throws NacosApiException {
+        Map<String, Object> metadata = resource.getMetadata() == null
+            ? new HashMap<>() : new HashMap<>(resource.getMetadata());
+        boolean base64 = METADATA_ENCODING_BASE64.equals(metadata.remove(METADATA_ENCODING));
+        String content = resource.getContent();
+        if (content != null) {
+            byte[] bytes = base64 ? decodeBase64(content, resource.getName())
+                : content.getBytes(StandardCharsets.UTF_8);
+            EncodedContent encoded = encode(bytes, resource.getName());
+            resource.setContent(encoded.getContent());
+            if (encoded.getMetadata() != null) {
+                metadata.putAll(encoded.getMetadata());
+            }
+        }
+        resource.setMetadata(metadata.isEmpty() ? null : metadata);
+    }
+    
+    private static byte[] decodeBase64(String content, String name) throws NacosApiException {
+        try {
+            byte[] bytes = Base64.getDecoder().decode(content);
+            if (isText(name)) {
+                // Reject invalid text instead of silently substituting replacement characters.
+                StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes));
+            }
+            return bytes;
+        } catch (IllegalArgumentException | CharacterCodingException e) {
+            throw new NacosApiException(NacosApiException.INVALID_PARAM,
+                ErrorCode.PARAMETER_VALIDATE_ERROR,
+                "Invalid Base64 or UTF-8 content for resource: " + name);
+        }
     }
     
     private static String stripDirectory(String name) {

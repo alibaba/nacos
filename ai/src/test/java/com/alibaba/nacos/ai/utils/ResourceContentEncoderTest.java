@@ -16,6 +16,8 @@
 
 package com.alibaba.nacos.ai.utils;
 
+import com.alibaba.nacos.api.ai.model.skills.SkillResource;
+import com.alibaba.nacos.api.exception.api.NacosApiException;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -28,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ResourceContentEncoderTest {
@@ -150,6 +153,81 @@ class ResourceContentEncoderTest {
             ResourceContentEncoder.encode(new byte[0], "blob.bin");
         assertEquals("", forEmpty.getContent());
         assertNull(forEmpty.getMetadata());
+    }
+    
+    @Test
+    void shouldPreserveNullAndEmptyResourceContent() throws NacosApiException {
+        SkillResource resource = new SkillResource();
+        resource.setName("config.snippet");
+        for (String content : Arrays.asList(null, "")) {
+            resource.setContent(content);
+            ResourceContentEncoder.normalizeSkillResource(resource);
+            assertEquals(content, resource.getContent());
+            assertNull(resource.getMetadata());
+        }
+    }
+    
+    @Test
+    void shouldCanonicalizeBase64AndPreserveCustomMetadata() throws NacosApiException {
+        SkillResource resource = new SkillResource();
+        resource.setName("config.snippet");
+        Map<String, Object> metadata = Map.of("encoding", "base64", "custom", Map.of("id", 1));
+        resource.setMetadata(metadata);
+        resource.setContent("YQ");
+        ResourceContentEncoder.normalizeSkillResource(resource);
+        assertEquals("YQ==", resource.getContent());
+        assertEquals(metadata, resource.getMetadata());
+        
+        resource.setName("config.md");
+        ResourceContentEncoder.normalizeSkillResource(resource);
+        assertEquals("a", resource.getContent());
+        assertEquals(Map.of("custom", Map.of("id", 1)), resource.getMetadata());
+    }
+    
+    @Test
+    void shouldPreserveAlreadyEncodedBinaryAndPlainText() throws NacosApiException {
+        SkillResource image = new SkillResource();
+        image.setName("logo.png");
+        image.setContent("/wAB");
+        image.setMetadata(Map.of("encoding", "base64"));
+        ResourceContentEncoder.normalizeSkillResource(image);
+        assertEquals("/wAB", image.getContent());
+        assertEquals("base64", image.getMetadata().get("encoding"));
+        
+        SkillResource text = new SkillResource();
+        text.setName("guide.md");
+        text.setContent("# guide");
+        ResourceContentEncoder.normalizeSkillResource(text);
+        assertEquals("# guide", text.getContent());
+        assertNull(text.getMetadata());
+    }
+    
+    @Test
+    void shouldNormalizeRenamedResourceWithoutEncodingTwice() throws NacosApiException {
+        SkillResource resource = new SkillResource();
+        resource.setName("config.snippet");
+        resource.setContent("# test");
+        ResourceContentEncoder.normalizeSkillResource(resource);
+        ResourceContentEncoder.normalizeSkillResource(resource);
+        assertEquals("IyB0ZXN0", resource.getContent());
+        assertEquals("base64", resource.getMetadata().get("encoding"));
+        
+        resource.setName("config.yml");
+        ResourceContentEncoder.normalizeSkillResource(resource);
+        assertEquals("# test", resource.getContent());
+        assertNull(resource.getMetadata());
+    }
+    
+    @Test
+    void shouldRejectInvalidTextInsteadOfReplacingBytesOnRename() {
+        SkillResource resource = new SkillResource();
+        resource.setName("config.yml");
+        resource.setMetadata(Map.of("encoding", "base64"));
+        for (String content : Arrays.asList("# test", "/wAB")) {
+            resource.setContent(content);
+            assertThrows(NacosApiException.class,
+                () -> ResourceContentEncoder.normalizeSkillResource(resource));
+        }
     }
     
     @Test

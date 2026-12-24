@@ -35,6 +35,7 @@ import com.alibaba.nacos.ai.service.resource.AiResourceManager;
 import com.alibaba.nacos.ai.service.resource.PublishPipelineInfo;
 import com.alibaba.nacos.ai.service.skills.mode.SkillDraftMode;
 import com.alibaba.nacos.ai.service.skills.mode.SkillDraftModeRouter;
+import com.alibaba.nacos.ai.utils.SkillContentDigestUtils;
 import com.alibaba.nacos.api.ai.model.skills.BatchUploadItemResult;
 import com.alibaba.nacos.api.ai.model.skills.BatchUploadResult;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
@@ -76,8 +77,10 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -2164,6 +2167,98 @@ class SkillOperationServiceImplTest {
         verify(aiResourceVersionPersistService)
             .insert(argThat(v -> v != null && "2.1.3".equals(v.getVersion())
                 && "".equals(v.getDesc())));
+    }
+    
+    @Test
+    void testEquivalentBase64InputsHaveTheSameStoredDigest() throws NacosException {
+        for (String content : List.of("YQ", "YQ==")) {
+            Skill skill = createValidSkill();
+            SkillResource resource = new SkillResource();
+            resource.setType("assets");
+            resource.setName("config.snippet");
+            resource.setMetadata(Map.of("encoding", "base64"));
+            resource.setContent(content);
+            skill.setResource(Map.of(resource.getResourceIdentifier(), resource));
+            skillOperationService.createDraft("test-ns", skill.getName(), null, "1.0.0", skill,
+                null);
+        }
+        
+        verify(storage, times(2)).save(
+            argThat(key -> key.getKey().endsWith(":assets/config.snippet")),
+            eq("YQ==".getBytes(StandardCharsets.UTF_8)));
+        ArgumentCaptor<AiResourceVersion> rows = ArgumentCaptor.forClass(AiResourceVersion.class);
+        verify(aiResourceVersionPersistService, times(2)).insert(rows.capture());
+        List<AiResourceVersion> versions = rows.getAllValues();
+        Object digest =
+            JacksonUtils.toObj(versions.get(0).getStorage(), Map.class).get("contentMd5");
+        assertNotNull(digest);
+        assertEquals(digest,
+            JacksonUtils.toObj(versions.get(1).getStorage(), Map.class).get("contentMd5"));
+    }
+    
+    @Test
+    void testCreateDraftRejectsMalformedBase64BeforeWritingAnyFile() throws NacosException {
+        Skill skill = createValidSkillWithResources();
+        SkillResource invalid = new SkillResource();
+        invalid.setName("config.snippet");
+        invalid.setType("assets");
+        invalid.setMetadata(Map.of("encoding", "base64"));
+        invalid.setContent("# test");
+        skill.getResource().put(invalid.getResourceIdentifier(), invalid);
+        
+        NacosApiException error = assertThrows(NacosApiException.class,
+            () -> skillOperationService.createDraft("test-ns", skill.getName(), null, "1.0.0",
+                skill, null));
+        
+        assertEquals(NacosException.INVALID_PARAM, error.getErrCode());
+        assertTrue(error.getMessage().contains("config.snippet"));
+        verify(storage, never()).save(any(StorageKey.class), any(byte[].class));
+    }
+    
+    @Test
+    void testCreateDraftSkipsNullResource() throws NacosException {
+        Skill skill = createValidSkill();
+        Map<String, SkillResource> resources = new HashMap<>();
+        resources.put("assets::missing.snippet", null);
+        skill.setResource(resources);
+        
+        skillOperationService.createDraft("test-ns", skill.getName(), null, "1.0.0", skill, null);
+        
+        verify(storage, times(1)).save(argThat(key -> key.getKey().endsWith(":SKILL.md")),
+            eq(skill.getSkillMd().getBytes(StandardCharsets.UTF_8)));
+        verify(storage, times(1)).save(any(StorageKey.class), any(byte[].class));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"# test", "test", "  \n", "# 中文\n"})
+    void testCreateDraftEncodesUnmarkedSnippetBeforeStorageAndDigest(String content)
+        throws NacosException {
+        Skill skill = createValidSkill();
+        SkillResource resource = new SkillResource();
+        resource.setName("config.snippet");
+        resource.setType("assets");
+        resource.setContent(content);
+        resource.setMetadata(Map.of("custom", "preserved"));
+        skill.setResource(Map.of("assets/config.snippet", resource));
+        
+        skillOperationService.createDraft("test-ns", skill.getName(), null, "1.0.0", skill, null);
+        
+        String expected =
+            Base64.getEncoder().encodeToString(content.getBytes(StandardCharsets.UTF_8));
+        verify(storage).save(argThat(key -> key.getKey().endsWith(":assets/config.snippet")),
+            eq(expected.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(expected, resource.getContent());
+        assertEquals("preserved", resource.getMetadata().get("custom"));
+        assertEquals("base64", resource.getMetadata().get("encoding"));
+        String digest = SkillContentDigestUtils.computeContentMd5(skill);
+        ArgumentCaptor<AiResourceVersion> version =
+            ArgumentCaptor.forClass(AiResourceVersion.class);
+        verify(aiResourceVersionPersistService).insert(version.capture());
+        Map<?, ?> descriptor = JacksonUtils.toObj(version.getValue().getStorage(), Map.class);
+        assertEquals(digest, descriptor.get("contentMd5"));
+        assertEquals(
+            Map.of("assets/config.snippet", Map.of("encoding", "base64", "custom", "preserved")),
+            descriptor.get("resourceMetadata"));
     }
     
     @Test

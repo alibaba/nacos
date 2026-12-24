@@ -262,6 +262,12 @@ fields `succeeded` and `failed`, plus per-item `success`, `errorCode`, and
 `errorMessage` in `results`. Contract-only field changes do not alter the
 scenario-row totals above.
 
+The Console Skill draft scenario also checks ZIP downloads after creating and
+updating an unmarked text resource with a non-whitelisted extension. It covers
+plain text that happens to be valid Base64, canonical encoding of explicitly
+marked input, custom metadata on version reads, and rejection of malformed
+Base64 without replacing the previous draft files.
+
 Skill draft update and upload-overwrite rows on both Admin and Console surfaces
 create content with a resource file, replace the draft without that file, and
 verify that query/download results no longer expose it. Deletion through the
