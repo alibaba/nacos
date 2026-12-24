@@ -104,7 +104,7 @@ class ConsoleCopilotConfigControllerTest {
     @BeforeEach
     void setUp() {
         ConsoleCopilotConfigController controller =
-            new ConsoleCopilotConfigController(agentManager, configProxy);
+            new ConsoleCopilotConfigController(agentManager, configProxy, true);
         ReflectionTestUtils.setField(controller, "configNamespace", NAMESPACE);
         mockMvc = MockMvcBuilders.standaloneSetup(
             controller).setControllerAdvice(new NacosApiExceptionHandler()).build();
@@ -708,7 +708,7 @@ class ConsoleCopilotConfigControllerTest {
     void testSaveConfigPropagatesNonCasPublishFailureWithoutRetry(NacosException failure)
         throws Exception {
         ConsoleCopilotConfigController controller =
-            new ConsoleCopilotConfigController(agentManager, configProxy);
+            new ConsoleCopilotConfigController(agentManager, configProxy, true);
         ReflectionTestUtils.setField(controller, "configNamespace", NAMESPACE);
         ConsoleCopilotConfigForm config = new ConsoleCopilotConfigForm();
         config.setModel("new-model");

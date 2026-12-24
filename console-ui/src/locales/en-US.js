@@ -804,6 +804,11 @@ const I18N_CONF = {
     copilotConfigSaveSuccess: 'Save successful',
     copilotConfigSaveFailed: 'Failed to save configuration',
     copilotConfigLoadFailed: 'Failed to load configuration',
+    copilotConfigReadOnly: 'Copilot settings are read-only in the console.',
+    copilotConfigWriteDeprecated:
+      'POST /v3/console/copilot/config is deprecated, available only in compatibility mode, and will be removed in a future release.',
+    copilotConfigMigration:
+      'In the deployment configuration, define named model connections with nacos.copilot.connections.<name>.* and select one with nacos.copilot.selectedConnection. Configure Studio with nacos.copilot.studioUrl and nacos.copilot.studioProject.',
   },
   AgentManagement: {
     agentManagement: 'Agent Management',

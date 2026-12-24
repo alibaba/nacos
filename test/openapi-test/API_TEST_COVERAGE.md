@@ -444,8 +444,29 @@ tags, exact-any capabilities, and MCP protocol filtering. Validation coverage
 includes unknown types, malformed cursors, query/limit bounds, numbered-page
 bounds, default namespace, and successful empty results.
 
+## Copilot console configuration write gate (#16202)
+
+The existing `CopilotConsoleApiOpenApiITCase` row remains `Partial`; no routes or
+coverage totals change. The default external-server profile verifies JSON boolean
+`data.writeEnabled=false`, masked credentials and connection status on GET, and
+HTTP 403 / `40001` (`API_FUNCTION_DISABLED`) with deployment migration guidance
+for valid field and selection-only patches. The stored document and runtime
+status exposed by GET must remain unchanged after each denial. Default fixtures
+restore storage through the generic Config API without calling the gated save.
+GET error handling and SSE validation remain in the default run.
+
+The legacy write and save-time validation cases now require an explicit test JVM
+opt-in, `nacos.test.copilot.console-config-write-enabled=true`, paired with an
+external server started with `nacos.copilot.console-config-write-enabled=true`.
+That run verifies `data.writeEnabled=true`, successful persistence/activation,
+selection and masking, and that writes still require authorization when console
+auth is enabled. The standard CI run does not execute these opt-in cases. A
+separate auth-enabled compatibility execution in `.github/workflows/it-new.yml`
+is recommended. See the [scenario matrix and commands](CONSOLE_API_TEST_SCENARIOS.md#copilot-configuration-write-gate-16202).
+
 ## Copilot Step4 configuration contract (#16061)
 
+This section records the historical Step4 validation before the #16202 split.
 The existing `CopilotConsoleApiOpenApiITCase` row remains `Partial`; no HTTP
 surface or coverage percentage is added. The external-client cases now assert
 patch-only stored JSON (no deployment/default backfill), preservation of seeded

@@ -140,7 +140,7 @@ registry、skills.sh 或其他 AI Registry 协议兼容面。
 当前启用方式和接口面：
 
 - Copilot bean 对所有非 `server` 部署类型都会加载；`nacos.copilot.enabled` 默认 `true`，
-  在运行时求值，设为 `false` 时拒绝新的请求，但配置 API 与连接表仍可用于管理；
+  在运行时求值，设为 `false` 时拒绝新的助手请求，但仍可读取配置和连接表；配置写入由独立开关控制；
 - 当 `nacos.deployment.type=server` 时不会加载该模块；
 - 控制台 route 位于 `/v3/console/copilot/*`；
 - 流式操作使用 server-sent events，而不是普通 JSON response wrapper；
@@ -267,7 +267,8 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
 配置刷新规则：
 
 - merged 部署在配置文件变化时发布 `ServerConfigChangeEvent`，Copilot 订阅该事件并重新绑定
-  `nacos.copilot.*`，连接表、`selectedConnection`、`enabled` 等部署配置一并生效。
+  `nacos.copilot.*`，连接表、`selectedConnection`、`enabled` 等运行时部署配置一并生效。
+  控制台写入开关 `nacos.copilot.console-config-write-enabled` 只在启动时读取，不随此事件刷新。
 - `selectedConnection` 无法解析到可运行连接时，路由在调用时回退到默认选择顺序并输出告警。
   刷新本身只重新绑定声明，不做 DNS 查询或客户端构造。
 - 纯控制台部署不监听配置文件，必须重启生效。
@@ -275,7 +276,19 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
 
 控制台配置 API 规则：
 
-- `GET /v3/console/copilot/config` 返回可编辑的已存字段（`model`、`studioUrl`、
+- 从 Nacos 3.4.0 起，`POST /v3/console/copilot/config` 已废弃且默认关闭。该接口仅为临时兼容
+  保留，将在未来版本中移除，具体版本尚未公布。请迁移到部署配置（`nacos.copilot.connections.*`、
+  `nacos.copilot.selectedConnection`，以及按需配置的 Studio 设置）。
+- 部署侧布尔配置项 `nacos.copilot.console-config-write-enabled` 默认为 `false`。需要临时恢复写入时，
+  设置 `nacos.copilot.console-config-write-enabled=true`，并重启每个提供该 API 的 Console 或
+  merged 实例。迁移完成后删除该配置项或设为 `false`，并再次重启这些实例。关闭写入不会删除、
+  清空或改写已存文档，也不改变已存值的读取与解析。已存旧版凭据仍按既有优先级和显式清除规则
+  参与路由，无需开启写入或重新提交密钥。
+- 写入关闭时，通过现有鉴权检查的合法 POST 返回 HTTP 403 / `API_FUNCTION_DISABLED`（Nacos 错误码
+  `40001`），并提示改用部署配置。仅更新连接选择的请求也会被拒绝。被拒绝的请求不写入存储，
+  不改变运行时配置。开启写入后，既有鉴权、补丁合并和凭据脱敏规则仍然适用。
+- `GET /v3/console/copilot/config` 新增布尔字段 `writeEnabled`，反映响应实例的启动时写入开关，
+  与 Copilot 运行时开关和调用方权限无关。仍返回已存字段（`model`、`studioUrl`、
   `studioProject`、`selectedConnection`）、生效选择 `effectiveSelectedConnection` 及其
   来源 `selectedConnectionSource`、脱敏后的连接列表，以及路由得到的
   `activeConnection`（Copilot 被禁用或没有可用连接时为 `null`）。Server state 中的
@@ -297,7 +310,7 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
   表示清除，选择变为 `Automatic`，已存选择不再生效；由于没有选中连接，生效来源仍为 `NONE`。
   已存选择非空但生效选择为空且来源为 `NONE` 时，控制台提示已存选择当前未生效、有效偏好为
   `Automatic`，不会修改已存选择，也不会将所有 `NONE` 状态都归因于部署配置。
-- `POST /v3/console/copilot/config` 只接受 `apiKey`、`model`、`studioUrl`、
+- 开启写入时，`POST /v3/console/copilot/config` 只接受 `apiKey`、`model`、`studioUrl`、
   `studioProject` 和 `selectedConnection`，其他字段被忽略；请求中缺失的字段保留已存值。
   只有提交的字段会写入已存文档，未提交的字段不会用部署值或默认值回填。控制台表单只提交
   用户实际编辑过的旧版字段，未改动的表单不会把加载到的默认值或掩码占位值当作新声明保存。
@@ -320,8 +333,9 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
   原子发布快照 → 返回成功；解析声明只应用三态规则与契约检查，不含外部 I/O。`GET` 反映
   已发布的连接表，不存在"校验中"的中间状态。`configValid`/`invalidReason` 在同一版本取代
   `available`/`unavailableReason`；控制台 UI、API 客户端与集成都必须同步升级。
-- 已存文档无法读取或不是合法 JSON 对象时，读取接口返回 HTTP 503 / `SERVER_ERROR`，保存
-  请求在写入前被拒绝；不返回凭证细节或虚构默认值。JSON 后的多余内容也视为非法文档。
+- 已存文档无法读取或不是合法 JSON 对象时，读取接口返回 HTTP 503 / `SERVER_ERROR`；开启
+  写入时，保存请求在写入前被拒绝。不返回凭证细节或虚构默认值。JSON 后的多余内容也视为
+  非法文档。
 - 保存依次执行：校验补丁、读取已存文档、仅持久化补丁字段，然后统一解析并原子激活新快照，
   才返回成功。持久化前读取失败时拒绝保存，不写入；持久化失败时内存配置不变。已有文档时，
   本地及远程保存都以其 MD5 做 compare-and-set，冲突时重新读取并应用补丁。文档缺失时，首次
@@ -337,8 +351,10 @@ NACOS_COPILOT_SELECTEDCONNECTION=prodqwen
   最新配置。`StudioManager.shutdown()` 也不会注销 SDK 全局的 `StudioMessageHook`，因此
   端点清空后迟到的完成可能仍残留该 hook；Nacos 关闭仍会释放 client 与 WebSocket 资源。
   配置被替换或清空后，迟到的初始化不得激活已被替换的配置。
-- 已存的 apiKey 与 model 作为废弃迁移字段保留可编辑，即使当前没有运行时 `LEGACY` 连接。
-  新部署应声明 `nacos.copilot.connections.*`。
+- `writeEnabled=false` 时，两套控制台 UI 均以只读方式展示已存旧字段，显示迁移指引且不允许
+  保存 Copilot 配置。新版控制台仍显示连接状态，并禁用连接选择器。开启写入后，即使当前没有
+  运行时 `LEGACY` 连接，仍可编辑已废弃的密钥与模型字段，但 UI 仍须提示接口计划移除。新部署
+  应声明 `nacos.copilot.connections.*`。
 - 真实的 `LEGACY` 连接每次刷新都会输出带 `nacos.copilot.connections.*` 迁移提示的废弃告警，
   弃用窗口内继续服务。纯默认值，以及仅命名为 `legacy` 的部署连接，都不会触发该告警。
 
