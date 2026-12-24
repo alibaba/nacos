@@ -88,7 +88,7 @@ public class AbstractAuthenticationManagerTest {
         
         when(userDetailsService.loadUserByUsername(anyString())).thenReturn(nacosUserDetails);
         
-        when(jwtTokenManager.createToken(anyString())).thenReturn("token");
+        when(jwtTokenManager.createToken(anyString(), anyString())).thenReturn("token");
         
         NacosUser nacosUser = abstractAuthenticationManager.authenticate("nacos", "test");
         
@@ -131,6 +131,44 @@ public class AbstractAuthenticationManagerTest {
             () -> abstractAuthenticationManager.authenticate("nacos", "test"));
         
         assertEquals("database unavailable", actual.getMessage());
+    }
+    
+    @Test
+    void testAuthenticateTokenRejectsDeletedUser() throws AccessException {
+        NacosUser tokenUser = new NacosUser("nacos");
+        tokenUser.setPasswordFingerprint("stale");
+        when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser);
+        when(userDetailsService.loadUserByUsername("nacos"))
+            .thenThrow(new UsernameNotFoundException("User nacos not found"));
+        
+        assertThrows(AccessException.class,
+            () -> abstractAuthenticationManager.authenticate("token"));
+    }
+    
+    @Test
+    void testAuthenticateTokenRejectsRotatedPassword() throws AccessException {
+        NacosUser tokenUser = new NacosUser("nacos");
+        tokenUser.setPasswordFingerprint("old-fingerprint");
+        when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser);
+        when(userDetailsService.loadUserByUsername("nacos"))
+            .thenReturn(new NacosUserDetails(user));
+        
+        assertThrows(AccessException.class,
+            () -> abstractAuthenticationManager.authenticate("token"));
+    }
+    
+    @Test
+    void testAuthenticateTokenAcceptsCurrentPasswordFingerprint() throws AccessException {
+        NacosUser tokenUser = new NacosUser("nacos");
+        tokenUser.setPasswordFingerprint(
+            com.alibaba.nacos.plugin.auth.impl.jwt.NacosJwtParser
+                .fingerprintPassword(user.getPassword()));
+        when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser);
+        when(userDetailsService.loadUserByUsername("nacos"))
+            .thenReturn(new NacosUserDetails(user));
+        
+        NacosUser authenticated = abstractAuthenticationManager.authenticate("token");
+        assertEquals("nacos", authenticated.getUserName());
     }
     
     @Test
@@ -181,7 +219,7 @@ public class AbstractAuthenticationManagerTest {
         NacosUserDetails nacosUserDetails = new NacosUserDetails(user);
         when(userDetailsService.loadUserByUsername(anyString())).thenReturn(nacosUserDetails);
         
-        when(jwtTokenManager.createToken(anyString())).thenReturn("token");
+        when(jwtTokenManager.createToken(anyString(), anyString())).thenReturn("token");
         MockHttpServletRequest mockHttpServletRequest = new MockHttpServletRequest();
         mockHttpServletRequest.addHeader(AuthConstants.AUTHORIZATION_HEADER, "token");
         mockHttpServletRequest.addParameter(AuthConstants.PARAM_USERNAME, "nacos");

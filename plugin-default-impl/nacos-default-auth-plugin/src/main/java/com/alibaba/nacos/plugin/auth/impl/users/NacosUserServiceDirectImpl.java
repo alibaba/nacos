@@ -61,6 +61,7 @@ public class NacosUserServiceDirectImpl extends AbstractCachedUserService
     @Override
     public void updateUserPassword(String username, String password) {
         userPersistService.updateUserPassword(username, PasswordEncoderUtil.encode(password));
+        reload();
     }
     
     @Override
@@ -85,12 +86,14 @@ public class NacosUserServiceDirectImpl extends AbstractCachedUserService
             password = PasswordEncoderUtil.encode(password);
         }
         userPersistService.createUser(username, password);
+        reload();
     }
     
     @Override
     public void deleteUser(String username) {
         rejectReservedUsername(username);
         userPersistService.deleteUser(username);
+        reload();
     }
     
     @Override

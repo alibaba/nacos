@@ -22,6 +22,7 @@ import com.alibaba.nacos.core.utils.Loggers;
 import com.alibaba.nacos.plugin.auth.api.Permission;
 import com.alibaba.nacos.plugin.auth.exception.AccessException;
 import com.alibaba.nacos.plugin.auth.impl.constant.AuthConstants;
+import com.alibaba.nacos.plugin.auth.impl.jwt.NacosJwtParser;
 import com.alibaba.nacos.plugin.auth.impl.roles.NacosRoleService;
 import com.alibaba.nacos.plugin.auth.impl.token.TokenManagerDelegate;
 import com.alibaba.nacos.plugin.auth.impl.users.NacosUser;
@@ -69,7 +70,11 @@ public class AbstractAuthenticationManager implements IAuthenticationManager {
             || !PasswordEncoderUtil.matches(rawPassword, nacosUserDetails.getPassword())) {
             throw new AccessException(AuthConstants.INVALID_CREDENTIALS_MESSAGE);
         }
-        return new NacosUser(nacosUserDetails.getUsername(), jwtTokenManager.createToken(username));
+        String token = jwtTokenManager.createToken(username, nacosUserDetails.getPassword());
+        if (token == null) {
+            token = jwtTokenManager.createToken(username);
+        }
+        return new NacosUser(nacosUserDetails.getUsername(), token);
     }
     
     @Override
@@ -77,7 +82,9 @@ public class AbstractAuthenticationManager implements IAuthenticationManager {
         if (StringUtils.isBlank(token)) {
             throw new AccessException(AuthConstants.INVALID_CREDENTIALS_MESSAGE);
         }
-        return jwtTokenManager.parseToken(token);
+        NacosUser user = jwtTokenManager.parseToken(token);
+        validateTokenUser(user);
+        return user;
     }
     
     @Override
@@ -113,6 +120,28 @@ public class AbstractAuthenticationManager implements IAuthenticationManager {
         }
     }
     
+    
+    private void validateTokenUser(NacosUser user) throws AccessException {
+        String username = user.getUserName();
+        if (StringUtils.isBlank(username)) {
+            return;
+        }
+        NacosUserDetails userDetails;
+        try {
+            userDetails = (NacosUserDetails) userDetailsService.loadUserByUsername(username);
+        } catch (UsernameNotFoundException ignored) {
+            throw new AccessException("user not found!");
+        }
+        if (userDetails == null) {
+            throw new AccessException("user not found!");
+        }
+        String expectedFingerprint =
+            NacosJwtParser.fingerprintPassword(userDetails.getPassword());
+        if (!StringUtils.equals(expectedFingerprint, user.getPasswordFingerprint())) {
+            throw new AccessException("token has been revoked!");
+        }
+    }
+
     private String resolveToken(HttpServletRequest request) {
         String bearerToken = request.getHeader(AuthConstants.AUTHORIZATION_HEADER);
         if (StringUtils.isNotBlank(bearerToken)

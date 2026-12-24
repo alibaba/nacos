@@ -30,6 +30,8 @@ public class NacosJwtPayload {
     
     private long exp = System.currentTimeMillis() / 1000L;
     
+    private String pwd;
+    
     public String getSub() {
         return sub;
     }
@@ -44,6 +46,14 @@ public class NacosJwtPayload {
     
     public void setExp(long exp) {
         this.exp = exp;
+    }
+    
+    public String getPwd() {
+        return pwd;
+    }
+    
+    public void setPwd(String pwd) {
+        this.pwd = pwd;
     }
     
     @Override

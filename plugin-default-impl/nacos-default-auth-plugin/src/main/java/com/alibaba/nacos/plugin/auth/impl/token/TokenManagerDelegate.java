@@ -101,6 +101,19 @@ public class TokenManagerDelegate implements TokenManager {
         return getExecuteTokenManager().createToken(userName);
     }
     
+    /**
+     * Create token bound to the current password hash of the user.
+     *
+     * @param userName     user name
+     * @param passwordHash stored password hash
+     * @return token
+     * @throws AccessException access exception
+     */
+    public String createToken(String userName, String passwordHash) throws AccessException {
+        getExecuteTokenManager();
+        return tokenManager.createToken(userName, passwordHash);
+    }
+    
     @Override
     public Authentication getAuthentication(String token) throws AccessException {
         return getExecuteTokenManager().getAuthentication(token);
