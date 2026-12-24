@@ -26,12 +26,12 @@ The contract source is the ARD revision pinned by the Nacos AI Registry
 Adaptor specification. Coverage targets response compatibility, protocol error
 handling, and routing across the adaptor and main-server web contexts.
 
-The [ARD v0.91 test design](ARD_V091_TEST_DESIGN.md) is the single catalog of
+The [ARD v0.91 test design](ARD_V091_TEST_DESIGN.md) catalogs the current
 per-feature UT/IT, fixtures, assertions and regression groups, including
 [token recovery](ARD_V091_TEST_DESIGN.md#recovery-case). The [compatibility review](ARD_V091_COMPATIBILITY_REVIEW.md)
 owns BC01..20 code evidence and before/after migration analysis.
 The test design distinguishes implemented coverage from pending acceptance.
-The scenario rows below describe current coverage; design-only cases do not increase it.
+The [ARD table](#ard) describes current coverage. Design-only cases do not increase it.
 
 Live requests to the independent adaptor port use a dedicated external-request
 helper. The helper rejects Nacos `Authorization` headers before sending a
@@ -40,6 +40,20 @@ well-known catalog access in the auth-enabled migration profile. The live ARD
 fixture grants its anonymous identity exact read visibility to each private AI
 resource, so the external protocol is tested without forwarding an
 administrator or Client credential.
+
+## Proposed ARD 1.0 scenarios
+
+The [adaptation proposal](../../specs/en/ai/ard-v1-adaptation-spec.md) and
+[test design](ARD_V1_TEST_DESIGN.md) describe planned checks in
+`ArdAdaptorOpenApiITCase` for [#16226](https://github.com/alibaba/nacos/issues/16226).
+For 3.3.2, the registry publishes only the version referenced by `latest`.
+These pending checks apply to existing rows and do not add API surfaces.
+
+| Existing operations | Planned cases | Expected evidence |
+| --- | --- | --- |
+| Both well-known URLs and legacy namespace catalog | H01, H03, H09, H10 | Verify equivalent 1.0 discovery documents, media types, proxy base URL, trust, authentication and the unchanged namespace catalog. |
+| Search, Explore and List | V01–V07, H02–H07, H10 | Check standard and converted 1.0 queries, JSONPath, exact filters on the current version, totals, facets, visibility and cursor recovery. A filter matching only an older version yields no match. |
+| Exact downloads from discovered URLs | V01, V06, V07, H01, H08, H10 | Follow both discovery routes. Check exact versions, representations and applicable digests, including a change of the current version. |
 
 ## Status Legend
 

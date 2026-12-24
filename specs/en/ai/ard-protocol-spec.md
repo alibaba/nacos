@@ -22,6 +22,12 @@ Nacos supports ARD v0.91 discovery for local Agent, Skill, Prompt and MCP resour
 Protocol terms and schemas follow the [upstream specification at f073b1ea][ard].
 This document defines the Nacos integration and its support limits.
 
+The [ARD 1.0 proposal](ard-v1-adaptation-spec.md) describes a direct upgrade
+from the experimental revisions and client migration. Discovery continues to
+publish only the current `latest` version of each resource.
+It is under review and unimplemented.
+The sections below describe current behavior.
+
 The [AI Registry Adaptor](ai-registry-adaptor-spec.md) owns HTTP publication and
 protocol mapping. Resource identity, lifecycle, permissions, indexing and retrieval
 belong to the [AI Registry](ai-registry-spec.md) and
