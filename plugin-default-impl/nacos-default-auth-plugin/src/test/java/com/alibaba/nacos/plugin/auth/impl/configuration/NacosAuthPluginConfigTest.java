@@ -121,4 +121,16 @@ class NacosAuthPluginConfigTest {
         assertThrows(IllegalArgumentException.class,
             () -> NacosAuthPluginConfig.from(input, false));
     }
+    @Test
+    void testRejectTokenExpireSecondsAboveUpperBound() {
+        String tokenSecret = Base64.getEncoder().encodeToString(
+            "01234567890123456789012345678901".getBytes(StandardCharsets.UTF_8));
+        Map<String, String> input = new LinkedHashMap<>();
+        input.put(NacosAuthPluginConfig.TOKEN_SECRET_KEY, tokenSecret);
+        input.put(NacosAuthPluginConfig.TOKEN_EXPIRE_SECONDS,
+            Long.toString(NacosAuthPluginConfig.MAX_TOKEN_EXPIRE_SECONDS + 1));
+        assertThrows(IllegalArgumentException.class,
+            () -> NacosAuthPluginConfig.from(input, true));
+    }
+
 }

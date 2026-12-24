@@ -44,6 +44,8 @@ public final class NacosAuthPluginConfig {
     
     public static final String ANONYMOUS_AI_ENABLED = "anonymous.ai.enabled";
     
+    public static final long MAX_TOKEN_EXPIRE_SECONDS = 7L * 24 * 60 * 60;
+    
     private static final boolean DEFAULT_TOKEN_CACHE_ENABLE = false;
     
     private static final boolean DEFAULT_CACHING_ENABLED = true;
@@ -97,6 +99,11 @@ public final class NacosAuthPluginConfig {
         validateTokenSecret(tokenSecretKey);
         long tokenExpireSeconds = parsePositiveLong(value(config, TOKEN_EXPIRE_SECONDS,
             AuthConstants.DEFAULT_TOKEN_EXPIRE_SECONDS.toString()), TOKEN_EXPIRE_SECONDS);
+        if (tokenExpireSeconds > MAX_TOKEN_EXPIRE_SECONDS) {
+            throw new IllegalArgumentException(
+                "Plugin config value is too large: " + TOKEN_EXPIRE_SECONDS + " (max "
+                    + MAX_TOKEN_EXPIRE_SECONDS + ")");
+        }
         boolean tokenCacheEnabled = parseBoolean(value(config, TOKEN_CACHE_ENABLE,
             Boolean.toString(DEFAULT_TOKEN_CACHE_ENABLE)), TOKEN_CACHE_ENABLE);
         boolean cachingEnabled = parseBoolean(value(config, CACHING_ENABLED,

@@ -45,6 +45,8 @@ public abstract class AbstractCheckedRoleService extends AbstractCachedRoleServi
     
     private static final int GLOBAL_ADMIN_LOOKUP_PAGE_SIZE = 100;
     
+    private static final String ADMIN_CORE_RESOURCE_PREFIX = "/v3/admin/core";
+    
     private volatile boolean hasGlobalAdminRole;
     
     @Override
@@ -67,31 +69,62 @@ public abstract class AbstractCheckedRoleService extends AbstractCachedRoleServi
         }
         
         // Old global admin can pass resource 'console/':
-        if (permission.getResource().getName()
-            .startsWith(AuthConstants.CONSOLE_RESOURCE_NAME_PREFIX)) {
+        String resourceName = permission.getResource().getName();
+        if (resourceName.startsWith(AuthConstants.CONSOLE_RESOURCE_NAME_PREFIX)) {
             return false;
         }
         
-        // For other roles, use a pattern match to decide if pass or not.
+        // Admin core control-plane APIs are restricted to global administrators.
+        if (resourceName.startsWith(ADMIN_CORE_RESOURCE_PREFIX)) {
+            return false;
+        }
+        
+        // For other roles, use a wildcard match that never interprets other regex meta chars.
         for (RoleInfo roleInfo : roleInfoList) {
             List<PermissionInfo> permissionInfoList = getPermissions(roleInfo.getRole());
             if (CollectionUtils.isEmpty(permissionInfoList)) {
                 continue;
             }
             for (PermissionInfo permissionInfo : permissionInfoList) {
-                String permissionResource = permissionInfo.getResource().replaceAll("\\*", ".*");
+                String permissionResource = permissionInfo.getResource();
                 if (permissionResource.startsWith(":")) {
                     permissionResource = DEFAULT_NAMESPACE_ID + permissionResource;
                 }
                 String permissionAction = permissionInfo.getAction();
                 if (permissionAction.contains(permission.getAction())
-                    && Pattern.matches(permissionResource,
+                    && matchesResource(permissionResource,
                         joinResource(permission.getResource()))) {
                     return true;
                 }
             }
         }
         return false;
+    }
+    
+    /**
+     * Match a resource against a permission pattern where only {@code *} is a wildcard.
+     *
+     * <p>All other characters are matched literally, so user supplied permission resources can
+     * never inject regular expression constructs.</p>
+     *
+     * @param resourcePattern permission resource pattern
+     * @param resource        request resource to check
+     * @return {@code true} when the resource matches the pattern
+     */
+    static boolean matchesResource(String resourcePattern, String resource) {
+        if (resourcePattern == null || resource == null) {
+            return false;
+        }
+        String[] segments = resourcePattern.split("\\*", -1);
+        StringBuilder regex = new StringBuilder("^");
+        for (int i = 0; i < segments.length; i++) {
+            if (i > 0) {
+                regex.append(".*");
+            }
+            regex.append(Pattern.quote(segments[i]));
+        }
+        regex.append("$");
+        return Pattern.matches(regex.toString(), resource);
     }
     
     @Override

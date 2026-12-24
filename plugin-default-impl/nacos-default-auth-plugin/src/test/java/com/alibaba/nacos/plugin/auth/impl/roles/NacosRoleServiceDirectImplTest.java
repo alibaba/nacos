@@ -570,6 +570,33 @@ class NacosRoleServiceDirectImplTest {
         assertFalse(nacosRoleService.isUserBoundToRole(role, userName));
     }
     
+    @Test
+    void hasPermissionDeniesAdminCoreResourceForNonAdminWildcard() {
+        RoleInfo role = roleInfo("ops", "nacos");
+        PermissionInfo wildcard = permissionInfo("ops", "*", "rw");
+        when(rolePersistService.getRolesByUserNameAndRoleName("nacos", "", 1,
+            Integer.MAX_VALUE)).thenReturn(rolePage(Collections.singletonList(role)));
+        when(permissionPersistService.getPermissions("ops", 1, Integer.MAX_VALUE))
+            .thenReturn(permissionPage(Collections.singletonList(wildcard)));
+        NacosUser nacosUser = new NacosUser("nacos");
+        Permission adminPermission = new Permission(
+            new Resource("", "", "/v3/admin/core/plugin", "specified", new Properties()),
+            "write");
+        assertFalse(nacosRoleService.hasPermission(nacosUser, adminPermission));
+        Permission dataPermission = new Permission(
+            new Resource("ns-demo", "DEFAULT_GROUP", "demo", "config", new Properties()),
+            "r");
+        assertTrue(nacosRoleService.hasPermission(nacosUser, dataPermission));
+    }
+    
+    @Test
+    void wildcardMatchingEscapesRegexMetacharacters() {
+        assertTrue(AbstractCheckedRoleService.matchesResource("ns-*:*:*", "ns-demo:g:d"));
+        assertFalse(AbstractCheckedRoleService.matchesResource("ns-.:g:d", "ns-x:g:d"));
+        assertFalse(AbstractCheckedRoleService.matchesResource("ns-.*:g:d", "ns-x:g:d"));
+        assertTrue(AbstractCheckedRoleService.matchesResource("console/*", "console/foo"));
+    }
+    
     private RoleInfo roleInfo(String role, String username) {
         RoleInfo roleInfo = new RoleInfo();
         roleInfo.setRole(role);
