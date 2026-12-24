@@ -72,8 +72,33 @@ public class PermissionControllerV3 {
         action = ActionTypes.WRITE, apiType = ApiType.ADMIN_API)
     public Result<String> createPermission(@RequestParam String role, @RequestParam String resource,
         @RequestParam String action) {
+        validatePermissionResource(resource);
         nacosRoleService.addPermission(role, resource, action);
         return Result.success("add permission ok!");
+    }
+    
+    /**
+     * Reject wildcard-only resource patterns such as {@code *} or {@code .*} that would grant the
+     * role unrestricted access to every resource (including admin control-plane APIs).
+     */
+    private static void validatePermissionResource(String resource) {
+        if (StringUtils.isBlank(resource)) {
+            throw new IllegalArgumentException("Permission resource must not be blank");
+        }
+        String normalized = resource.trim();
+        boolean wildcardOnly = true;
+        for (int i = 0; i < normalized.length(); i++) {
+            char c = normalized.charAt(i);
+            if (c != '*' && c != '.' && c != '\\' && c != '^' && c != '$' && c != '+'
+                && c != '?' && c != '(' && c != ')' && c != '[' && c != ']' && c != '{'
+                && c != '}' && c != '|') {
+                wildcardOnly = false;
+                break;
+            }
+        }
+        if (wildcardOnly) {
+            throw new IllegalArgumentException("Wildcard-only permission resource is not permitted");
+        }
     }
     
     /**
