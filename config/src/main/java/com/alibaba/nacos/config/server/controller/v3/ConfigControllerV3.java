@@ -32,6 +32,8 @@ import com.alibaba.nacos.api.model.Page;
 import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.api.model.v2.Result;
 import com.alibaba.nacos.auth.annotation.Secured;
+import com.alibaba.nacos.auth.config.NacosAuthConfig;
+import com.alibaba.nacos.auth.config.NacosAuthConfigHolder;
 import com.alibaba.nacos.config.server.auth.ConfigCloneHttpResourceParser;
 import com.alibaba.nacos.config.server.auth.ConfigExportHttpResourceParser;
 import com.alibaba.nacos.config.server.auth.ConfigNamespaceHttpResourceParser;
@@ -66,13 +68,22 @@ import com.alibaba.nacos.config.server.utils.ResponseUtil;
 import com.alibaba.nacos.config.server.utils.TimeUtils;
 import com.alibaba.nacos.config.server.utils.YamlParserUtil;
 import com.alibaba.nacos.config.server.utils.ZipUtils;
+import com.alibaba.nacos.core.context.RequestContext;
+import com.alibaba.nacos.core.context.RequestContextHolder;
 import com.alibaba.nacos.core.control.TpsControl;
 import com.alibaba.nacos.core.model.form.AggregationForm;
 import com.alibaba.nacos.core.model.form.PageForm;
 import com.alibaba.nacos.core.namespace.repository.NamespacePersistService;
 import com.alibaba.nacos.core.paramcheck.ExtractorManager;
+import com.alibaba.nacos.plugin.auth.api.AuthResult;
+import com.alibaba.nacos.plugin.auth.api.IdentityContext;
+import com.alibaba.nacos.plugin.auth.api.Permission;
+import com.alibaba.nacos.plugin.auth.api.Resource;
 import com.alibaba.nacos.plugin.auth.constant.ActionTypes;
 import com.alibaba.nacos.plugin.auth.constant.SignType;
+import com.alibaba.nacos.plugin.auth.exception.AccessException;
+import com.alibaba.nacos.plugin.auth.spi.server.AuthPluginManager;
+import com.alibaba.nacos.plugin.auth.spi.server.AuthPluginService;
 import com.alibaba.nacos.plugin.encryption.handler.EncryptionHandler;
 import com.alibaba.nacos.sys.utils.InetUtils;
 import jakarta.servlet.http.HttpServletRequest;
@@ -101,6 +112,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Properties;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -739,7 +752,8 @@ public class ConfigControllerV3 {
     @Since("3.0.0")
     @GetMapping("/export")
     @Secured(action = ActionTypes.READ, signType = SignType.CONFIG, apiType = ApiType.ADMIN_API,
-        parser = ConfigExportHttpResourceParser.class)
+        parser = ConfigExportHttpResourceParser.class,
+        tags = {com.alibaba.nacos.plugin.auth.constant.Constants.Tag.ONLY_IDENTITY})
     public ResponseEntity<byte[]> exportConfig(ConfigFormV3 configForm,
         @RequestParam(value = "ids", required = false) List<Long> ids) throws NacosApiException {
         configForm.blurSearchValidate();
@@ -750,6 +764,7 @@ public class ConfigControllerV3 {
         List<ConfigAllInfo> dataList =
             configInfoPersistService.findAllConfigInfo4Export(configForm.getDataId(),
                 configForm.getGroupName(), namespaceId, configForm.getAppName(), ids);
+        dataList = filterExportableConfigs(namespaceId, dataList);
         List<ZipUtils.ZipItem> zipItemList = new ArrayList<>();
         List<ConfigMetadata.ConfigExportItem> configMetadataItems = new ArrayList<>();
         for (ConfigAllInfo ci : dataList) {
@@ -804,6 +819,62 @@ public class ConfigControllerV3 {
         String requestIpApp = RequestUtil.getAppName(request);
         return configCloneService.cloneConfig(sourceNamespaceId, namespaceId,
             toCloneItems(cloneInfos), srcUser, policy, srcIp, requestIpApp);
+    }
+    
+    private List<ConfigAllInfo> filterExportableConfigs(String namespaceId,
+        List<ConfigAllInfo> dataList) throws NacosApiException {
+        if (CollectionUtils.isEmpty(dataList)) {
+            return dataList;
+        }
+        RequestContext requestContext = RequestContextHolder.getContext();
+        String apiType = requestContext.getAuthContext().getApiType();
+        NacosAuthConfig authConfig = StringUtils.isBlank(apiType) ? null
+            : NacosAuthConfigHolder.getInstance().getNacosAuthConfigByScope(apiType);
+        if (authConfig == null || !authConfig.isAuthEnabled()
+            || StringUtils.isBlank(authConfig.getNacosAuthSystemType())) {
+            return dataList;
+        }
+        IdentityContext identityContext = requestContext.getAuthContext().getIdentityContext();
+        if (identityContext == null || Boolean.TRUE.equals(identityContext.getParameter(
+            com.alibaba.nacos.plugin.auth.constant.Constants.Identity.SERVER_IDENTITY,
+            Boolean.FALSE))) {
+            return dataList;
+        }
+        Optional<AuthPluginService> plugin = AuthPluginManager.getInstance()
+            .findAuthServiceSpiImpl(authConfig.getNacosAuthSystemType());
+        if (plugin.isEmpty() || !plugin.get().enableAuth(ActionTypes.READ, SignType.CONFIG)) {
+            return dataList;
+        }
+        List<ConfigAllInfo> filtered = new ArrayList<>(dataList.size());
+        for (ConfigAllInfo configInfo : dataList) {
+            if (hasConfigReadPermission(plugin.get(), identityContext, namespaceId,
+                configInfo)) {
+                filtered.add(configInfo);
+            }
+        }
+        if (filtered.isEmpty()) {
+            throw new NacosApiException(HttpStatus.FORBIDDEN.value(), ErrorCode.ACCESS_DENIED,
+                "authorization failed!");
+        }
+        return filtered;
+    }
+    
+    private boolean hasConfigReadPermission(AuthPluginService plugin,
+        IdentityContext identityContext, String namespaceId, ConfigAllInfo configInfo) {
+        Properties properties = new Properties();
+        properties.put(com.alibaba.nacos.plugin.auth.constant.Constants.Resource.ACTION,
+            ActionTypes.READ.toString());
+        String tenant = StringUtils.isBlank(configInfo.getTenant()) ? namespaceId
+            : configInfo.getTenant();
+        Resource resource = new Resource(tenant, configInfo.getGroup(), configInfo.getDataId(),
+            SignType.CONFIG, properties);
+        Permission permission = new Permission(resource, ActionTypes.READ.toString());
+        try {
+            AuthResult<?> result = plugin.validateAuthority(identityContext, permission);
+            return result != null && result.isSuccess();
+        } catch (AccessException e) {
+            return false;
+        }
     }
     
     private List<ConfigCloneService.ConfigCloneItem> toCloneItems(
