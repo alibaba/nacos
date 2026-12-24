@@ -25,6 +25,7 @@ import com.alibaba.nacos.api.config.model.ConfigListenerInfo;
 import com.alibaba.nacos.api.config.model.SameConfigPolicy;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.model.Page;
+import com.alibaba.nacos.api.model.v2.Result;
 import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.maintainer.client.core.CoreMaintainerService;
 
@@ -588,6 +589,25 @@ public interface ConfigMaintainerService
                 "Cross-namespace clone is not supported by this implementation.");
         }
         return cloneConfig(targetNamespace, cloneInfos, srcUser, policy);
+    }
+    
+    /**
+     * Clone configurations and return the Admin API result, including business failures.
+     *
+     * @param sourceNamespaceId source namespace ID
+     * @param targetNamespaceId target namespace ID
+     * @param cloneInfos configurations to clone
+     * @param srcUser source user
+     * @param policy conflict resolution policy
+     * @return clone result with the business code, message, and data
+     * @throws NacosException if the request fails or the implementation cannot provide the full result
+     */
+    @Since("3.3.2")
+    default Result<Map<String, Object>> cloneConfigWithResult(String sourceNamespaceId,
+        String targetNamespaceId, List<ConfigCloneInfo> cloneInfos, String srcUser,
+        SameConfigPolicy policy) throws NacosException {
+        throw new NacosException(NacosException.SERVER_NOT_IMPLEMENTED,
+            "This maintainer implementation does not support the full clone result.");
     }
     
     /**

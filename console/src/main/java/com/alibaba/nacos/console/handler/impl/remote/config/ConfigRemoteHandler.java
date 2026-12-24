@@ -191,9 +191,8 @@ public class ConfigRemoteHandler implements ConfigHandler {
             configCloneInfo.setTargetGroupName(sameNamespaceCloneConfigBean.getGroup());
             configInfos.add(configCloneInfo);
         });
-        return Result.success(
-            clientHolder.getConfigMaintainerService().cloneConfig(sourceNamespaceId,
-                targetNamespaceId, configInfos, srcUser, policy));
+        return clientHolder.getConfigMaintainerService().cloneConfigWithResult(sourceNamespaceId,
+            targetNamespaceId, configInfos, srcUser, policy);
     }
     
     @Override

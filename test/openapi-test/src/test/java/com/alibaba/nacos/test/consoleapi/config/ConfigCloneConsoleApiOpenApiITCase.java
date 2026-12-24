@@ -150,6 +150,30 @@ public class ConfigCloneConsoleApiOpenApiITCase extends ConfigConsoleApiBaseITCa
         assertFailureResult(absentSourceRoot, ErrorCode.DATA_EMPTY, "succCount");
     }
 
+    @Test
+    public void testCloneDeletedSourceReturnsBusinessFailure() throws Exception {
+        String sourceDataId = randomDataId("clone-deleted");
+        String groupName = randomGroupName("clone-deleted");
+        String targetDataId = randomDataId("clone-target-deleted");
+        publishConfig(sourceDataId, groupName, DEFAULT_NAMESPACE, "clone source");
+        addCleanup(() -> deleteConfigQuietly(sourceDataId, groupName, DEFAULT_NAMESPACE));
+        addCleanup(() -> deleteConfigQuietly(targetDataId, groupName, DEFAULT_NAMESPACE));
+        JsonNode source = queryConfig(sourceDataId, groupName, DEFAULT_NAMESPACE).get("data");
+        deleteConfig(sourceDataId, groupName, DEFAULT_NAMESPACE);
+
+        String body = "[{\"cfgId\":" + source.get("id").asText() + ",\"dataId\":\""
+                + targetDataId + "\",\"group\":\"" + groupName + "\"}]";
+        HttpResponse response = postJsonRaw(CONSOLE_CONFIG_CLONE_PATH,
+                Query.newInstance().addParam("targetNamespaceId", DEFAULT_NAMESPACE), body);
+
+        assertEquals(200, response.code(), response.body());
+        JsonNode root = JacksonUtils.toObj(response.body());
+        assertFailureResult(root, ErrorCode.DATA_EMPTY, "succCount");
+        assertEquals(0, root.get("data").get("succCount").asInt());
+        assertSuccessDataNull(getRaw(CONSOLE_CONFIG_PATH,
+                configQuery(targetDataId, groupName, DEFAULT_NAMESPACE)));
+    }
+
     private void assertFailureResult(JsonNode root, ErrorCode errorCode, String dataField) {
         assertEquals(errorCode.getCode(), root.get("code").asInt(), root.toString());
         assertEquals(errorCode.getMsg(), root.get("message").asText(), root.toString());

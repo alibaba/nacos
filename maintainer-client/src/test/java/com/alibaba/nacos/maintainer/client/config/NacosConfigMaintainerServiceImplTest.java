@@ -47,6 +47,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -724,6 +725,35 @@ class NacosConfigMaintainerServiceImplTest {
         Map<String, String> params = requestCaptor.getValue().getParamValues();
         assertEquals(targetNamespaceId, params.get("namespaceId"));
         assertEquals(sourceNamespaceId, params.get("sourceNamespaceId"));
+    }
+    
+    @Test
+    void testCloneConfigWithResultPreservesBusinessFailure() throws Exception {
+        Result<Map<String, Object>> failure =
+            Result.failure(ErrorCode.NO_SELECTED_CONFIG, Collections.singletonMap("succCount", 0));
+        HttpRestResult<String> response = new HttpRestResult<>();
+        response.setData(JacksonUtils.toJson(failure));
+        when(clientHttpProxy.executeSyncHttpRequest(any(HttpRequest.class))).thenReturn(response);
+        
+        Result<Map<String, Object>> actual = nacosConfigMaintainerServiceImpl.cloneConfigWithResult(
+            "sourceNamespace", "targetNamespace", Collections.emptyList(), "testUser",
+            SameConfigPolicy.ABORT);
+        
+        assertEquals(failure.getCode(), actual.getCode());
+        assertEquals(failure.getMessage(), actual.getMessage());
+        assertEquals(failure.getData(), actual.getData());
+    }
+    
+    @Test
+    void testCloneConfigWithResultDefaultRejectsUnsupportedImplementation() throws Exception {
+        ConfigMaintainerService legacy = mock(ConfigMaintainerService.class, CALLS_REAL_METHODS);
+        NacosException exception = assertThrows(NacosException.class,
+            () -> legacy.cloneConfigWithResult("public", "public", Collections.emptyList(),
+                "testUser", SameConfigPolicy.ABORT));
+        assertEquals(NacosException.SERVER_NOT_IMPLEMENTED, exception.getErrCode());
+        verify(legacy).cloneConfigWithResult("public", "public", Collections.emptyList(),
+            "testUser", SameConfigPolicy.ABORT);
+        org.mockito.Mockito.verifyNoMoreInteractions(legacy);
     }
     
     @Test

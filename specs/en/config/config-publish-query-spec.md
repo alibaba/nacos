@@ -148,6 +148,14 @@ Import, export, and clone are management operations:
   namespace, while cloned configs are written to the normalized target namespace;
   omitted source namespace defaults to the target namespace for same-namespace
   compatibility;
+- a separately deployed console preserves the Admin clone response's business
+  code, message, and data, including failures returned with HTTP 200;
+- Next Console displays clone business failures in both deployment modes. For
+  clone `DATA_EMPTY`, it shows a localized message that the source configuration
+  could not be found and suggests refreshing the list;
+- Maintainer SDK `cloneConfigWithResult` exposes the complete clone result.
+  Implementations that cannot provide it report `SERVER_NOT_IMPLEMENTED`;
+  the existing map-returning clone method retains its semantics.
 - import and export must preserve config type, description, app name, group,
   dataId, content, and encryption semantics.
 - when export selects configs by storage ID, the exported result must be scoped

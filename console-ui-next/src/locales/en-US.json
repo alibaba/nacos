@@ -221,6 +221,8 @@
     "noSelection": "Please select configurations first",
     "startClone": "Start Clone",
     "cloneSuccess": "Clone successful",
+    "cloneFailed": "Clone failed",
+    "cloneSourceMissing": "The source configuration could not be found. Refresh the list and try again.",
     "configCount": "Config Count",
     "uploadZip": "Upload ZIP File",
     "batchDeleteSuccess": "Batch delete successful",
