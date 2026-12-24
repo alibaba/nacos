@@ -31,8 +31,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -92,6 +94,15 @@ public class PermissionControllerV3Test {
         
         verify(nacosRoleService, times(1)).addPermission("admin", "testResource", "write");
         assertEquals("add permission ok!", result.getData());
+    }
+    
+    @Test
+    void testCreatePermissionRejectsWildcardOnlyResources() {
+        for (String resource : new String[] {"*", ".*", "**", " * ", ".*.*"}) {
+            assertThrows(IllegalArgumentException.class,
+                () -> permissionController.createPermission("admin", resource, "write"));
+        }
+        verify(nacosRoleService, never()).addPermission(anyString(), anyString(), anyString());
     }
     
     @Test
