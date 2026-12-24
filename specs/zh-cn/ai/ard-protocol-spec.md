@@ -22,6 +22,9 @@ Nacos 支持本地 Agent、Skill、Prompt 和 MCP 资源的 ARD v0.91 发现。
 协议术语和 Schema 遵循 [f073b1ea 对应的上游规范][ard]。
 本文定义 Nacos 的接入契约及支持范围。
 
+[ARD 1.0 适配提案](ard-v1-adaptation-spec.md)说明从实验版本直接升级到 1.0 的
+客户端迁移方式，沿用仅收录 `latest` 的策略。提案尚未实现，以下为当前行为。
+
 [AI Registry 适配器](ai-registry-adaptor-spec.md)负责 HTTP 发布和协议映射；
 资源身份、生命周期、权限、索引与检索由 [AI Registry](ai-registry-spec.md)和
 [AI 资源检索](ai-resource-search-spec.md)负责。资源写入使用 Nacos API 和 SDK。

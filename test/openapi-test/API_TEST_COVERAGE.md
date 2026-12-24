@@ -188,6 +188,13 @@ verifies the separate ARD port against the same shared index, including singular
 Agent catalog entries, A2A/Nacos representation selection and filtering,
 latest-Version eligibility, facets, and exact Version/digest artifacts.
 
+The [ARD 1.0 scenario matrix](AI_REGISTRY_ADAPTOR_API_TEST_SCENARIOS.md#proposed-ard-10-scenarios)
+and [test design](ARD_V1_TEST_DESIGN.md) track a proposed direct upgrade of these
+operations in [#16226](https://github.com/alibaba/nacos/issues/16226). The
+3.3.2 proposal keeps discovery limited to the current `latest` version per
+resource. No 1.0 tests have been implemented. The five current ARD rows and
+their strict and effective coverage remain unchanged.
+
 Plugin management API IT covers detail metadata, request validation, not-found
 responses, rejection of config updates for non-configurable plugins, and the
 built-in `auth:nacos`, `auth:ldap`, and `auth:oidc` configuration contracts. It
