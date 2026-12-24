@@ -72,7 +72,9 @@ public class NacosMcpRegistryService {
     private static final String REDACTED_VALUE = "******";
     
     private static final Pattern SENSITIVE_KEY_PATTERN = Pattern.compile(
-        "(?i)(^|[-_])(authorization|proxy-authorization|api[-_]?key|access[-_]?key|secret|secret[-_]?key|token|password|passwd|credential|credentials|cookie|database[-_]?url)([-_]|$)");
+        "(?i)(^|[-_])(authorization|proxy-authorization|api[-_]?key|access[-_]?key|secret|"
+            + "secret[-_]?key|token|password|passwd|credential|credentials|cookie|"
+            + "database[-_]?url)([-_]|$)");
     
     private final McpOperationService mcpServerOperationService;
     
