@@ -18,6 +18,7 @@ package com.alibaba.nacos.ai.service;
 
 import com.alibaba.nacos.ai.constant.McpServerValidationConstants;
 import com.alibaba.nacos.ai.service.mcp.McpOperationService;
+import com.alibaba.nacos.ai.utils.McpConfigUtils;
 import com.alibaba.nacos.api.ai.constant.AiConstants;
 import com.alibaba.nacos.api.ai.model.mcp.McpServerDetailInfo;
 import com.alibaba.nacos.api.ai.model.mcp.McpServerImportValidationResult;
@@ -139,17 +140,22 @@ public class McpServerValidationService {
             errors.add("Description is required");
         }
         
+        String version = server.getVersionDetail().getVersion();
+        if (!McpConfigUtils.isValidVersion(version)) {
+            errors.add("Invalid version: " + version
+                + ", only letters, digits and `_-.:` are allowed");
+        }
+        
         // Check for duplicates in current batch
-        if (existingNames.contains(serverName + server.getVersionDetail().getVersion())) {
+        if (existingNames.contains(serverName + version)) {
             errors.add("Duplicate server name in import batch: " + serverName);
             item.setStatus(McpServerValidationConstants.STATUS_DUPLICATE);
         } else {
-            existingNames.add(serverName + server.getVersionDetail().getVersion());
+            existingNames.add(serverName + version);
         }
         
         try {
-            if (isVersionedServerExist(namespaceId, serverName,
-                server.getVersionDetail().getVersion())) {
+            if (isVersionedServerExist(namespaceId, serverName, version)) {
                 item.setExists(true);
                 if (!McpServerValidationConstants.STATUS_DUPLICATE.equals(item.getStatus())) {
                     item.setStatus(McpServerValidationConstants.STATUS_DUPLICATE);
