@@ -10,7 +10,7 @@ import {
 import { useConfigStore } from '@/stores/config-store';
 import { useNamespaceStore } from '@/stores/namespace-store';
 import { CONFIG_TYPES } from '@/types/config';
-import type { ConflictPolicy, ConfigCloneItem } from '@/types/config';
+import type { ConflictPolicy, ConfigBatchResult, ConfigCloneItem } from '@/types/config';
 import { configApi } from '@/api/config';
 import {
   buildCloneItems,
@@ -19,6 +19,9 @@ import {
 } from './clone-items';
 import type { CloneItemField } from './clone-items';
 import { buildConfigDetailPath } from '@/lib/list-navigation';
+import { summarizeConfigBatchResult } from './config-batch-result';
+import type { ConfigBatchOperation, ConfigBatchSummary } from './config-batch-result';
+import { ConfigBatchResultDialog } from './config-batch-result-dialog';
 
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -56,6 +59,15 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
+// Import business codes from com.alibaba.nacos.api.model.v2.ErrorCode.
+const IMPORT_ERROR_MESSAGE_KEYS: Readonly<Partial<Record<number, string>>> = {
+  100002: 'config.importInvalidMetadata',
+  100003: 'config.importNoConfigurations',
+  100004: 'config.importParseFailed',
+  100005: 'config.importNoConfigurations',
+  22001: 'config.importNamespaceMissing',
+};
+
 export default function ConfigurationManagementPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -90,6 +102,7 @@ export default function ConfigurationManagementPage() {
   const [batchDeleteDialogOpen, setBatchDeleteDialogOpen] = useState(false);
   const [importDialogOpen, setImportDialogOpen] = useState(false);
   const [cloneDialogOpen, setCloneDialogOpen] = useState(false);
+  const [batchResult, setBatchResult] = useState<{ operation: ConfigBatchOperation; summary: ConfigBatchSummary } | null>(null);
 
   // Import state
   const [importPolicy, setImportPolicy] = useState<ConflictPolicy>('ABORT');
@@ -267,6 +280,17 @@ export default function ConfigurationManagementPage() {
     window.open(url);
   };
 
+  const showBatchResult = (operation: ConfigBatchOperation, data: ConfigBatchResult) => {
+    const summary = summarizeConfigBatchResult(data);
+    if (summary.written > 0 && !summary.stoppedAt && !summary.skippedCount && !summary.unrecognizedCount) {
+      toast.success(t(operation === 'import' ? 'config.importSuccess' : 'config.cloneSuccess'), {
+        description: t('config.batchResult.written', { count: summary.written }),
+      });
+      return;
+    }
+    setBatchResult({ operation, summary });
+  };
+
   // Import
   const handleImport = async () => {
     if (!importFile) {
@@ -277,8 +301,13 @@ export default function ConfigurationManagementPage() {
 
     setImporting(true);
     try {
-      await configApi.importFile(currentNamespace, importPolicy, importFile);
-      toast.success(t('config.importSuccess'));
+      const result = await configApi.importFile(currentNamespace, importPolicy, importFile);
+      if (result.code !== 0) {
+        const errorKey = IMPORT_ERROR_MESSAGE_KEYS[result.code];
+        toast.error(errorKey ? t(errorKey) : result.message || t('config.importFailed'));
+        return;
+      }
+      showBatchResult('import', result.data);
       setImportDialogOpen(false);
       setImportFile(null);
       setImportPolicy('ABORT');
@@ -321,7 +350,7 @@ export default function ConfigurationManagementPage() {
 
     setCloning(true);
     try {
-      await configApi.clone(
+      const result = await configApi.clone(
         {
           namespaceId: currentNamespace,
           targetNamespaceId: cloneTargetNamespace,
@@ -329,7 +358,11 @@ export default function ConfigurationManagementPage() {
         },
         cloneItemsToSubmit
       );
-      toast.success(t('config.cloneSuccess'));
+      if (result.code !== 0) {
+        toast.error(result.message || t('common.requestFailed'));
+        return;
+      }
+      showBatchResult('clone', result.data);
       setCloneDialogOpen(false);
       setCloneTargetNamespace('');
       setClonePolicy('ABORT');
@@ -753,6 +786,14 @@ export default function ConfigurationManagementPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {batchResult && (
+        <ConfigBatchResultDialog
+          operation={batchResult.operation}
+          summary={batchResult.summary}
+          onClose={() => setBatchResult(null)}
+        />
+      )}
 
       {/* Import Dialog */}
       <Dialog open={importDialogOpen} onOpenChange={setImportDialogOpen}>
