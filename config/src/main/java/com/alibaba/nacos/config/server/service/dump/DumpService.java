@@ -257,8 +257,10 @@ public abstract class DumpService {
             
             HistoryConfigCleaner cleaner = HistoryConfigCleanerManager.getHistoryConfigCleaner(
                 HistoryConfigCleanerConfig.getInstance().getActiveHistoryConfigCleaner());
-            ConfigExecutor.scheduleConfigTask(new ConfigHistoryClear(cleaner), 10, 10,
-                TimeUnit.MINUTES);
+            long clearInterval =
+                HistoryConfigCleanerConfig.getInstance().getHistoryConfigClearInterval();
+            ConfigExecutor.scheduleConfigTask(new ConfigHistoryClear(cleaner), clearInterval,
+                clearInterval, TimeUnit.MINUTES);
             
         } finally {
             TimerContext.end(dumpFileContext, LogUtil.DUMP_LOG);
