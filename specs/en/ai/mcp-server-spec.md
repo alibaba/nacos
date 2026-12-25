@@ -162,6 +162,12 @@ management APIs use the common `draft`, `reviewing`, `reviewed`,
 Non-SemVer historical values remain valid exact identities within the shared
 Version field limit. This migration does not introduce MCP Version ranges.
 
+A Version is part of the Config data ids that store its content, so creating
+or updating a Version accepts only the characters of a data id: letters,
+digits, `_`, `-`, `.` and `:`. Any other Version, such as one with SemVer
+build metadata (`1.0.0+build`), is rejected with a parameter validation error
+before anything is stored.
+
 Runtime query still exposes only an enabled Resource and an online Version.
 When Version is omitted, the query resolves the server-managed `latest`
 label. Management reads may inspect every lifecycle state.

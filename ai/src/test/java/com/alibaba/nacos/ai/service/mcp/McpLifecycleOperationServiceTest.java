@@ -101,6 +101,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -672,6 +673,13 @@ class McpLifecycleOperationServiceTest {
         NacosException invalidIdError = assertThrows(NacosException.class,
             () -> service.createMcpServer(NAMESPACE_ID, invalidId, null, null, null));
         assertTrue(invalidIdError.getMessage().contains("uuid pattern"));
+        
+        NacosException illegalVersion = assertThrows(NacosException.class,
+            () -> service.createMcpServer(NAMESPACE_ID, server("1.0.0+build.5", "illegal"), null,
+                null, null));
+        assertEquals(NacosException.INVALID_PARAM, illegalVersion.getErrCode());
+        assertTrue(illegalVersion.getMessage().contains("1.0.0+build.5"));
+        verify(resourcePersistService, never()).insert(any(AiResource.class));
         assertThrows(NacosException.class,
             () -> service.listMcpServerWithPage("invalid namespace", null,
                 Constants.MCP_LIST_SEARCH_ACCURATE, 1, 10));

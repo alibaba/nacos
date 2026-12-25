@@ -55,6 +55,16 @@ class McpConfigUtilsTest {
     }
     
     @Test
+    void testIsValidVersion() {
+        for (String version : new String[] {"1.0.0", "1.0.0-rc.1", "v1_0:2", "latest"}) {
+            assertTrue(McpConfigUtils.isValidVersion(version), version);
+        }
+        for (String version : new String[] {"1.0.0+build.5", "1.0/1", "1.0@1", "1.0 1"}) {
+            assertFalse(McpConfigUtils.isValidVersion(version), version);
+        }
+    }
+    
+    @Test
     void testFormatServerNameTagBlurSearchValue() {
         String result = McpConfigUtils.formatServerNameTagBlurSearchValue(TEST_SERVER_NAME);
         assertEquals("mcpServerName=*my-mcp-server*", result);

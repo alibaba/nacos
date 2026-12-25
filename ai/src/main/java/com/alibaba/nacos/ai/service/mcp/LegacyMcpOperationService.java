@@ -528,6 +528,10 @@ public class LegacyMcpOperationService implements McpOperationService {
             throw invalidParameter("MCP server specification and name must not be blank", null);
         }
         ServerVersionDetail detail = requireVersionDetail(specification);
+        if (!McpConfigUtils.isValidVersion(detail.getVersion())) {
+            throw invalidParameter("MCP server version `" + detail.getVersion()
+                + "` is illegal, only letters, digits and `_-.:` are allowed", null);
+        }
         return new VersionIdentity(specification.getName(), detail.getVersion());
     }
     
