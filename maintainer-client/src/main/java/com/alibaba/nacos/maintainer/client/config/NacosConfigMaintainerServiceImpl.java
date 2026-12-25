@@ -31,6 +31,7 @@ import com.alibaba.nacos.api.model.v2.Result;
 import com.alibaba.nacos.api.utils.json.JsonUtils;
 import com.alibaba.nacos.api.utils.json.NacosTypeReference;
 import com.alibaba.nacos.common.http.HttpRestResult;
+import com.alibaba.nacos.common.http.param.Query;
 import com.alibaba.nacos.common.utils.HttpMethod;
 import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.maintainer.client.constants.Constants;
@@ -161,10 +162,25 @@ public class NacosConfigMaintainerServiceImpl extends AbstractCoreMaintainerServ
         params.put("configTags", configTags);
         params.put("desc", desc);
         params.put("type", type);
+        String path = Constants.AdminApiPath.CONFIG_ADMIN_PATH;
+        if (StringUtils.isBlank(betaIps)) {
+            Query query = Query.newInstance();
+            if (StringUtils.EMPTY.equals(configTags)) {
+                query.addParam("configTags", configTags);
+                params.remove("configTags");
+            }
+            if (StringUtils.EMPTY.equals(desc)) {
+                query.addParam("desc", desc);
+                params.remove("desc");
+            }
+            if (!query.isEmpty()) {
+                path += "?" + query.toQueryUrl();
+            }
+        }
         RequestResource resource = buildRequestResource(namespaceId, groupName, dataId);
         HttpRequest.Builder builder =
             buildRequestWithResource(resource).setHttpMethod(HttpMethod.POST)
-                .setPath(Constants.AdminApiPath.CONFIG_ADMIN_PATH).setParamValue(params);
+                .setPath(path).setParamValue(params);
         if (StringUtils.isNotBlank(betaIps)) {
             Map<String, String> headers = Collections.singletonMap("betaIps", betaIps);
             builder.addHeader(headers);

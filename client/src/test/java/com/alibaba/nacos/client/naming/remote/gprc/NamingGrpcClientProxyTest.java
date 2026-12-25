@@ -26,6 +26,7 @@ import com.alibaba.nacos.api.naming.pojo.Instance;
 import com.alibaba.nacos.api.naming.pojo.ListView;
 import com.alibaba.nacos.api.naming.pojo.Service;
 import com.alibaba.nacos.api.naming.pojo.ServiceInfo;
+import com.alibaba.nacos.api.naming.utils.NamingUtils;
 import com.alibaba.nacos.api.naming.remote.NamingRemoteConstants;
 import com.alibaba.nacos.api.naming.remote.request.BatchInstanceRequest;
 import com.alibaba.nacos.api.naming.remote.request.InstanceRequest;
@@ -50,6 +51,7 @@ import com.alibaba.nacos.client.naming.cache.ServiceInfoHolder;
 import com.alibaba.nacos.client.naming.cache.NamingFuzzyWatchServiceListHolder;
 import com.alibaba.nacos.client.address.ServerListChangeEvent;
 import com.alibaba.nacos.client.naming.remote.gprc.redo.NamingGrpcRedoService;
+import com.alibaba.nacos.client.naming.remote.gprc.redo.data.BatchInstanceRedoData;
 import com.alibaba.nacos.client.security.SecurityProxy;
 import com.alibaba.nacos.common.notify.NotifyCenter;
 import com.alibaba.nacos.common.remote.ConnectionType;
@@ -340,6 +342,45 @@ class NamingGrpcClientProxyTest {
             }
             return false;
         }));
+    }
+    
+    @Test
+    void testRegisterKeepsOriginalInstanceForRedo() throws NacosException {
+        instance.addMetadata("zone", "east");
+        client.registerService(SERVICE_NAME, GROUP_NAME, instance);
+        
+        instance.setPort(2222);
+        instance.addMetadata("zone", "west");
+        
+        NamingGrpcRedoService redoService =
+            (NamingGrpcRedoService) ReflectUtils.getFieldValue(client, "redoService");
+        String key = NamingUtils.getGroupedName(SERVICE_NAME, GROUP_NAME);
+        Instance cached = redoService.getRegisteredInstancesByKey(key).get();
+        assertEquals(1111, cached.getPort());
+        assertEquals("east", cached.getMetadata().get("zone"));
+    }
+    
+    @Test
+    void testBatchRegisterKeepsOriginalListAndInstancesForRedo() throws NacosException {
+        instance.addMetadata("zone", "east");
+        List<Instance> instances = new ArrayList<>();
+        instances.add(instance);
+        when(rpcClient.request(any())).thenReturn(new BatchInstanceResponse());
+        client.batchRegisterService(SERVICE_NAME, GROUP_NAME, instances);
+        
+        instances.clear();
+        instance.setPort(2222);
+        instance.addMetadata("zone", "west");
+        
+        NamingGrpcRedoService redoService =
+            (NamingGrpcRedoService) ReflectUtils.getFieldValue(client, "redoService");
+        String key = NamingUtils.getGroupedName(SERVICE_NAME, GROUP_NAME);
+        BatchInstanceRedoData cached =
+            (BatchInstanceRedoData) redoService.getRegisteredInstancesByKey(key);
+        assertEquals(1, cached.getInstances().size());
+        Instance registered = cached.getInstances().get(0);
+        assertEquals(1111, registered.getPort());
+        assertEquals("east", registered.getMetadata().get("zone"));
     }
     
     @Test

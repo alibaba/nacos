@@ -64,7 +64,10 @@ export function VisibilityAuthorizationDialog({
   const fetchUsers = useCallback(async () => {
     setUsersLoading(true);
     try {
-      const response = await authApi.listUsers({ pageNo: 1, pageSize: 500, search: 'blur' });
+      const response = await authApi.listUsers(
+        { pageNo: 1, pageSize: 500, search: 'blur' },
+        { silentError: true },
+      );
       setUsers(unwrapPageItems<UserItem>(response));
     } catch {
       setUsers([]);

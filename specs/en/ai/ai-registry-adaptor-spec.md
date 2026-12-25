@@ -209,6 +209,8 @@ into the community discovery shape.
 The adaptor provides ARD v0.91 discovery for Nacos-managed Agent, Skill, Prompt and
 MCP resources. The [ARD Protocol Spec](ard-protocol-spec.md) defines its endpoints,
 query and context processing, pagination, Registry trust, artifacts and support limits.
+The [ARD 1.0 proposal](ard-v1-adaptation-spec.md) covers the direct upgrade
+and migration for existing clients.
 
 ARD uses the shared [AI Resource Search](ai-resource-search-spec.md) runtime for
 indexing, visibility, current-version checks and retrieval. The adaptor owns protocol

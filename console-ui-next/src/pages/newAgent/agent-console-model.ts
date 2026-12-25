@@ -18,6 +18,7 @@ import type {
   AgentCallInterface,
   AgentDraftCreateData,
   AgentDraftUpdateData,
+  AgentEndpoint,
   AgentSummary,
   AgentMetadataUpdateData,
   AgentVersionStatus,
@@ -30,7 +31,7 @@ export type AgentEditorMode = 'create' | 'metadata' | 'draft-create' | 'draft-ed
 
 export type DraftContentMode = 'direct' | 'copy';
 
-export type ProtocolEditorKind = 'a2a' | 'ag-ui' | 'acp' | 'custom' | 'raw';
+export type ProtocolEditorKind = 'a2a' | 'ag-ui' | 'openai-chat-completions' | 'acp' | 'custom' | 'raw';
 
 export type StructuredProtocolEditorKind = Exclude<ProtocolEditorKind, 'raw'>;
 
@@ -38,12 +39,17 @@ export type EndpointSourceMode =
   | 'declared-runtime'
   | 'runtime-declared';
 
-export interface DeclaredEndpointEditorValue {
-  uri: string;
-  transport: string;
+export type DeclaredEndpointEditorValue = Pick<AgentEndpoint,
+  'uri' | 'transport' | 'priority' | 'weight' | 'metadata'>;
+
+interface ChatEditorFields {
+  chatUrl: string;
+  chatModel: string;
+  chatStreaming?: boolean;
 }
 
-export interface StructuredProtocolEditorValues {
+export interface StructuredProtocolEditorValues extends ChatEditorFields {
+  originalCustomInterface?: AgentCallInterface;
   protocolEditorKind: StructuredProtocolEditorKind;
   agUiUrl: string;
   acpRegistryEntry: string;
@@ -57,7 +63,6 @@ export interface StructuredProtocolEditorValues {
   customNativeDescriptor: string;
   endpointSourceMode: EndpointSourceMode;
   declaredEndpoints: DeclaredEndpointEditorValue[];
-  originalCallInterface?: AgentCallInterface;
 }
 
 export interface A2aImportProjection {
@@ -144,7 +149,8 @@ export type AgentVersionAction =
   | 'editDraft'
   | 'deleteDraft';
 
-export interface AgentEditorValues {
+export interface AgentEditorValues extends ChatEditorFields {
+  originalCustomInterface?: AgentCallInterface;
   agentName: string;
   version: string;
   displayName: string;
@@ -172,7 +178,6 @@ export interface AgentEditorValues {
   basedOnVersion: string;
   author: string;
   changeDescription: string;
-  originalCallInterface?: AgentCallInterface;
 }
 
 function required(value: string, name: string): string {
@@ -484,6 +489,29 @@ export function validateAgUiRunUrl(value: string): string {
   const { scheme } = parseEndpointUri(uri);
   if (scheme !== 'http' && scheme !== 'https') {
     throw new Error(`Invalid AG-UI run URL: ${uri}`);
+  }
+  return uri;
+}
+
+export function validateChatUrl(value: string): string {
+  const uri = required(value, 'Chat Completions URL');
+  let scheme: string;
+  try {
+    scheme = parseEndpointUri(uri).scheme;
+  } catch {
+    // Never include a potentially credential-bearing address in the save error.
+    throw new Error('Invalid Chat Completions URL');
+  }
+  if (scheme !== 'http' && scheme !== 'https') {
+    throw new Error('Invalid Chat Completions URL');
+  }
+  const query = uri.indexOf('?');
+  if (query >= 0) {
+    for (const key of new URLSearchParams(uri.slice(query + 1)).keys()) {
+      if (/^((x[-_]?)?api[-_]?key|access[-_]?token|token|authorization|password|client[-_]?secret|refresh[-_]?token)$/i.test(key)) {
+        throw new Error('Remove credentials from the Chat Completions URL');
+      }
+    }
   }
   return uri;
 }
@@ -845,6 +873,9 @@ export function endpointSourceOrderLabelKey(
 }
 
 export function formatProtocolLabel(protocol: string): string {
+  if (protocol === 'openai-chat-completions') {
+    return 'OpenAI-compatible Chat Completions';
+  }
   const normalized = protocol.toLowerCase();
   if (normalized === 'a2a') {
     return 'A2A';
@@ -852,7 +883,7 @@ export function formatProtocolLabel(protocol: string): string {
   if (normalized === 'ag-ui') {
     return 'AG-UI';
   }
-  return normalized === 'agent-client-protocol' ? 'ACP' : protocol;
+  return normalized === 'acp' || normalized === 'agent-client-protocol' ? 'ACP' : protocol;
 }
 
 function normalizeA2aInterface(
@@ -1025,11 +1056,15 @@ function editorFromValues(values: AgentEditorValues): StructuredProtocolEditorVa
   }
   return {
     protocolEditorKind: values.protocolEditorKind,
+    originalCustomInterface: values.originalCustomInterface,
     agUiUrl: values.agUiUrl,
     acpRegistryEntry: values.acpRegistryEntry,
     acpProtocolVersion: values.acpProtocolVersion,
     acpRemoteUri: values.acpRemoteUri,
     acpRemoteTransport: values.acpRemoteTransport,
+    chatUrl: values.chatUrl,
+    chatModel: values.chatModel,
+    chatStreaming: values.chatStreaming,
     agentCard: values.agentCard,
     customProtocol: values.customProtocol,
     customProtocolVersion: values.customProtocolVersion,
@@ -1037,7 +1072,6 @@ function editorFromValues(values: AgentEditorValues): StructuredProtocolEditorVa
     customNativeDescriptor: values.customNativeDescriptor,
     endpointSourceMode: values.endpointSourceMode,
     declaredEndpoints: values.declaredEndpoints,
-    originalCallInterface: values.originalCallInterface,
   };
 }
 
@@ -1057,14 +1091,18 @@ function buildStructuredCallInterface(
       endpointSets: [{ source: 'DECLARED', endpoints: normalized.declaredEndpoints }],
     };
   }
-  if (editor.protocolEditorKind === 'ag-ui') {
-    const uri = validateAgUiRunUrl(editor.agUiUrl);
+  const chat = editor.protocolEditorKind === 'openai-chat-completions';
+  if (editor.protocolEditorKind === 'ag-ui' || chat) {
+    const uri = chat ? validateChatUrl(editor.chatUrl) : validateAgUiRunUrl(editor.agUiUrl);
+    const transport = chat ? 'HTTP' : 'HTTP+SSE';
     return {
-      protocol: 'ag-ui',
+      protocol: editor.protocolEditorKind,
       descriptorMediaType: 'application/json',
-      nativeDescriptor: { url: uri },
+      nativeDescriptor: chat
+        ? { url: uri, model: optionalString(editor.chatModel), streaming: editor.chatStreaming }
+        : { url: uri },
       endpointSourceOrder: endpointSourceOrder(editor.endpointSourceMode),
-      endpointSets: [{ source: 'DECLARED', endpoints: [{ uri, transport: 'HTTP+SSE' }] }],
+      endpointSets: [{ source: 'DECLARED', endpoints: [{ uri, transport }] }],
     };
   }
   if (editor.protocolEditorKind === 'acp') {
@@ -1082,16 +1120,16 @@ function buildStructuredCallInterface(
       }] : undefined,
     };
   }
-  if (editor.originalCallInterface) {
-    const original = callInterfacesToProtocolEditors([editor.originalCallInterface])[0];
-    if (editor.protocolEditorKind === original.protocolEditorKind
-        && editor.customProtocol === original.customProtocol
+  if (editor.originalCustomInterface) {
+    // The editor cannot distinguish an absent DECLARED set from an explicitly empty one.
+    const original = protocolEditorFields(editor.originalCustomInterface);
+    if (editor.customProtocol === original.customProtocol
         && editor.customProtocolVersion === original.customProtocolVersion
         && editor.customDescriptorMediaType === original.customDescriptorMediaType
         && editor.customNativeDescriptor === original.customNativeDescriptor
         && editor.endpointSourceMode === original.endpointSourceMode
         && JSON.stringify(editor.declaredEndpoints) === JSON.stringify(original.declaredEndpoints)) {
-      return editor.originalCallInterface;
+      return editor.originalCustomInterface;
     }
   }
   const nativeDescriptor = parseJson(
@@ -1113,7 +1151,7 @@ function buildStructuredCallInterface(
       return [];
     }
     seen.add(key);
-    return [{ uri, transport }];
+    return [{ ...endpoint, uri, transport }];
   });
   return {
     protocol: required(editor.customProtocol, 'protocol'),
@@ -1254,6 +1292,8 @@ export function createStructuredProtocolEditor(
     acpProtocolVersion: '',
     acpRemoteUri: '',
     acpRemoteTransport: '',
+    chatUrl: '',
+    chatModel: '',
     agentCard,
     customProtocol: '',
     customProtocolVersion: '',
@@ -1399,6 +1439,8 @@ export function metadataToEditorValues(agent: AgentSummary): AgentEditorValues {
     acpProtocolVersion: '',
     acpRemoteUri: '',
     acpRemoteTransport: '',
+    chatUrl: '',
+    chatModel: '',
     agentCard: '',
     customProtocol: '',
     customProtocolVersion: '',
@@ -1435,37 +1477,11 @@ function matchesCanonicalEndpointUri(endpointUri: string, descriptorUri: string)
   }
 }
 
-function canRoundTripAgUiPreset(callInterface: AgentCallInterface): boolean {
-  if (callInterface.protocol !== 'ag-ui') {
-    return false;
-  }
-  if (callInterface.protocolVersion) {
-    return false;
-  }
-  if (callInterface.descriptorMediaType !== 'application/json') {
-    return false;
-  }
-  if (!isObject(callInterface.nativeDescriptor)) {
-    return false;
-  }
-  const descriptorKeys = Object.keys(callInterface.nativeDescriptor);
-  if (descriptorKeys.length !== 1 || descriptorKeys[0] !== 'url') {
-    return false;
-  }
-  const descriptorUrl = callInterface.nativeDescriptor.url;
-  if (typeof descriptorUrl !== 'string') {
-    return false;
-  }
-  let validDescriptorUrl: string;
-  try {
-    validDescriptorUrl = validateAgUiRunUrl(descriptorUrl);
-    endpointSourceMode(callInterface.endpointSourceOrder);
-  } catch {
-    return false;
-  }
-  if (validDescriptorUrl !== descriptorUrl) {
-    return false;
-  }
+function matchesPresetEndpoint(
+  callInterface: AgentCallInterface,
+  validDescriptorUrl: string,
+  transport: string,
+): boolean {
   const endpointSets = callInterface.endpointSets;
   if (!Array.isArray(endpointSets) || endpointSets.length !== 1) {
     return false;
@@ -1476,7 +1492,7 @@ function canRoundTripAgUiPreset(callInterface: AgentCallInterface): boolean {
     return false;
   }
   const endpoint = declaredSet.endpoints[0];
-  if (!endpoint || endpoint.transport !== 'HTTP+SSE') {
+  if (!endpoint || endpoint.transport !== transport) {
     return false;
   }
   if (endpoint.priority !== undefined && endpoint.priority !== 0) {
@@ -1498,6 +1514,44 @@ function canRoundTripAgUiPreset(callInterface: AgentCallInterface): boolean {
     return false;
   }
   return matchesCanonicalEndpointUri(endpoint.uri, validDescriptorUrl);
+}
+
+type ProtocolEditorFields = Partial<StructuredProtocolEditorValues> & {
+  protocolEditorKind: StructuredProtocolEditorKind;
+};
+
+function presetFields(callInterface: AgentCallInterface): ProtocolEditorFields | undefined {
+  const { protocol, protocolVersion, descriptorMediaType, nativeDescriptor } = callInterface;
+  const chat = protocol === 'openai-chat-completions';
+  if ((protocol !== 'ag-ui' && !chat) || protocolVersion
+      || descriptorMediaType !== 'application/json' || !isObject(nativeDescriptor)) {
+    return;
+  }
+  const { url, model, streaming } = nativeDescriptor;
+  if (typeof url !== 'string' || url !== url.trim()) {
+    return;
+  }
+  const allowed = chat ? ['url', 'model', 'streaming'] : ['url'];
+  if (Object.keys(nativeDescriptor).some((key) => !allowed.includes(key))
+      || (model !== undefined && (typeof model !== 'string' || optionalString(model) !== model))
+      || (streaming !== undefined && typeof streaming !== 'boolean')) {
+    return;
+  }
+  try {
+    if (chat) {
+      validateChatUrl(url);
+    } else {
+      validateAgUiRunUrl(url);
+    }
+  } catch {
+    return;
+  }
+  if (!matchesPresetEndpoint(callInterface, url, chat ? 'HTTP' : 'HTTP+SSE')) {
+    return;
+  }
+  return chat
+    ? { protocolEditorKind: protocol, chatUrl: url, chatModel: model ?? '', chatStreaming: streaming }
+    : { protocolEditorKind: protocol, agUiUrl: url };
 }
 
 function canRoundTripAcpPreset(callInterface: AgentCallInterface): boolean {
@@ -1595,14 +1649,6 @@ function canRoundTripAcpPreset(callInterface: AgentCallInterface): boolean {
   return matchesCanonicalEndpointUri(endpoint.uri, remoteUri);
 }
 
-function agUiUrlOf(callInterface: AgentCallInterface): string {
-  if (isObject(callInterface.nativeDescriptor)
-      && typeof callInterface.nativeDescriptor.url === 'string') {
-    return callInterface.nativeDescriptor.url;
-  }
-  return declaredEndpointsOf(callInterface)[0]?.uri || '';
-}
-
 function acpRemoteOf(
   callInterface: AgentCallInterface,
 ): { uri: string; transport: string } | null {
@@ -1625,116 +1671,68 @@ function acpRegistryEntryOf(callInterface: AgentCallInterface): Record<string, u
   return callInterface.nativeDescriptor.registry;
 }
 
+function protocolEditorFields(callInterface: AgentCallInterface): ProtocolEditorFields {
+  const common = {
+    endpointSourceMode: endpointSourceMode(callInterface.endpointSourceOrder),
+    declaredEndpoints: declaredEndpointsOf(callInterface).map((endpoint) => {
+      const { uri, transport, priority, weight, metadata } = endpoint;
+      return {
+        uri, transport,
+        ...(priority !== undefined && priority !== 0 && { priority }),
+        ...(weight !== undefined && weight !== 1 && { weight }),
+        ...(metadata && Object.keys(metadata).length > 0 && { metadata }),
+      };
+    }),
+  };
+  if (callInterface.protocol.toLowerCase() === 'a2a') {
+    return {
+      ...common,
+      protocolEditorKind: 'a2a',
+      agentCard: JSON.stringify(callInterface.nativeDescriptor, null, 2),
+    };
+  }
+  const preset = presetFields(callInterface);
+  if (preset) {
+    return { ...common, ...preset };
+  }
+  if (canRoundTripAcpPreset(callInterface)) {
+    const remote = acpRemoteOf(callInterface);
+    return {
+      ...common,
+      protocolEditorKind: 'acp',
+      acpRegistryEntry: JSON.stringify(acpRegistryEntryOf(callInterface), null, 2),
+      acpProtocolVersion: callInterface.protocolVersion || '',
+      acpRemoteUri: remote?.uri || '',
+      acpRemoteTransport: remote?.transport || '',
+    };
+  }
+  return {
+    ...common,
+    protocolEditorKind: 'custom',
+    originalCustomInterface: callInterface,
+    customProtocol: callInterface.protocol,
+    customProtocolVersion: callInterface.protocolVersion || '',
+    customDescriptorMediaType: callInterface.descriptorMediaType || '',
+    customNativeDescriptor: JSON.stringify(callInterface.nativeDescriptor, null, 2),
+  };
+}
+
 export function callInterfacesToProtocolEditors(
   callInterfaces: AgentCallInterface[],
 ): StructuredProtocolEditorValues[] {
   return callInterfaces.map((callInterface) => {
-    const common = {
-      endpointSourceMode: endpointSourceMode(callInterface.endpointSourceOrder),
-      declaredEndpoints: declaredEndpointsOf(callInterface).map((endpoint) => ({
-        uri: endpoint.uri,
-        transport: endpoint.transport,
-      })),
-    };
-    if (callInterface.protocol.toLowerCase() === 'a2a') {
-      return {
-        ...createStructuredProtocolEditor('a2a'),
-        ...common,
-        agentCard: JSON.stringify(callInterface.nativeDescriptor, null, 2),
-      };
-    }
-    if (canRoundTripAgUiPreset(callInterface)) {
-      return {
-        ...createStructuredProtocolEditor('ag-ui'),
-        ...common,
-        agUiUrl: agUiUrlOf(callInterface),
-      };
-    }
-    if (canRoundTripAcpPreset(callInterface)) {
-      const remote = acpRemoteOf(callInterface);
-      return {
-        ...createStructuredProtocolEditor('acp'),
-        ...common,
-        acpRegistryEntry: JSON.stringify(acpRegistryEntryOf(callInterface), null, 2),
-        acpProtocolVersion: callInterface.protocolVersion || '',
-        acpRemoteUri: remote?.uri || '',
-        acpRemoteTransport: remote?.transport || '',
-      };
-    }
-    return {
-      ...createStructuredProtocolEditor('custom'),
-      ...common,
-      customProtocol: callInterface.protocol,
-      customProtocolVersion: callInterface.protocolVersion || '',
-      customDescriptorMediaType: callInterface.descriptorMediaType || '',
-      customNativeDescriptor: JSON.stringify(callInterface.nativeDescriptor, null, 2),
-      originalCallInterface: callInterface,
-    };
+    const fields = protocolEditorFields(callInterface);
+    return { ...createStructuredProtocolEditor(fields.protocolEditorKind), ...fields };
   });
 }
 
 export function callInterfacesToEditorValues(
   callInterfaces: AgentCallInterface[],
 ): Partial<AgentEditorValues> {
-  if (callInterfaces.length !== 1) {
-    return {
-      protocolEditorKind: 'raw',
-      callInterfaces: callInterfacesToText(callInterfaces),
-    };
-  }
-  const callInterface = callInterfaces[0];
-  if (callInterface.protocol.toLowerCase() === 'a2a') {
-    return {
-      protocolEditorKind: 'a2a',
-      agentCard: JSON.stringify(callInterface.nativeDescriptor, null, 2),
-      endpointSourceMode: endpointSourceMode(callInterface.endpointSourceOrder),
-      declaredEndpoints: declaredEndpointsOf(callInterface).map((endpoint) => ({
-        uri: endpoint.uri,
-        transport: endpoint.transport,
-      })),
-      callInterfaces: callInterfacesToText(callInterfaces),
-    };
-  }
-  if (canRoundTripAgUiPreset(callInterface)) {
-    return {
-      protocolEditorKind: 'ag-ui',
-      agUiUrl: agUiUrlOf(callInterface),
-      endpointSourceMode: endpointSourceMode(callInterface.endpointSourceOrder),
-      declaredEndpoints: declaredEndpointsOf(callInterface).map((endpoint) => ({
-        uri: endpoint.uri,
-        transport: endpoint.transport,
-      })),
-      callInterfaces: callInterfacesToText(callInterfaces),
-    };
-  }
-  if (canRoundTripAcpPreset(callInterface)) {
-    const remote = acpRemoteOf(callInterface);
-    return {
-      protocolEditorKind: 'acp',
-      acpRegistryEntry: JSON.stringify(acpRegistryEntryOf(callInterface), null, 2),
-      acpProtocolVersion: callInterface.protocolVersion || '',
-      acpRemoteUri: remote?.uri || '',
-      acpRemoteTransport: remote?.transport || '',
-      endpointSourceMode: endpointSourceMode(callInterface.endpointSourceOrder),
-      declaredEndpoints: declaredEndpointsOf(callInterface).map((endpoint) => ({
-        uri: endpoint.uri,
-        transport: endpoint.transport,
-      })),
-      callInterfaces: callInterfacesToText(callInterfaces),
-    };
-  }
   return {
-    protocolEditorKind: 'custom',
-    originalCallInterface: callInterface,
-    customProtocol: callInterface.protocol,
-    customProtocolVersion: callInterface.protocolVersion || '',
-    customDescriptorMediaType: callInterface.descriptorMediaType || '',
-    customNativeDescriptor: JSON.stringify(callInterface.nativeDescriptor, null, 2),
-    endpointSourceMode: endpointSourceMode(callInterface.endpointSourceOrder),
-    declaredEndpoints: declaredEndpointsOf(callInterface).map((endpoint) => ({
-      uri: endpoint.uri,
-      transport: endpoint.transport,
-    })),
+    ...(callInterfaces.length === 1
+      ? protocolEditorFields(callInterfaces[0])
+      : { protocolEditorKind: 'raw' as const }),
     callInterfaces: callInterfacesToText(callInterfaces),
   };
 }

@@ -176,6 +176,7 @@ Nacos Skills 转换为社区 discovery 形态。
 适配器为 Nacos 管理的 Agent、Skill、Prompt 和 MCP 资源提供 ARD v0.91 发现能力。
 入口、查询与 context、分页、Registry 信任、制品及支持限制由
 [ARD 协议规范](ard-protocol-spec.md)统一定义。
+直接升级到 1.0 的影响和客户端迁移方式见待评审的 [ARD 1.0 适配提案](ard-v1-adaptation-spec.md)。
 
 ARD 复用 [AI 资源检索](ai-resource-search-spec.md)的索引、可见性、当前版本校验和检索运行时。
 适配器负责协议转换，标准资源写入仍通过 Nacos API 和 SDK 完成。

@@ -47,6 +47,13 @@ check. The shared standalone suite uses a JVM-wide Config cache path. This
 filesystem scenario is verified separately with an isolated SDK process and
 a temporary `JM.SNAPSHOT.PATH`.
 
+## Naming registration snapshots on reconnect
+
+`NamingServiceJavaSdkITCase.shouldRedoEphemeralRegistrationAndSubscriptionAfterRealServerRestart`
+changes the original instance's port and metadata and reuses the batch list after
+publishing. After restart it checks that the server exposes the original
+single and batch registrations.
+
 ## Naming push notification flag (#15902)
 
 `NamingServiceJavaSdkITCase.testCacheReplayAndPushNotificationFlags` verifies cache replay

@@ -45,6 +45,7 @@ import {
   validateAcpRemoteTransport,
   validateAcpRemoteUri,
   validateAgUiRunUrl,
+  validateChatUrl,
 } from '../agent-console-model';
 
 const CALL_INTERFACES: AgentCallInterface[] = [
@@ -76,6 +77,8 @@ function values(overrides: Partial<AgentEditorValues> = {}): AgentEditorValues {
     acpProtocolVersion: '',
     acpRemoteUri: '',
     acpRemoteTransport: '',
+    chatUrl: '',
+    chatModel: '',
     agentCard: '{}',
     customProtocol: 'custom',
     customProtocolVersion: '1.0.0',
@@ -278,6 +281,210 @@ describe('Agent Console editor model', () => {
       defaultInputModes: [],
       defaultOutputModes: [],
       skills: [],
+    });
+  });
+
+  describe('OpenAI-compatible Chat Completions', () => {
+    const protocol = 'openai-chat-completions';
+    const url = 'https://gateway.example.com/team-a/v1/chat/completions';
+    const endpoint = { uri: url, transport: 'HTTP' };
+    const preset: AgentCallInterface = {
+      protocol,
+      descriptorMediaType: 'application/json',
+      nativeDescriptor: { url, model: 'support-bot', streaming: true },
+      endpointSourceOrder: ['DECLARED', 'RUNTIME'],
+      endpointSets: [{ source: 'DECLARED', endpoints: [endpoint] }],
+    };
+
+    it('uses one HTTP endpoint and updates both URL projections on edit', () => {
+      const editor = {
+        ...createStructuredProtocolEditor(protocol),
+        chatUrl: '  ' + url + '  ',
+        chatModel: ' support-bot ',
+        chatStreaming: true,
+      };
+      const draft = buildDraftCreateData('public', values(), true, 'direct', [editor]);
+      expect(parseInterface(draft)).toEqual(preset);
+      expect(formatProtocolLabel(protocol)).toBe('OpenAI-compatible Chat Completions');
+      const editors = callInterfacesToProtocolEditors([preset]);
+      const next = 'http://[::1]:8080/a%2Fb?route[]=one&route[]=two';
+      editors[0].chatUrl = next;
+      editors[0].endpointSourceMode = 'runtime-declared';
+      expect(parseInterface(buildDraftUpdateData('public', values(), editors))).toEqual({
+        ...preset,
+        endpointSourceOrder: ['RUNTIME', 'DECLARED'],
+        nativeDescriptor: { url: next, model: 'support-bot', streaming: true },
+        endpointSets: [{ source: 'DECLARED', endpoints: [{ uri: next, transport: 'HTTP' }] }],
+      });
+      expect(() => buildDraftCreateData('public', values(), true, 'direct', [editor, editor]))
+        .toThrow('protocol must be unique: openai-chat-completions');
+    });
+
+    it.each([undefined, false, true])('round-trips streaming=%s without a model', (chatStreaming) => {
+      const chatUrl = 'https://Gateway.example.com/custom%2Froute?version=1';
+      const draft = buildDraftCreateData('public', values({
+        protocolEditorKind: protocol, chatUrl, chatModel: ' ', chatStreaming,
+      }), true, 'direct');
+      const saved = parseInterface(draft);
+      expect(saved.nativeDescriptor).toEqual(chatStreaming === undefined
+        ? { url: chatUrl } : { url: chatUrl, streaming: chatStreaming });
+      const canonical: AgentCallInterface = {
+        ...saved, protocolVersion: null,
+        endpointSets: [{ source: 'DECLARED', endpoints: [{
+          uri: 'https://gateway.example.com:443/custom%2Froute?version=1',
+          transport: 'HTTP', enabled: true, healthy: true, priority: 0, weight: 1,
+          metadata: null, bindings: null,
+        }] }],
+      };
+      const single = callInterfacesToEditorValues([canonical]);
+      const editors = callInterfacesToProtocolEditors([canonical]);
+      for (const form of [single, editors[0]]) {
+        expect(form).toMatchObject({ protocolEditorKind: protocol, chatUrl, chatModel: '' });
+        expect(form.chatStreaming).toBe(chatStreaming);
+      }
+      expect(parseInterface(buildDraftUpdateData('public', values(single)))).toEqual(saved);
+      expect(parseInterface(buildDraftUpdateData('public', values(), editors))).toEqual(saved);
+    });
+
+    it.each([
+      '', '/v1/chat/completions', 'ftp://gateway.example.com:90/chat',
+      'http://example.com:65536/chat', 'https://user:pass@example.com/chat',
+      url + '#fragment', url + '?api_key=secret', url + '?access%5Ftoken=secret',
+      url + '?route=support&X-API-Key=secret',
+    ])('rejects invalid or credential-bearing address %#', (chatUrl) => {
+      expect(() => buildDraftCreateData('public', values({
+        protocolEditorKind: protocol, chatUrl,
+      }), true, 'direct')).toThrow('Chat Completions URL');
+    });
+
+    it.each([
+      'client_secret', 'refresh_token', 'Client-Secret', 'REFRESH-TOKEN',
+      'clientSecret', 'refreshToken', 'ClIeNt%5FSeCrEt', 'REFRESH%5ftoKEN',
+    ])(
+      'rejects %s on create and edit without exposing the URL',
+      (key) => {
+        const chatUrl = url + '?team=a&' + key + '=demo';
+        const create = { ...createStructuredProtocolEditor(protocol), chatUrl };
+        const [edit] = callInterfacesToProtocolEditors([preset]);
+        edit.chatUrl = chatUrl;
+        const message = /^Remove credentials from the Chat Completions URL$/;
+        expect(() => buildDraftCreateData('public', values(), true, 'direct', [create]))
+          .toThrow(message);
+        expect(() => buildDraftUpdateData('public', values(), [edit])).toThrow(message);
+      },
+    );
+
+    it.each([
+      'api-version=2025-01-01&team=a',
+      'pageToken=next&key=region&client.secret=label&refresh.token=label',
+      'max_tokens=1024&token_limit=512&keyspace=a&route=token%2Fsecret&team=a&team=b',
+    ])('preserves non-sensitive query parameters in both URL projections: %s', (query) => {
+      const chatUrl = url + '?' + query;
+      const editor = { ...createStructuredProtocolEditor(protocol), chatUrl };
+      const saved = parseInterface(buildDraftCreateData('public', values(), true, 'direct', [editor]));
+      expect(saved.nativeDescriptor).toEqual({ url: chatUrl });
+      expect(saved.endpointSets?.[0].endpoints[0].uri).toBe(chatUrl);
+      const editors = callInterfacesToProtocolEditors([saved]);
+      expect(editors[0].protocolEditorKind).toBe(protocol);
+      expect(parseInterface(buildDraftUpdateData('public', values(), editors))).toEqual(saved);
+    });
+
+    it('does not echo credentials in Chat Completions URL errors', () => {
+      expect(() => validateChatUrl('https://user:secret@example.com/chat'))
+        .toThrow(/^Invalid Chat Completions URL$/);
+    });
+
+    it('keeps the model and omitted streaming capability on a description-only draft save', () => {
+      const chat = { ...preset, nativeDescriptor: { url, model: 'support-bot' } };
+      const editors = callInterfacesToProtocolEditors([chat]);
+      expect(editors[0].protocolEditorKind).toBe(protocol);
+      const changeDescription = 'Clarify the deployment description';
+      const update = buildDraftUpdateData('public', values({ changeDescription }), editors);
+      expect(update.changeDescription).toBe(changeDescription);
+      expect(JSON.parse(update.callInterfaces)).toEqual([chat]);
+    });
+
+    it.each([false, true])('preserves Custom DECLARED set presence (%s) until edited', (present) => {
+      const original: AgentCallInterface = {
+        protocol,
+        descriptorMediaType: 'application/json',
+        nativeDescriptor: { url, extra: true },
+        endpointSourceOrder: ['DECLARED', 'RUNTIME'],
+      };
+      if (present) {
+        original.endpointSets = [{ source: 'DECLARED', endpoints: [] }];
+      }
+      const editors = callInterfacesToProtocolEditors([original]);
+      const single = callInterfacesToEditorValues([original]);
+      const changeDescription = 'Only change the description';
+      expect(editors[0].protocolEditorKind).toBe('custom');
+      for (const update of [
+        buildDraftUpdateData('public', values({ changeDescription }), editors),
+        buildDraftUpdateData('public', values({ ...single, changeDescription })),
+      ]) {
+        expect(update.changeDescription).toBe(changeDescription);
+        expect(JSON.parse(update.callInterfaces)).toStrictEqual([original]);
+      }
+      editors[0].declaredEndpoints = [endpoint];
+      expect(parseInterface(buildDraftUpdateData('public', values(), editors))).toEqual({
+        ...original, endpointSets: [{ source: 'DECLARED', endpoints: [endpoint] }],
+      });
+    });
+
+    it('rebuilds an edited Custom descriptor without changing adjacent interfaces', () => {
+      const original = { ...preset, nativeDescriptor: { url, extra: true } };
+      const nativeDescriptor = { url, extra: false };
+      const customNativeDescriptor = JSON.stringify(nativeDescriptor);
+      const single = callInterfacesToEditorValues([original]);
+      const updated = buildDraftUpdateData('public', values({ ...single, customNativeDescriptor }));
+      expect(parseInterface(updated)).toEqual({ ...original, nativeDescriptor });
+
+      const editors = callInterfacesToProtocolEditors([...CALL_INTERFACES, original]);
+      editors[1].customNativeDescriptor = customNativeDescriptor;
+      const multi = buildDraftUpdateData('public', values(), editors);
+      expect(JSON.parse(multi.callInterfaces)).toStrictEqual([
+        ...CALL_INTERFACES, { ...original, nativeDescriptor },
+      ]);
+    });
+
+    it('uses the selected preset after switching away from Custom', () => {
+      const original = { ...preset, nativeDescriptor: { url, extra: true } };
+      const [editor] = callInterfacesToProtocolEditors([original]);
+      editor.protocolEditorKind = protocol;
+      editor.chatUrl = url;
+      const updated = buildDraftUpdateData('public', values(), [editor]);
+      expect(parseInterface(updated)).toEqual({ ...preset, nativeDescriptor: { url } });
+    });
+
+    const customCases: Partial<AgentCallInterface>[] = [
+      { protocol: protocol.toUpperCase() }, { protocolVersion: '1' },
+      { descriptorMediaType: 'application/vnd.example+json' },
+      { nativeDescriptor: { url, extra: true } }, { nativeDescriptor: { url, streaming: 'false' } },
+      { nativeDescriptor: { url, model: 42 } }, { nativeDescriptor: { url, model: ' alias ' } },
+      { nativeDescriptor: { url, model: 'support-bot', streaming: false, deployment: 'west' } },
+      { nativeDescriptor: { url: url + '?other=1' } },
+      { endpointSets: undefined },
+      ...[
+        [{ ...endpoint, transport: 'HTTP+SSE' }],
+        [endpoint, { uri: 'https://backup.example.com/chat', transport: 'HTTP' }],
+        [{ ...endpoint, priority: 2, weight: 3, metadata: { zone: 'west' } }],
+      ].map(endpoints => ({ endpointSets: [{ source: 'DECLARED' as const, endpoints }] })),
+    ];
+    it.each(customCases)('preserves Custom interface %# on a description-only save', (overrides) => {
+      const original = { ...preset, ...overrides };
+      const editors = callInterfacesToProtocolEditors([original]);
+      const single = callInterfacesToEditorValues([original]);
+      expect(editors[0].protocolEditorKind).toBe('custom');
+      expect(single.protocolEditorKind).toBe('custom');
+      const changeDescription = 'Update the draft description only';
+      const updates = [
+        buildDraftUpdateData('public', values({ ...single, changeDescription })),
+        buildDraftUpdateData('public', values({ changeDescription }), editors),
+      ];
+      for (const update of updates) {
+        expect(update.changeDescription).toBe(changeDescription);
+        expect(JSON.parse(update.callInterfaces)).toEqual([original]);
+      }
     });
   });
 
@@ -492,6 +699,8 @@ describe('Agent Console editor model', () => {
         acpProtocolVersion: '',
         acpRemoteUri: '',
         acpRemoteTransport: '',
+        chatUrl: '',
+        chatModel: '',
         agentCard: '{}',
         customProtocol: '',
         customProtocolVersion: '',
@@ -715,6 +924,36 @@ describe('Agent Console editor model', () => {
     };
     expect(parseInterface(buildDraftUpdateData('public', values(), [endpointEdited]))
       .endpointSets?.[0].endpoints[0].uri).toBe('https://agents.example.com/changed');
+  });
+
+  it.each([false, true])('preserves ACP Custom DECLARED set presence (%s) until edited', (present) => {
+    const remote = { uri: 'https://agents.example.com/acp', transport: 'HTTP+JSON' };
+    const original: AgentCallInterface = {
+      protocol: 'agent-client-protocol',
+      protocolVersion: '0.1.0',
+      descriptorMediaType: 'application/json',
+      nativeDescriptor: { registry: ACP_ENTRY, remote, extra: true },
+      endpointSourceOrder: ['DECLARED', 'RUNTIME'],
+    };
+    if (present) {
+      original.endpointSets = [{ source: 'DECLARED', endpoints: [] }];
+    }
+    const editors = callInterfacesToProtocolEditors([original]);
+    const single = callInterfacesToEditorValues([original]);
+    const changeDescription = 'Only change the ACP draft description';
+    expect(editors[0].protocolEditorKind).toBe('custom');
+    for (const update of [
+      buildDraftUpdateData('public', values({ changeDescription }), editors),
+      buildDraftUpdateData('public', values({ ...single, changeDescription })),
+    ]) {
+      expect(update.changeDescription).toBe(changeDescription);
+      expect(JSON.parse(update.callInterfaces)).toStrictEqual([original]);
+    }
+    editors[0].declaredEndpoints = [remote];
+    expect(parseInterface(buildDraftUpdateData('public', values(), editors))).toEqual({
+      ...original,
+      endpointSets: [{ source: 'DECLARED', endpoints: [remote] }],
+    });
   });
 
   it.each(['代码助手', 'A'.repeat(65)])('uses Registry id for identity and %s for display', (name) => {
@@ -1155,10 +1394,20 @@ describe('Agent Console editor model', () => {
       endpointSourceMode: 'runtime-declared' as const,
       declaredEndpoints: [],
     };
-    const result = buildDraftCreateData('public', values(), true, 'direct', [a2a, agUi, custom]);
+    const chat = {
+      ...createStructuredProtocolEditor('openai-chat-completions'),
+      chatUrl: 'https://gateway.example.com/chat',
+    };
+    const result = buildDraftCreateData('public', values(), true, 'direct', [a2a, agUi, custom, chat]);
     const callInterfaces = JSON.parse(result.callInterfaces || '[]') as AgentCallInterface[];
 
-    expect(callInterfaces.map((item) => item.protocol)).toEqual(['a2a', 'ag-ui', 'json-rpc']);
+    expect(callInterfaces.map((item) => item.protocol)).toEqual([
+      'a2a', 'ag-ui', 'json-rpc', 'openai-chat-completions',
+    ]);
+    const editors = callInterfacesToProtocolEditors(callInterfaces);
+    expect(editors.map((item) => item.protocolEditorKind)).toEqual([
+      'a2a', 'ag-ui', 'custom', 'openai-chat-completions',
+    ]);
     expect(callInterfaces[2]).toMatchObject({
       protocolVersion: '2.0',
       endpointSourceOrder: ['RUNTIME', 'DECLARED'],
@@ -1535,6 +1784,8 @@ describe('Agent Console editor model', () => {
       acpProtocolVersion: '',
       acpRemoteUri: '',
       acpRemoteTransport: '',
+      chatUrl: '',
+      chatModel: '',
       agentCard: '',
       customProtocol: '',
       customProtocolVersion: '',
@@ -1593,8 +1844,8 @@ describe('Agent Console editor model', () => {
       declaredEndpoints: [],
     });
     expect(callInterfacesToEditorValues(CALL_INTERFACES)).toEqual({
-      originalCallInterface: CALL_INTERFACES[0],
       protocolEditorKind: 'custom',
+      originalCustomInterface: CALL_INTERFACES[0],
       customProtocol: 'custom',
       customProtocolVersion: '1.0.0',
       customDescriptorMediaType: 'application/json',

@@ -980,7 +980,78 @@ await agent.runAgent({ tools: [] });
 This example covers only HTTP/SSE. Other AG-UI transports require their own
 protocol and transport mapping.
 
-### 13.6 ACP Registry Descriptor and Declared Endpoint
+### 13.6 OpenAI-compatible Chat Completions
+
+Publish version `1.0.0` of Agent `support` in `public` with the following
+[Console binding](./agent-management-spec.md#54-openai-compatible-chat-completions-console-binding).
+Replace the example URL with a trusted deployment you control.
+
+```json
+{
+  "protocol": "openai-chat-completions",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "url": "https://gateway.example.com/team-a/v1/chat/completions",
+    "model": "support-bot",
+    "streaming": true
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"],
+  "endpointSets": [{
+    "source": "DECLARED",
+    "endpoints": [{
+      "uri": "https://gateway.example.com/team-a/v1/chat/completions",
+      "transport": "HTTP"
+    }]
+  }]
+}
+```
+
+Discover with `filter.protocols=["openai-chat-completions"]`. The HTTP binding
+uses the singular query parameter `protocol`. An optional `transport=HTTP`
+filter matches both response modes. Check `nativeDescriptor.streaming` for
+streaming support.
+
+```http
+GET /nacos/v3/client/ai/agents?namespaceId=public&agentName=support&version=1.0.0&protocol=openai-chat-completions
+```
+
+In this Node.js example, `result` is the response's `data`. The descriptor retains
+the original URL. Use the first healthy endpoint in discovery order for both
+POSTs, including its canonical port and full path. If the descriptor omits
+`model`, the caller can set `CHAT_MODEL` if the deployment requires one.
+The example sends a second, streaming request only when the deployment
+explicitly advertises support. Only send caller-managed
+credentials to a trusted endpoint.
+
+```js
+const chatInterface = result.callInterfaces.find(item => item.protocol === "openai-chat-completions");
+const endpoint = chatInterface?.endpointSets.flatMap(set => set.endpoints)
+  .find(item => item.transport === "HTTP" && item.enabled && item.healthy);
+if (!endpoint) throw new Error("No available Chat Completions endpoint");
+
+const { model = process.env.CHAT_MODEL, streaming } = chatInterface.nativeDescriptor;
+const messages = [{ role: "user", content: "Hello" }];
+async function chat(body) {
+  const response = await fetch(endpoint.uri, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response;
+}
+
+const reply = await chat({ model, messages });
+console.log(await reply.json());
+if (streaming === true) {
+  const response = await chat({ model, messages, stream: true });
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    process.stdout.write(chunk);
+  }
+}
+```
+
+### 13.7 ACP Registry Descriptor and Declared Endpoint
 
 The Console ACP preset uses `protocol=agent-client-protocol`. A consumer can
 select the interface with a Discover filter such as
