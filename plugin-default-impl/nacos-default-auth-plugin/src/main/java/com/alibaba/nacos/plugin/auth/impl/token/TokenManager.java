@@ -46,6 +46,19 @@ public interface TokenManager {
     String createToken(String userName) throws AccessException;
     
     /**
+     * Create token bound to the user's current password fingerprint.
+     *
+     * <p>A token created by this method stops being accepted once the user is deleted, recreated, or its password
+     * changes. A blank fingerprint creates a token without the fingerprint claim, same as {@link #createToken(String)}.
+     *
+     * @param userName            user name
+     * @param passwordFingerprint fingerprint of the user's stored password hash
+     * @return token
+     * @throws AccessException access exception
+     */
+    String createToken(String userName, String passwordFingerprint) throws AccessException;
+    
+    /**
      * Get auth Info.
      *
      * @param token token

@@ -101,17 +101,18 @@ public class TokenManagerDelegate implements TokenManager {
         return getExecuteTokenManager().createToken(userName);
     }
     
+    @Override
+    public String createToken(String userName, String passwordFingerprint) throws AccessException {
+        return getExecuteTokenManager().createToken(userName, passwordFingerprint);
+    }
+    
     /**
-     * Create token bound to the current password hash of the user.
+     * Whether tokens without a password fingerprint, such as tokens issued by previous Nacos versions, are rejected.
      *
-     * @param userName     user name
-     * @param passwordHash stored password hash
-     * @return token
-     * @throws AccessException access exception
+     * @return {@code true} if a password fingerprint is required in every token
      */
-    public String createToken(String userName, String passwordHash) throws AccessException {
-        getExecuteTokenManager();
-        return tokenManager.createToken(userName, passwordHash);
+    public boolean isTokenFingerprintRequired() {
+        return configProvider.getConfig().isTokenFingerprintRequired();
     }
     
     @Override

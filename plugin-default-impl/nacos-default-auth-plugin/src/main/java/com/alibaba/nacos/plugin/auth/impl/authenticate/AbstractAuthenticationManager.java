@@ -22,15 +22,20 @@ import com.alibaba.nacos.core.utils.Loggers;
 import com.alibaba.nacos.plugin.auth.api.Permission;
 import com.alibaba.nacos.plugin.auth.exception.AccessException;
 import com.alibaba.nacos.plugin.auth.impl.constant.AuthConstants;
-import com.alibaba.nacos.plugin.auth.impl.jwt.NacosJwtParser;
 import com.alibaba.nacos.plugin.auth.impl.roles.NacosRoleService;
 import com.alibaba.nacos.plugin.auth.impl.token.TokenManagerDelegate;
 import com.alibaba.nacos.plugin.auth.impl.users.NacosUser;
 import com.alibaba.nacos.plugin.auth.impl.users.NacosUserDetails;
 import com.alibaba.nacos.plugin.auth.impl.users.NacosUserService;
 import com.alibaba.nacos.plugin.auth.impl.utils.PasswordEncoderUtil;
+import com.alibaba.nacos.plugin.auth.impl.utils.PasswordFingerprintUtil;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
+
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.LongAdder;
 
 /**
  * AbstractAuthenticationManager.
@@ -39,6 +44,14 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
  * @date 2023/1/13 12:48
  */
 public class AbstractAuthenticationManager implements IAuthenticationManager {
+    
+    static final String INVALID_TOKEN_MESSAGE = "token is invalid or has been revoked!";
+    
+    private static final long LEGACY_TOKEN_WARN_INTERVAL_MILLIS = TimeUnit.MINUTES.toMillis(10);
+    
+    private final AtomicLong lastLegacyTokenWarnMillis = new AtomicLong();
+    
+    private final LongAdder acceptedLegacyTokens = new LongAdder();
     
     protected NacosUserService userDetailsService;
     
@@ -70,10 +83,8 @@ public class AbstractAuthenticationManager implements IAuthenticationManager {
             || !PasswordEncoderUtil.matches(rawPassword, nacosUserDetails.getPassword())) {
             throw new AccessException(AuthConstants.INVALID_CREDENTIALS_MESSAGE);
         }
-        String token = jwtTokenManager.createToken(username, nacosUserDetails.getPassword());
-        if (token == null) {
-            token = jwtTokenManager.createToken(username);
-        }
+        String token = jwtTokenManager.createToken(username,
+            nacosUserDetails.getPasswordFingerprint());
         return new NacosUser(nacosUserDetails.getUsername(), token);
     }
     
@@ -120,28 +131,76 @@ public class AbstractAuthenticationManager implements IAuthenticationManager {
         }
     }
     
-    
-    private void validateTokenUser(NacosUser user) throws AccessException {
-        String username = user.getUserName();
+    /**
+     * Check that the token subject still exists and that the token was issued for its current password.
+     *
+     * <p>The user is first looked up through the regular (possibly cached) user service. Only if the token does not
+     * match the cached user, the user is reloaded once from the source of truth, so that a user created or a password
+     * changed on another node within the user cache refresh interval does not reject a valid token. Roles and
+     * permissions are not part of the token and keep being evaluated by {@link #authorize(Permission, NacosUser)}.
+     *
+     * <p>Tokens without a password fingerprint (issued by previous versions) are accepted while the user exists,
+     * unless {@code token.fingerprint.required} is enabled.
+     */
+    private void validateTokenUser(NacosUser tokenUser) throws AccessException {
+        String username = tokenUser.getUserName();
         if (StringUtils.isBlank(username)) {
             return;
         }
-        NacosUserDetails userDetails;
-        try {
-            userDetails = (NacosUserDetails) userDetailsService.loadUserByUsername(username);
-        } catch (UsernameNotFoundException ignored) {
-            throw new AccessException("user not found!");
+        String tokenFingerprint = tokenUser.getPasswordFingerprint();
+        boolean legacyToken = StringUtils.isBlank(tokenFingerprint);
+        if (legacyToken && jwtTokenManager.isTokenFingerprintRequired()) {
+            throw new AccessException(INVALID_TOKEN_MESSAGE);
         }
-        if (userDetails == null) {
-            throw new AccessException("user not found!");
+        if (!isTokenIssuedForCurrentUser(findTokenUser(username, false), tokenFingerprint,
+            legacyToken)
+            && !isTokenIssuedForCurrentUser(findTokenUser(username, true), tokenFingerprint,
+            legacyToken)) {
+            throw new AccessException(INVALID_TOKEN_MESSAGE);
         }
-        String expectedFingerprint =
-            NacosJwtParser.fingerprintPassword(userDetails.getPassword());
-        if (!StringUtils.equals(expectedFingerprint, user.getPasswordFingerprint())) {
-            throw new AccessException("token has been revoked!");
+        if (legacyToken) {
+            warnLegacyTokenAccepted();
         }
     }
-
+    
+    private UserDetails findTokenUser(String username, boolean reload) {
+        try {
+            return reload ? userDetailsService.reloadUserByUsername(username)
+                : userDetailsService.loadUserByUsername(username);
+        } catch (UsernameNotFoundException ignored) {
+            return null;
+        }
+    }
+    
+    private static boolean isTokenIssuedForCurrentUser(UserDetails currentUser,
+        String tokenFingerprint, boolean legacyToken) {
+        if (currentUser == null) {
+            return false;
+        }
+        if (legacyToken) {
+            return true;
+        }
+        String currentFingerprint = currentUser instanceof NacosUserDetails
+            ? ((NacosUserDetails) currentUser).getPasswordFingerprint()
+            : PasswordFingerprintUtil.fingerprint(currentUser.getPassword());
+        return PasswordFingerprintUtil.matches(currentFingerprint, tokenFingerprint);
+    }
+    
+    private void warnLegacyTokenAccepted() {
+        acceptedLegacyTokens.increment();
+        long now = System.currentTimeMillis();
+        long last = lastLegacyTokenWarnMillis.get();
+        if (now - last >= LEGACY_TOKEN_WARN_INTERVAL_MILLIS
+            && lastLegacyTokenWarnMillis.compareAndSet(last, now)) {
+            Loggers.AUTH.warn("[AUTH] Accepted {} token(s) without password fingerprint in the last {} "
+                    + "minutes. Such tokens are issued by previous Nacos versions and are not revoked by "
+                    + "password changes. Set nacos.plugin.auth.nacos.token.fingerprint.required=true after "
+                    + "all servers are upgraded and one token lifetime has passed.",
+                acceptedLegacyTokens.sumThenReset(),
+                TimeUnit.MILLISECONDS.toMinutes(LEGACY_TOKEN_WARN_INTERVAL_MILLIS));
+        }
+    }
+    
     private String resolveToken(HttpServletRequest request) {
         String bearerToken = request.getHeader(AuthConstants.AUTHORIZATION_HEADER);
         if (StringUtils.isNotBlank(bearerToken)

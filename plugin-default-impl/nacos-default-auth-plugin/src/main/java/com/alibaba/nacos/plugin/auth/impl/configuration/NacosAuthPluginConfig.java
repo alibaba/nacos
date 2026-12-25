@@ -44,11 +44,15 @@ public final class NacosAuthPluginConfig {
     
     public static final String ANONYMOUS_AI_ENABLED = "anonymous.ai.enabled";
     
+    public static final String TOKEN_FINGERPRINT_REQUIRED = "token.fingerprint.required";
+    
     private static final boolean DEFAULT_TOKEN_CACHE_ENABLE = false;
     
     private static final boolean DEFAULT_CACHING_ENABLED = true;
     
     private static final boolean DEFAULT_ANONYMOUS_AI_ENABLED = false;
+    
+    private static final boolean DEFAULT_TOKEN_FINGERPRINT_REQUIRED = false;
     
     private final String tokenSecretKey;
     
@@ -60,13 +64,17 @@ public final class NacosAuthPluginConfig {
     
     private final boolean anonymousAiEnabled;
     
+    private final boolean tokenFingerprintRequired;
+    
     private NacosAuthPluginConfig(String tokenSecretKey, long tokenExpireSeconds,
-        boolean tokenCacheEnabled, boolean cachingEnabled, boolean anonymousAiEnabled) {
+        boolean tokenCacheEnabled, boolean cachingEnabled, boolean anonymousAiEnabled,
+        boolean tokenFingerprintRequired) {
         this.tokenSecretKey = tokenSecretKey;
         this.tokenExpireSeconds = tokenExpireSeconds;
         this.tokenCacheEnabled = tokenCacheEnabled;
         this.cachingEnabled = cachingEnabled;
         this.anonymousAiEnabled = anonymousAiEnabled;
+        this.tokenFingerprintRequired = tokenFingerprintRequired;
     }
     
     /**
@@ -77,7 +85,8 @@ public final class NacosAuthPluginConfig {
     public static NacosAuthPluginConfig defaults() {
         return new NacosAuthPluginConfig(AuthConstants.DEFAULT_TOKEN_SECRET_KEY,
             AuthConstants.DEFAULT_TOKEN_EXPIRE_SECONDS, DEFAULT_TOKEN_CACHE_ENABLE,
-            DEFAULT_CACHING_ENABLED, DEFAULT_ANONYMOUS_AI_ENABLED);
+            DEFAULT_CACHING_ENABLED, DEFAULT_ANONYMOUS_AI_ENABLED,
+            DEFAULT_TOKEN_FINGERPRINT_REQUIRED);
     }
     
     /**
@@ -103,8 +112,10 @@ public final class NacosAuthPluginConfig {
             Boolean.toString(DEFAULT_CACHING_ENABLED)), CACHING_ENABLED);
         boolean anonymousAiEnabled = parseBoolean(value(config, ANONYMOUS_AI_ENABLED,
             Boolean.toString(DEFAULT_ANONYMOUS_AI_ENABLED)), ANONYMOUS_AI_ENABLED);
+        boolean tokenFingerprintRequired = parseBoolean(value(config, TOKEN_FINGERPRINT_REQUIRED,
+            Boolean.toString(DEFAULT_TOKEN_FINGERPRINT_REQUIRED)), TOKEN_FINGERPRINT_REQUIRED);
         return new NacosAuthPluginConfig(tokenSecretKey, tokenExpireSeconds, tokenCacheEnabled,
-            cachingEnabled, anonymousAiEnabled);
+            cachingEnabled, anonymousAiEnabled, tokenFingerprintRequired);
     }
     
     private static String value(Map<String, String> config, String key, String defaultValue) {
@@ -169,18 +180,23 @@ public final class NacosAuthPluginConfig {
         return anonymousAiEnabled;
     }
     
+    public boolean isTokenFingerprintRequired() {
+        return tokenFingerprintRequired;
+    }
+    
     /**
      * Convert this configuration to the item-key map used by {@code PluginConfigSpec}.
      *
      * @return configuration map
      */
     public Map<String, String> toMap() {
-        Map<String, String> result = new LinkedHashMap<>(5);
+        Map<String, String> result = new LinkedHashMap<>(6);
         result.put(TOKEN_SECRET_KEY, tokenSecretKey);
         result.put(TOKEN_EXPIRE_SECONDS, Long.toString(tokenExpireSeconds));
         result.put(TOKEN_CACHE_ENABLE, Boolean.toString(tokenCacheEnabled));
         result.put(CACHING_ENABLED, Boolean.toString(cachingEnabled));
         result.put(ANONYMOUS_AI_ENABLED, Boolean.toString(anonymousAiEnabled));
+        result.put(TOKEN_FINGERPRINT_REQUIRED, Boolean.toString(tokenFingerprintRequired));
         return result;
     }
 }

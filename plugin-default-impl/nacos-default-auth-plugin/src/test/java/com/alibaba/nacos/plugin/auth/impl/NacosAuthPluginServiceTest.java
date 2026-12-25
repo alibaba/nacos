@@ -106,7 +106,7 @@ class NacosAuthPluginServiceTest {
         assertTrue(authPluginService.enableAuth(ActionTypes.READ, "naming"));
         assertEquals(AuthConstants.AUTH_PLUGIN_TYPE, authPluginService.getAuthServiceName());
         List<ConfigItemDefinition> definitions = authPluginService.getConfigDefinitions();
-        assertEquals(5, definitions.size());
+        assertEquals(6, definitions.size());
         assertDefinition(definitions.get(0), NacosAuthPluginConfig.TOKEN_SECRET_KEY,
             AuthConstants.TOKEN_SECRET_KEY, ConfigItemEffectMode.RESTART, true);
         assertDefinition(definitions.get(1), NacosAuthPluginConfig.TOKEN_EXPIRE_SECONDS,
@@ -118,6 +118,11 @@ class NacosAuthPluginServiceTest {
         assertDefinition(definitions.get(4), NacosAuthPluginConfig.ANONYMOUS_AI_ENABLED,
             AuthConstants.NACOS_CORE_AUTH_NACOS_ANONYMOUS_AI_ENABLED,
             ConfigItemEffectMode.RUNTIME, false);
+        ConfigItemDefinition fingerprintRequired = definitions.get(5);
+        assertEquals(NacosAuthPluginConfig.TOKEN_FINGERPRINT_REQUIRED, fingerprintRequired.getKey());
+        assertEquals(ConfigItemEffectMode.RUNTIME, fingerprintRequired.getEffectMode());
+        assertEquals("false", fingerprintRequired.getDefaultValue());
+        assertFalse(fingerprintRequired.isSensitive());
         assertThrows(UnsupportedOperationException.class,
             () -> definitions.add(new ConfigItemDefinition()));
     }
@@ -373,6 +378,7 @@ class NacosAuthPluginServiceTest {
         result.put(NacosAuthPluginConfig.TOKEN_CACHE_ENABLE, Boolean.toString(tokenCache));
         result.put(NacosAuthPluginConfig.CACHING_ENABLED, "true");
         result.put(NacosAuthPluginConfig.ANONYMOUS_AI_ENABLED, Boolean.toString(anonymous));
+        result.put(NacosAuthPluginConfig.TOKEN_FINGERPRINT_REQUIRED, "false");
         return result;
     }
     

@@ -16,6 +16,7 @@
 
 package com.alibaba.nacos.plugin.auth.impl.token.impl;
 
+import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.plugin.auth.exception.AccessException;
 import com.alibaba.nacos.plugin.auth.impl.configuration.NacosAuthPluginConfigProvider;
 import com.alibaba.nacos.plugin.auth.impl.token.TokenManager;
@@ -102,7 +103,38 @@ public class CachedJwtTokenManager implements TokenManager {
                 return cached.getToken();
             }
         }
-        String token = jwtTokenManager.createToken(username);
+        return cacheIssuedToken(username, jwtTokenManager.createToken(username));
+    }
+    
+    /**
+     * Create token bound to the user's current password fingerprint.
+     *
+     * <p>The token issued to the user is reused only if it is not close to expiration and was issued for the same
+     * fingerprint. After a password change, the token issued for the previous password is evicted and a new one is
+     * issued, so the cache never hands out a token that would be rejected by token validation.
+     *
+     * @param username            user name
+     * @param passwordFingerprint fingerprint of the user's stored password hash
+     * @return token
+     * @throws AccessException access exception
+     */
+    @Override
+    public String createToken(String username, String passwordFingerprint) throws AccessException {
+        TokenEntity cached = userMap.get(username);
+        if (cached != null) {
+            boolean sameFingerprint = isSameFingerprint(cached, passwordFingerprint);
+            if (sameFingerprint && !needRefresh(cached.getExpiredTimeMills())) {
+                return cached.getToken();
+            }
+            if (!sameFingerprint) {
+                tokenMap.remove(cached.getToken(), cached);
+            }
+        }
+        return cacheIssuedToken(username,
+            jwtTokenManager.createToken(username, passwordFingerprint));
+    }
+    
+    private String cacheIssuedToken(String username, String token) throws AccessException {
         NacosUser user = jwtTokenManager.parseToken(token);
         long expiredTime =
             System.currentTimeMillis() + TimeUnit.SECONDS.toMillis(getTokenValidityInSeconds());
@@ -111,6 +143,13 @@ public class CachedJwtTokenManager implements TokenManager {
         tokenMap.put(token, model);
         userMap.put(username, model);
         return token;
+    }
+    
+    private static boolean isSameFingerprint(TokenEntity cached, String passwordFingerprint) {
+        NacosUser cachedUser = cached.getNacosUser();
+        String cachedFingerprint = cachedUser == null ? null : cachedUser.getPasswordFingerprint();
+        return StringUtils.equals(StringUtils.defaultIfEmpty(cachedFingerprint, StringUtils.EMPTY),
+            StringUtils.defaultIfEmpty(passwordFingerprint, StringUtils.EMPTY));
     }
     
     /**

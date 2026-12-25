@@ -120,6 +120,31 @@ public class DefaultAuthApiITCase extends AuthITCase {
     }
 
     @Test
+    void testTokensAreRevokedAfterPasswordChangeAndUserDeletion() throws Exception {
+        TestIdentity identity = createIdentityWithoutPermission("auth-token-revoke");
+        String changedPassword = "AuthRevoke-" + randomSuffix() + "-A1!";
+        String rejectedPassword = "AuthRevoke-" + randomSuffix() + "-B2!";
+        String tokenBeforeChange = identity.token();
+
+        Response ownUpdate = putForm(SERVER_BASE_URL, USER_PATH, tokenBeforeChange,
+                params("username", identity.username(), "newPassword", changedPassword));
+        assertEquals("update user ok!", assertSuccess(ownUpdate).get("data").asText());
+        String tokenAfterChange = awaitLogin(identity.username(), changedPassword);
+        assertNotEquals(tokenBeforeChange, tokenAfterChange);
+
+        // The token issued before the password change is rejected and cannot change the password again.
+        assertForbidden(putForm(SERVER_BASE_URL, USER_PATH, tokenBeforeChange,
+                params("username", identity.username(), "newPassword", rejectedPassword)));
+        assertFalse(awaitLogin(identity.username(), changedPassword).isBlank());
+
+        // Deleting the user rejects its current token.
+        assertSuccess(deleteForm(SERVER_BASE_URL, USER_PATH, adminToken(),
+                params("username", identity.username())));
+        assertForbidden(putForm(SERVER_BASE_URL, USER_PATH, tokenAfterChange,
+                params("username", identity.username(), "newPassword", rejectedPassword)));
+    }
+
+    @Test
     void testEveryRoleApiAuthorizationAndCorrectness() throws Exception {
         TestIdentity unprivileged = createIdentityWithoutPermission("auth-role-api");
         String role = "ROLE_MANAGED_" + randomSuffix().toUpperCase();

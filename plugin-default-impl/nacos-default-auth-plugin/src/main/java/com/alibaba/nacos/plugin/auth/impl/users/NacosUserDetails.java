@@ -52,6 +52,15 @@ public class NacosUserDetails implements UserDetails {
         return user.getUsername();
     }
     
+    /**
+     * Get the fingerprint of the stored password hash, memoized by the underlying cached user.
+     *
+     * @return password fingerprint
+     */
+    public String getPasswordFingerprint() {
+        return user.getPasswordFingerprint();
+    }
+    
     @Override
     public boolean isAccountNonExpired() {
         return true;

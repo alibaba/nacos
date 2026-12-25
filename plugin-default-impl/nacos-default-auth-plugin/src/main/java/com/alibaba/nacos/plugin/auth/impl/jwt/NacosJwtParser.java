@@ -16,18 +16,15 @@
 
 package com.alibaba.nacos.plugin.auth.impl.jwt;
 
-import com.alibaba.nacos.plugin.auth.exception.AccessException;
 import com.alibaba.nacos.common.utils.StringUtils;
+import com.alibaba.nacos.plugin.auth.exception.AccessException;
 import com.alibaba.nacos.plugin.auth.impl.users.NacosUser;
 import com.alibaba.nacos.plugin.auth.impl.utils.Base64Decode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.crypto.spec.SecretKeySpec;
-import java.nio.charset.StandardCharsets;
 import java.security.Key;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -79,29 +76,6 @@ public class NacosJwtParser {
         return signatureAlgorithm.sign(payload, key);
     }
     
-    /**
-     * Compute a non-reversible fingerprint of a stored user password hash.
-     *
-     * @param passwordHash stored password hash
-     * @return hex encoded SHA-256 fingerprint
-     */
-    public static String fingerprintPassword(String passwordHash) {
-        if (StringUtils.isBlank(passwordHash)) {
-            return StringUtils.EMPTY;
-        }
-        try {
-            byte[] digest = MessageDigest.getInstance("SHA-256")
-                .digest(passwordHash.getBytes(StandardCharsets.UTF_8));
-            StringBuilder builder = new StringBuilder(digest.length * 2);
-            for (byte each : digest) {
-                builder.append(String.format("%02x", each));
-            }
-            return builder.toString();
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 algorithm is unavailable", e);
-        }
-    }
-    
     public JwtBuilder jwtBuilder() {
         return new JwtBuilder();
     }
@@ -129,8 +103,16 @@ public class NacosJwtParser {
             return this;
         }
         
+        /**
+         * Bind the token to a password fingerprint. Blank fingerprints are not written, which keeps the payload
+         * identical to tokens issued by previous versions.
+         *
+         * @param passwordFingerprint password fingerprint
+         * @return this builder
+         */
         public JwtBuilder setPasswordFingerprint(String passwordFingerprint) {
-            this.nacosJwtPayload.setPwd(passwordFingerprint);
+            this.nacosJwtPayload.setPwd(
+                StringUtils.isBlank(passwordFingerprint) ? null : passwordFingerprint);
             return this;
         }
         

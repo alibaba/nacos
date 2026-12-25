@@ -76,25 +76,11 @@ public class JwtTokenManager implements TokenManager {
      * @return token
      */
     public String createToken(String userName) {
-        boolean authEnabled = NacosAuthConfigHolder.getInstance().isAnyAuthEnabled();
-        if (!authEnabled && jwtParser == null) {
-            return AUTH_DISABLED_TOKEN;
-        }
-        if (authEnabled) {
-            checkJwtParser();
-        }
-        return jwtParser.jwtBuilder().setUserName(userName)
-            .setExpiredTime(getTokenValidityInSeconds()).compact();
+        return createToken(userName, null);
     }
     
-    /**
-     * Create token bound to the current password hash of the user.
-     *
-     * @param userName            auth info
-     * @param passwordHash        stored password hash of the user
-     * @return token
-     */
-    public String createToken(String userName, String passwordHash) {
+    @Override
+    public String createToken(String userName, String passwordFingerprint) {
         boolean authEnabled = NacosAuthConfigHolder.getInstance().isAnyAuthEnabled();
         if (!authEnabled && jwtParser == null) {
             return AUTH_DISABLED_TOKEN;
@@ -103,7 +89,7 @@ public class JwtTokenManager implements TokenManager {
             checkJwtParser();
         }
         return jwtParser.jwtBuilder().setUserName(userName)
-            .setPasswordFingerprint(NacosJwtParser.fingerprintPassword(passwordHash))
+            .setPasswordFingerprint(passwordFingerprint)
             .setExpiredTime(getTokenValidityInSeconds()).compact();
     }
     
