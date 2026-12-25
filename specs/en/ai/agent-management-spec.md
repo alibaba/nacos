@@ -401,6 +401,75 @@ in Custom. Editing only the draft description must preserve the descriptor,
 source order and declared endpoint settings, including priority, weight and
 metadata. See the [RAD example](./rad-protocol-spec.md#136-openai-compatible-chat-completions).
 
+### 5.5 Agent Client Protocol (ACP) Registry Console Binding
+
+The Next Console provides an Agent Client Protocol (ACP) preset for importing
+one agent entry from an ACP Registry index. `agent-client-protocol` is the
+protocol token used in stored models and RAD filters; the Console displays it
+as `ACP`. This binding does not cover Agent Communication Protocol (#14804),
+which was merged into A2A.
+
+The preset creates one `AgentCallInterface` with this mapping:
+
+| Agent field | ACP Registry mapping |
+| --- | --- |
+| `protocol` | Canonical token `agent-client-protocol`, also used by RAD `protocolsAny` and `protocols` filters. |
+| `protocolVersion` | Optional ACP wire-protocol version. It is independent of the registry entry `version` (the agent release) and is omitted when left empty. |
+| `descriptorMediaType` | `application/json`. |
+| `nativeDescriptor` | `{ "registry": <registry entry>, ... }`. The entry is preserved with its `id`, `name`, `version`, `distribution`, and unknown fields; `remote` is added only when configured. |
+| `endpointSets[source=DECLARED].endpoints` | Omitted for stdio-only entries. When remote invocation is configured, contains exactly one Endpoint derived from `nativeDescriptor.remote`. |
+| `endpointSourceOrder` | Declared-first or runtime-first user selection. |
+
+Importing a single entry prefills `agentName` from the registry `id` and allows
+an independent override. While the user has not edited the Agent name, the
+prefill follows the registry `id`; once edited manually, the value is kept when
+the entry JSON changes. Preview and submission enforce the Nacos identity
+constraint: 1 to 64 printable ASCII characters (0x20 to 0x7E), not only spaces.
+The registry `name` becomes `displayName`, `version` becomes the Agent Version,
+and `description` becomes the Agent description. Preview and submission validate
+the registry `name` against the server's 128 Unicode code point `displayName`
+limit; the registry entry remains unchanged, including its `id` and `name`.
+Optional `protocolVersion` follows the server's 1 to 64 non-whitespace printable
+ASCII character (0x21 to 0x7E) constraint and is omitted when empty.
+If the agent version is changed later, the entry version is not rewritten: the
+Console shows a warning and stores both values independently. The entire registry
+index, arrays, non-object JSON, entries missing `id`, `name`, `version`, or
+`distribution`, invalid semantic versions, and entries without a supported
+distribution (`binary`, `npx`, or `uvx`) produce actionable validation errors.
+Every binary target must provide a non-empty string `archive` containing an
+absolute URI and a non-empty string `cmd`; validation identifies the platform
+and field, even when another distribution is usable.
+
+ACP registry distribution metadata is not callable Endpoint information. Archive
+URLs, package names, executable paths, arguments, and environment variables
+remain inside `nativeDescriptor.registry`; they MUST NOT become declared
+Endpoints. A stdio-only entry therefore has no declared Endpoint and clients
+start the distribution locally from the registry descriptor.
+
+Remote invocation is an optional extension for deployments that explicitly
+expose an ACP remote transport. The publisher fills both `remote.uri` and
+`remote.transport` or leaves both empty; there is no default transport. When
+provided, the Console validates the existing Endpoint URI and transport rules
+and derives `endpointSets[source=DECLARED].endpoints` from that pair. The two
+representations MUST NOT be edited independently. Only the explicitly provided
+remote URI becomes a declared Endpoint; archive and package URLs never do.
+
+Existing custom `agent-client-protocol` configurations use the ACP preset only
+when they can round-trip losslessly: exact protocol token, JSON descriptor media
+type, only `registry` and optional `remote` fields, valid registry entry, valid
+endpoint source order, and either no `endpointSets` (stdio-only) or exactly one
+declared Endpoint matching the remote configuration. All other configurations
+remain editable in Custom mode and retain their original descriptor and
+Endpoint representations on a description-only save. Unedited Custom interfaces
+reuse the complete original definition, including Endpoint priority, weight,
+metadata, health, bindings, and source-set information.
+
+Credentials, tokens, or other secrets MUST NOT be stored in the registry entry,
+`remote`, or Endpoint metadata. See the
+[ACP Registry format](https://github.com/agentclientprotocol/registry/blob/main/FORMAT.md)
+and [ACP transports](https://agentclientprotocol.com/protocol/transports).
+
+
 ## 6. Management Read Models
 
 Management APIs use bounded views rather than one unbounded aggregate:
@@ -533,7 +602,7 @@ they do not create a second AgentCard fact source.
 | `registrationType=SERVICE` | Runtime-first source order. |
 | Runtime A2A endpoint version | `runtimeVersion` and exact `[version]` range. |
 
-The first implementation supports only the A2A protocol, so old A2A latest
+The A2A compatibility facade supports only the A2A protocol, so old A2A latest
 and common Agent latest use the same label. The adapter reconstructs old query
 DTOs from the native descriptor and the applicable Endpoint projection. It
 uses declared addresses for URL-style reads and runtime addresses for
