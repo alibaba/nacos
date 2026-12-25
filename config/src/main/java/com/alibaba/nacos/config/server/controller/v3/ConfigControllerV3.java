@@ -650,11 +650,9 @@ public class ConfigControllerV3 {
         ZipUtils.UnZipResult unziped,
         List<ConfigAllInfo> configInfoList, List<Map<String, String>> unrecognizedList,
         String namespaceId) {
-        ZipUtils.ZipItem metaDataItem = unziped.getMetaDataItem();
-        String metaData = metaDataItem.getItemData();
         Map<String, Object> failedData = new HashMap<>(4);
-        
-        ConfigMetadata configMetadata = YamlParserUtil.loadObject(metaData, ConfigMetadata.class);
+        ConfigMetadata configMetadata =
+            YamlParserUtil.loadImportMetadata(unziped.getMetaDataItem());
         if (configMetadata == null || CollectionUtils.isEmpty(configMetadata.getMetadata())) {
             failedData.put("succCount", 0);
             return Result.failure(ErrorCode.METADATA_ILLEGAL, failedData);

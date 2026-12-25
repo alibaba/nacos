@@ -358,15 +358,9 @@ public class ConfigInnerHandler implements ConfigHandler {
         ZipUtils.UnZipResult unziped,
         List<ConfigAllInfo> configInfoList, List<Map<String, String>> unrecognizedList,
         String namespace) {
-        ZipUtils.ZipItem metaDataItem = unziped.getMetaDataItem();
         Map<String, Object> failedData = new HashMap<>(4);
-        if (metaDataItem == null) {
-            failedData.put("succCount", 0);
-            return Result.failure(ErrorCode.METADATA_ILLEGAL, failedData);
-        }
-        String metaData = metaDataItem.getItemData();
-        
-        ConfigMetadata configMetadata = YamlParserUtil.loadObject(metaData, ConfigMetadata.class);
+        ConfigMetadata configMetadata =
+            YamlParserUtil.loadImportMetadata(unziped.getMetaDataItem());
         if (configMetadata == null || CollectionUtils.isEmpty(configMetadata.getMetadata())) {
             failedData.put("succCount", 0);
             return Result.failure(ErrorCode.METADATA_ILLEGAL, failedData);

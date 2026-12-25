@@ -28,6 +28,7 @@ import com.alibaba.nacos.api.config.model.ConfigListenerInfo;
 import com.alibaba.nacos.api.config.model.SameConfigPolicy;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.model.Page;
+import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.api.model.v2.Result;
 import com.alibaba.nacos.auth.annotation.Secured;
 import com.alibaba.nacos.config.server.auth.ConfigCloneHttpResourceParser;
@@ -371,6 +372,9 @@ public class ConsoleConfigController {
         @RequestParam(value = "policy", defaultValue = "ABORT") SameConfigPolicy policy,
         MultipartFile file)
         throws NacosException {
+        if (file == null) {
+            return Result.failure(ErrorCode.DATA_EMPTY, Collections.emptyMap());
+        }
         namespaceId = NamespaceUtil.processNamespaceParameter(namespaceId);
         
         if (StringUtils.isBlank(srcUser)) {
