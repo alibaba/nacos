@@ -28,7 +28,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.security.core.Authentication;
-
+import org.springframework.test.util.ReflectionTestUtils;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Map;
@@ -36,11 +36,14 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -308,6 +311,53 @@ class CachedJwtTokenManagerTest {
         when(jwtTokenManager.getExpiredTimeInSeconds("expired")).thenReturn(1L);
         
         assertThrows(AccessException.class, () -> cachedJwtTokenManager.parseToken("expired"));
+    }
+    
+    @Test
+    void testCreateTokenWithFingerprintReusesTokenForSameFingerprint() throws AccessException {
+        NacosUser issued = userWithFingerprint("fp-1");
+        when(jwtTokenManager.createToken("nacos", "fp-1")).thenReturn("token-1");
+        when(jwtTokenManager.parseToken("token-1")).thenReturn(issued);
+        
+        assertEquals("token-1", cachedJwtTokenManager.createToken("nacos", "fp-1"));
+        assertEquals("token-1", cachedJwtTokenManager.createToken("nacos", "fp-1"));
+        verify(jwtTokenManager, times(1)).createToken("nacos", "fp-1");
+        assertSame(issued, cachedJwtTokenManager.parseToken("token-1"));
+    }
+    
+    @SuppressWarnings("unchecked")
+    @Test
+    void testCreateTokenWithChangedFingerprintReissuesAndEvictsPreviousToken() throws Exception {
+        when(jwtTokenManager.createToken("nacos", "fp-1")).thenReturn("token-1");
+        when(jwtTokenManager.parseToken("token-1")).thenReturn(userWithFingerprint("fp-1"));
+        when(jwtTokenManager.createToken("nacos", "fp-2")).thenReturn("token-2");
+        when(jwtTokenManager.parseToken("token-2")).thenReturn(userWithFingerprint("fp-2"));
+        
+        assertEquals("token-1", cachedJwtTokenManager.createToken("nacos", "fp-1"));
+        assertEquals("token-2", cachedJwtTokenManager.createToken("nacos", "fp-2"));
+        
+        Map<String, ?> tokenMap = (Map<String, ?>) ReflectionTestUtils.getField(
+            cachedJwtTokenManager, "tokenMap");
+        assertFalse(tokenMap.containsKey("token-1"));
+        assertTrue(tokenMap.containsKey("token-2"));
+        assertEquals("token-2", cachedJwtTokenManager.createToken("nacos", "fp-2"));
+    }
+    
+    @Test
+    void testCreateTokenWithFingerprintDoesNotReuseTokenWithoutFingerprint() throws AccessException {
+        when(jwtTokenManager.createToken("nacos")).thenReturn("legacy-token");
+        when(jwtTokenManager.parseToken("legacy-token")).thenReturn(userWithFingerprint(null));
+        when(jwtTokenManager.createToken("nacos", "fp-1")).thenReturn("token-1");
+        when(jwtTokenManager.parseToken("token-1")).thenReturn(userWithFingerprint("fp-1"));
+        
+        assertEquals("legacy-token", cachedJwtTokenManager.createToken("nacos"));
+        assertEquals("token-1", cachedJwtTokenManager.createToken("nacos", "fp-1"));
+    }
+    
+    private NacosUser userWithFingerprint(String fingerprint) {
+        NacosUser result = new NacosUser("nacos");
+        result.setPasswordFingerprint(fingerprint);
+        return result;
     }
     
     @Test

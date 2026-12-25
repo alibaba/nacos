@@ -40,6 +40,7 @@ class NacosAuthPluginConfigTest {
         assertFalse(config.isTokenCacheEnabled());
         assertTrue(config.isCachingEnabled());
         assertFalse(config.isAnonymousAiEnabled());
+        assertFalse(config.isTokenFingerprintRequired());
     }
     
     @Test
@@ -52,12 +53,16 @@ class NacosAuthPluginConfigTest {
         input.put(NacosAuthPluginConfig.TOKEN_CACHE_ENABLE, "TRUE");
         input.put(NacosAuthPluginConfig.CACHING_ENABLED, "false");
         input.put(NacosAuthPluginConfig.ANONYMOUS_AI_ENABLED, "true");
+        input.put(NacosAuthPluginConfig.TOKEN_FINGERPRINT_REQUIRED, "TRUE");
         NacosAuthPluginConfig config = NacosAuthPluginConfig.from(input, true);
         assertEquals(tokenSecret, config.getTokenSecretKey());
         assertEquals(3600L, config.getTokenExpireSeconds());
         assertTrue(config.isTokenCacheEnabled());
         assertFalse(config.isCachingEnabled());
         assertTrue(config.isAnonymousAiEnabled());
+        assertTrue(config.isTokenFingerprintRequired());
+        assertEquals("true",
+            config.toMap().get(NacosAuthPluginConfig.TOKEN_FINGERPRINT_REQUIRED));
         assertEquals(tokenSecret,
             config.toMap().get(NacosAuthPluginConfig.TOKEN_SECRET_KEY));
         assertEquals("3600",
@@ -113,6 +118,7 @@ class NacosAuthPluginConfigTest {
         assertInvalidValue(NacosAuthPluginConfig.TOKEN_CACHE_ENABLE, "yes");
         assertInvalidValue(NacosAuthPluginConfig.CACHING_ENABLED, "yes");
         assertInvalidValue(NacosAuthPluginConfig.ANONYMOUS_AI_ENABLED, "yes");
+        assertInvalidValue(NacosAuthPluginConfig.TOKEN_FINGERPRINT_REQUIRED, "yes");
     }
     
     private void assertInvalidValue(String key, String value) {

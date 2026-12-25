@@ -19,6 +19,7 @@ package com.alibaba.nacos.plugin.auth.impl.token.impl;
 import com.alibaba.nacos.api.exception.runtime.NacosRuntimeException;
 import com.alibaba.nacos.auth.config.NacosAuthConfig;
 import com.alibaba.nacos.auth.config.NacosAuthConfigHolder;
+import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.plugin.auth.constant.Constants;
 import com.alibaba.nacos.plugin.auth.exception.AccessException;
 import com.alibaba.nacos.plugin.auth.impl.configuration.NacosAuthPluginConfig;
@@ -40,8 +41,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
@@ -151,6 +154,65 @@ class JwtTokenManagerTest {
         String token = parser.jwtBuilder().setUserName("nacos")
             .setExpiredTime(TimeUnit.DAYS.toSeconds(10L)).compact();
         manager.validateToken(token);
+    }
+    
+    @Test
+    void testCreateTokenBoundToPasswordFingerprint() throws AccessException {
+        JwtTokenManager manager = newTokenManager();
+        String token = manager.createToken("nacos", "fingerprint");
+        assertEquals("fingerprint", manager.parseToken(token).getPasswordFingerprint());
+        assertTrue(payload(token).contains("\"pwd\":\"fingerprint\""), payload(token));
+    }
+    
+    @Test
+    void testTokenWithoutFingerprintKeepsPreviousPayloadFormat() throws AccessException {
+        JwtTokenManager manager = newTokenManager();
+        for (String token : new String[] {manager.createToken("nacos"),
+            manager.createToken("nacos", ""), manager.createToken("nacos", null)}) {
+            assertFalse(payload(token).contains("pwd"), payload(token));
+            assertNull(manager.parseToken(token).getPasswordFingerprint());
+        }
+    }
+    
+    @Test
+    void testServerWithoutFingerprintSupportCanParseNewToken() throws AccessException {
+        // Rolling upgrade: payload parsing ignores unknown fields, so a previous server version still accepts the
+        // token and only reads the subject and the expiration.
+        String token = newTokenManager().createToken("nacos", "fingerprint");
+        PreviousPayload previous = JacksonUtils.toObj(payload(token), PreviousPayload.class);
+        assertEquals("nacos", previous.getSub());
+        assertTrue(previous.getExp() > 0);
+    }
+    
+    private String payload(String token) {
+        return new String(Base64.getUrlDecoder().decode(token.split("\\.")[1]),
+            StandardCharsets.UTF_8);
+    }
+    
+    /**
+     * Payload model of previous versions, without the password fingerprint claim.
+     */
+    static class PreviousPayload {
+        
+        private String sub;
+        
+        private long exp;
+        
+        public String getSub() {
+            return sub;
+        }
+        
+        public void setSub(String sub) {
+            this.sub = sub;
+        }
+        
+        public long getExp() {
+            return exp;
+        }
+        
+        public void setExp(long exp) {
+            this.exp = exp;
+        }
     }
     
     private void setAuthEnabled(boolean enabled) {

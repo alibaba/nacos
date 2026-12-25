@@ -29,13 +29,18 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Collections;
+import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -162,5 +167,92 @@ class NacosUserServiceDirectImplTest {
         verify(userPersistService).createUser(eq("encoded"), encodedPasswordCaptor.capture());
         assertTrue(encodedPasswordCaptor.getValue().startsWith("$2"));
         verify(userPersistService).deleteUser("plain");
+    }
+    
+    @Test
+    void testWritesRefreshOnlyTheChangedUserInLocalCache() {
+        User updated = user("nacos", "new-hash");
+        User created = user("plain", "pwd");
+        getCachedUserMap().put("nacos", user("nacos", "old-hash"));
+        when(userPersistService.findUserByUsername("nacos")).thenReturn(updated);
+        when(userPersistService.findUserByUsername("plain")).thenReturn(created, (User) null);
+        
+        nacosUserService.updateUserPassword("nacos", "pwd");
+        assertSame(updated, getCachedUserMap().get("nacos"));
+        nacosUserService.createUser("plain", "pwd", false);
+        assertSame(created, getCachedUserMap().get("plain"));
+        nacosUserService.deleteUser("plain");
+        assertFalse(getCachedUserMap().containsKey("plain"));
+        
+        verify(userPersistService, never()).getUsers(anyInt(), anyInt(), anyString());
+    }
+    
+    @Test
+    void testCacheRefreshFailureDoesNotFailCompletedWrite() {
+        when(userPersistService.findUserByUsername("nacos"))
+            .thenThrow(new IllegalStateException("database unavailable"));
+        
+        assertDoesNotThrow(() -> nacosUserService.updateUserPassword("nacos", "pwd"));
+        verify(userPersistService).updateUserPassword(eq("nacos"), anyString());
+    }
+    
+    @Test
+    void testReloadUserByUsernameBypassesStaleCache() {
+        when(configProvider.getConfig()).thenReturn(config);
+        when(config.isCachingEnabled()).thenReturn(true);
+        getCachedUserMap().put("nacos", user("nacos", "stale-hash"));
+        User latest = user("nacos", "latest-hash");
+        when(userPersistService.findUserByUsername("nacos")).thenReturn(latest);
+        
+        assertEquals("stale-hash", nacosUserService.loadUserByUsername("nacos").getPassword());
+        assertEquals("latest-hash", nacosUserService.reloadUserByUsername("nacos").getPassword());
+        assertSame(latest, getCachedUserMap().get("nacos"));
+    }
+    
+    @Test
+    void testReloadUserByUsernameFindsUserCreatedOnAnotherNode() {
+        when(configProvider.getConfig()).thenReturn(config);
+        when(config.isCachingEnabled()).thenReturn(true);
+        when(userPersistService.findUserByUsername("peer")).thenReturn(user("peer", "hash"));
+        
+        assertThrows(UsernameNotFoundException.class,
+            () -> nacosUserService.loadUserByUsername("peer"));
+        assertEquals("peer", nacosUserService.reloadUserByUsername("peer").getUsername());
+        assertEquals("peer", nacosUserService.loadUserByUsername("peer").getUsername());
+    }
+    
+    @Test
+    void testReloadUserByUsernameEvictsDeletedUser() {
+        when(configProvider.getConfig()).thenReturn(config);
+        when(config.isCachingEnabled()).thenReturn(true);
+        getCachedUserMap().put("nacos", user("nacos", "hash"));
+        when(userPersistService.findUserByUsername("nacos")).thenReturn(null);
+        
+        assertThrows(UsernameNotFoundException.class,
+            () -> nacosUserService.reloadUserByUsername("nacos"));
+        assertFalse(getCachedUserMap().containsKey("nacos"));
+    }
+    
+    @Test
+    void testReloadUserByUsernameWithoutCachingQueriesDatabase() {
+        when(configProvider.getConfig()).thenReturn(config);
+        when(config.isCachingEnabled()).thenReturn(false);
+        when(userPersistService.findUserByUsername("nacos")).thenReturn(user("nacos", "hash"));
+        
+        assertEquals("hash", nacosUserService.reloadUserByUsername("nacos").getPassword());
+        assertTrue(getCachedUserMap().isEmpty());
+    }
+    
+    @SuppressWarnings("unchecked")
+    private Map<String, User> getCachedUserMap() {
+        return (Map<String, User>) ReflectionTestUtils.invokeMethod(nacosUserService,
+            "getCachedUserMap");
+    }
+    
+    private static User user(String username, String password) {
+        User result = new User();
+        result.setUsername(username);
+        result.setPassword(password);
+        return result;
     }
 }

@@ -27,6 +27,7 @@ import com.alibaba.nacos.plugin.auth.impl.users.NacosUser;
 import com.alibaba.nacos.plugin.auth.impl.users.NacosUserDetails;
 import com.alibaba.nacos.plugin.auth.impl.users.NacosUserService;
 import com.alibaba.nacos.plugin.auth.impl.utils.PasswordEncoderUtil;
+import com.alibaba.nacos.plugin.auth.impl.utils.PasswordFingerprintUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -38,10 +39,14 @@ import org.springframework.security.core.userdetails.UsernameNotFoundException;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -88,7 +93,7 @@ public class AbstractAuthenticationManagerTest {
         
         when(userDetailsService.loadUserByUsername(anyString())).thenReturn(nacosUserDetails);
         
-        when(jwtTokenManager.createToken(anyString())).thenReturn("token");
+        when(jwtTokenManager.createToken(anyString(), anyString())).thenReturn("token");
         
         NacosUser nacosUser = abstractAuthenticationManager.authenticate("nacos", "test");
         
@@ -131,6 +136,150 @@ public class AbstractAuthenticationManagerTest {
             () -> abstractAuthenticationManager.authenticate("nacos", "test"));
         
         assertEquals("database unavailable", actual.getMessage());
+    }
+    
+    @Test
+    void testLoginIssuesTokenBoundToCurrentPasswordFingerprint() throws AccessException {
+        when(userDetailsService.loadUserByUsername("nacos")).thenReturn(new NacosUserDetails(user));
+        when(jwtTokenManager.createToken("nacos", user.getPasswordFingerprint()))
+            .thenReturn("token");
+        
+        assertEquals("token", abstractAuthenticationManager.authenticate("nacos", "test").getToken());
+        verify(jwtTokenManager).createToken("nacos",
+            PasswordFingerprintUtil.fingerprint(user.getPassword()));
+        verify(jwtTokenManager, never()).createToken("nacos");
+    }
+    
+    @Test
+    void testAuthenticateTokenAcceptsCurrentPasswordFingerprint() throws AccessException {
+        NacosUser tokenUser = tokenUser(user.getPasswordFingerprint());
+        when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser);
+        when(userDetailsService.loadUserByUsername("nacos")).thenReturn(new NacosUserDetails(user));
+        
+        assertSame(tokenUser, abstractAuthenticationManager.authenticate("token"));
+        verify(userDetailsService, never()).reloadUserByUsername(anyString());
+    }
+    
+    @Test
+    void testAuthenticateTokenRejectsDeletedUser() throws AccessException {
+        when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser(user.getPasswordFingerprint()));
+        when(userDetailsService.loadUserByUsername("nacos"))
+            .thenThrow(new UsernameNotFoundException("User nacos not found"));
+        when(userDetailsService.reloadUserByUsername("nacos"))
+            .thenThrow(new UsernameNotFoundException("User nacos not found"));
+        
+        AccessException actual = assertThrows(AccessException.class,
+            () -> abstractAuthenticationManager.authenticate("token"));
+        assertEquals(AbstractAuthenticationManager.INVALID_TOKEN_MESSAGE, actual.getErrMsg());
+    }
+    
+    @Test
+    void testAuthenticateTokenRejectsRotatedPassword() throws AccessException {
+        String oldFingerprint = user.getPasswordFingerprint();
+        user.setPassword(PasswordEncoderUtil.encode("rotated"));
+        when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser(oldFingerprint));
+        when(userDetailsService.loadUserByUsername("nacos")).thenReturn(new NacosUserDetails(user));
+        when(userDetailsService.reloadUserByUsername("nacos")).thenReturn(new NacosUserDetails(user));
+        
+        assertThrows(AccessException.class, () -> abstractAuthenticationManager.authenticate("token"));
+    }
+    
+    @Test
+    void testAuthenticateTokenRejectsUserRecreatedWithSamePassword() throws AccessException {
+        String oldFingerprint = user.getPasswordFingerprint();
+        User recreated = new User();
+        recreated.setUsername("nacos");
+        recreated.setPassword(PasswordEncoderUtil.encode("test"));
+        when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser(oldFingerprint));
+        when(userDetailsService.loadUserByUsername("nacos"))
+            .thenReturn(new NacosUserDetails(recreated));
+        when(userDetailsService.reloadUserByUsername("nacos"))
+            .thenReturn(new NacosUserDetails(recreated));
+        
+        assertThrows(AccessException.class, () -> abstractAuthenticationManager.authenticate("token"));
+    }
+    
+    @Test
+    void testAuthenticateTokenReloadsOnceWhenCachedPasswordIsStale() throws AccessException {
+        User stale = new User();
+        stale.setUsername("nacos");
+        stale.setPassword(PasswordEncoderUtil.encode("before-change-on-another-node"));
+        NacosUser tokenUser = tokenUser(user.getPasswordFingerprint());
+        when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser);
+        when(userDetailsService.loadUserByUsername("nacos")).thenReturn(new NacosUserDetails(stale));
+        when(userDetailsService.reloadUserByUsername("nacos")).thenReturn(new NacosUserDetails(user));
+        
+        assertSame(tokenUser, abstractAuthenticationManager.authenticate("token"));
+        verify(userDetailsService, times(1)).reloadUserByUsername("nacos");
+    }
+    
+    @Test
+    void testAuthenticateTokenReloadsOnceWhenUserIsMissingFromCache() throws AccessException {
+        NacosUser tokenUser = tokenUser(user.getPasswordFingerprint());
+        when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser);
+        when(userDetailsService.loadUserByUsername("nacos"))
+            .thenThrow(new UsernameNotFoundException("not in cache yet"));
+        when(userDetailsService.reloadUserByUsername("nacos")).thenReturn(new NacosUserDetails(user));
+        
+        assertSame(tokenUser, abstractAuthenticationManager.authenticate("token"));
+    }
+    
+    @Test
+    void testLegacyTokenAcceptedWhileUserExistsWhenFingerprintNotRequired() throws AccessException {
+        NacosUser legacy = tokenUser(null);
+        when(jwtTokenManager.parseToken("token")).thenReturn(legacy);
+        when(jwtTokenManager.isTokenFingerprintRequired()).thenReturn(false);
+        when(userDetailsService.loadUserByUsername("nacos")).thenReturn(new NacosUserDetails(user));
+        
+        assertSame(legacy, abstractAuthenticationManager.authenticate("token"));
+        assertSame(legacy, abstractAuthenticationManager.authenticate("token"));
+        verify(userDetailsService, never()).reloadUserByUsername(anyString());
+    }
+    
+    @Test
+    void testLegacyTokenRejectedForDeletedUser() throws AccessException {
+        when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser(null));
+        when(jwtTokenManager.isTokenFingerprintRequired()).thenReturn(false);
+        when(userDetailsService.loadUserByUsername("nacos"))
+            .thenThrow(new UsernameNotFoundException("User nacos not found"));
+        when(userDetailsService.reloadUserByUsername("nacos"))
+            .thenThrow(new UsernameNotFoundException("User nacos not found"));
+        
+        assertThrows(AccessException.class, () -> abstractAuthenticationManager.authenticate("token"));
+    }
+    
+    @Test
+    void testLegacyTokenRejectedWhenFingerprintRequired() throws AccessException {
+        when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser(""));
+        when(jwtTokenManager.isTokenFingerprintRequired()).thenReturn(true);
+        
+        AccessException actual = assertThrows(AccessException.class,
+            () -> abstractAuthenticationManager.authenticate("token"));
+        assertEquals(AbstractAuthenticationManager.INVALID_TOKEN_MESSAGE, actual.getErrMsg());
+        verifyNoInteractions(userDetailsService);
+    }
+    
+    @Test
+    void testRoleAndPermissionChangesDoNotRequireTokenInvalidation() throws AccessException {
+        NacosUser tokenUser = tokenUser(user.getPasswordFingerprint());
+        when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser);
+        when(userDetailsService.loadUserByUsername("nacos")).thenReturn(new NacosUserDetails(user));
+        Permission permission = new Permission();
+        when(roleService.hasPermission(tokenUser, permission)).thenReturn(true, false);
+        
+        NacosUser authenticated = abstractAuthenticationManager.authenticate("token");
+        verifyNoInteractions(roleService);
+        assertDoesNotThrow(() -> abstractAuthenticationManager.authorize(permission, authenticated));
+        // Role revoked: the same token is still authenticated, authorization reflects the change.
+        NacosUser sameToken = abstractAuthenticationManager.authenticate("token");
+        assertThrows(AccessException.class,
+            () -> abstractAuthenticationManager.authorize(permission, sameToken));
+    }
+    
+    private NacosUser tokenUser(String passwordFingerprint) {
+        NacosUser result = new NacosUser("nacos");
+        result.setPasswordFingerprint(passwordFingerprint);
+        return result;
     }
     
     @Test
@@ -181,7 +330,7 @@ public class AbstractAuthenticationManagerTest {
         NacosUserDetails nacosUserDetails = new NacosUserDetails(user);
         when(userDetailsService.loadUserByUsername(anyString())).thenReturn(nacosUserDetails);
         
-        when(jwtTokenManager.createToken(anyString())).thenReturn("token");
+        when(jwtTokenManager.createToken(anyString(), anyString())).thenReturn("token");
         MockHttpServletRequest mockHttpServletRequest = new MockHttpServletRequest();
         mockHttpServletRequest.addHeader(AuthConstants.AUTHORIZATION_HEADER, "token");
         mockHttpServletRequest.addParameter(AuthConstants.PARAM_USERNAME, "nacos");

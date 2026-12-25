@@ -16,6 +16,7 @@
 
 package com.alibaba.nacos.plugin.auth.impl.jwt;
 
+import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.plugin.auth.exception.AccessException;
 import com.alibaba.nacos.plugin.auth.impl.users.NacosUser;
 import com.alibaba.nacos.plugin.auth.impl.utils.Base64Decode;
@@ -99,6 +100,19 @@ public class NacosJwtParser {
         public JwtBuilder setExpiredTime(long validSeconds) {
             this.nacosJwtPayload
                 .setExp(TimeUnit.MILLISECONDS.toSeconds(System.currentTimeMillis()) + validSeconds);
+            return this;
+        }
+        
+        /**
+         * Bind the token to a password fingerprint. Blank fingerprints are not written, which keeps the payload
+         * identical to tokens issued by previous versions.
+         *
+         * @param passwordFingerprint password fingerprint
+         * @return this builder
+         */
+        public JwtBuilder setPasswordFingerprint(String passwordFingerprint) {
+            this.nacosJwtPayload.setPwd(
+                StringUtils.isBlank(passwordFingerprint) ? null : passwordFingerprint);
             return this;
         }
         

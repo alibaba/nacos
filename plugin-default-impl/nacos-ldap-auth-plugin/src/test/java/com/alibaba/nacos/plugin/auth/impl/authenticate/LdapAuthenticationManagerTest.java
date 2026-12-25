@@ -27,6 +27,7 @@ import com.alibaba.nacos.plugin.auth.impl.users.NacosUser;
 import com.alibaba.nacos.plugin.auth.impl.users.NacosUserDetails;
 import com.alibaba.nacos.plugin.auth.impl.users.NacosUserService;
 import com.alibaba.nacos.plugin.auth.impl.utils.PasswordEncoderUtil;
+import com.alibaba.nacos.plugin.auth.impl.utils.PasswordFingerprintUtil;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -46,6 +47,9 @@ import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
 public class LdapAuthenticationManagerTest {
+    
+    private static final String LDAP_FINGERPRINT =
+        PasswordFingerprintUtil.fingerprint(AuthConstants.LDAP_DEFAULT_ENCODED_PASSWORD);
     
     @Mock
     private NacosUserService userDetailsService;
@@ -125,7 +129,8 @@ public class LdapAuthenticationManagerTest {
         when(ldapTemplate.authenticate("", "(uid=" + username + ")", password)).thenReturn(true);
         when(userDetailsService.loadUserByUsername(AuthConstants.LDAP_PREFIX + username))
             .thenReturn(new NacosUserDetails(ldapUser));
-        when(jwtTokenManager.createToken(AuthConstants.LDAP_PREFIX + username)).thenReturn("token");
+        when(jwtTokenManager.createToken(AuthConstants.LDAP_PREFIX + username, LDAP_FINGERPRINT))
+            .thenReturn("token");
         
         NacosUser actual = ldapAuthenticationManager.authenticate(username, password);
         
@@ -142,7 +147,8 @@ public class LdapAuthenticationManagerTest {
         when(ldapTemplate.authenticate("", "(uid=" + username + ")", password)).thenReturn(true);
         when(userDetailsService.loadUserByUsername(AuthConstants.LDAP_PREFIX + username))
             .thenThrow(new UsernameNotFoundException("missing"));
-        when(jwtTokenManager.createToken(AuthConstants.LDAP_PREFIX + username)).thenReturn("token");
+        when(jwtTokenManager.createToken(AuthConstants.LDAP_PREFIX + username, LDAP_FINGERPRINT))
+            .thenReturn("token");
         
         NacosUser actual = ldapAuthenticationManager.authenticate(username, password);
         
@@ -168,7 +174,7 @@ public class LdapAuthenticationManagerTest {
         when(ldapTemplate.authenticate("", "(mail=user)", "password")).thenReturn(true);
         when(userDetailsService.loadUserByUsername(AuthConstants.LDAP_PREFIX + "user"))
             .thenReturn(new NacosUserDetails(ldapUser));
-        when(jwtTokenManager.createToken(AuthConstants.LDAP_PREFIX + "user"))
+        when(jwtTokenManager.createToken(AuthConstants.LDAP_PREFIX + "user", LDAP_FINGERPRINT))
             .thenReturn("token");
         
         NacosUser actual = manager.authenticate("USER", "password");

@@ -29,6 +29,7 @@ import com.alibaba.nacos.plugin.auth.impl.token.TokenManagerDelegate;
 import com.alibaba.nacos.plugin.auth.impl.users.NacosUser;
 import com.alibaba.nacos.plugin.auth.impl.users.NacosUserDetails;
 import com.alibaba.nacos.plugin.auth.impl.users.NacosUserService;
+import com.alibaba.nacos.plugin.auth.impl.utils.PasswordFingerprintUtil;
 import org.springframework.ldap.core.LdapTemplate;
 import org.springframework.ldap.filter.EqualsFilter;
 import org.springframework.security.core.userdetails.UserDetails;
@@ -120,7 +121,8 @@ public class LdapAuthenticationManager extends AbstractAuthenticationManager {
         }
         
         return new NacosUser(userDetails.getUsername(),
-            jwtTokenManager.createToken(userDetails.getUsername()));
+            jwtTokenManager.createToken(userDetails.getUsername(),
+                PasswordFingerprintUtil.fingerprint(userDetails.getPassword())));
     }
     
     private boolean ldapLogin(String username, String password) {
