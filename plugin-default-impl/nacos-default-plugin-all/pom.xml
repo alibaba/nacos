@@ -164,8 +164,6 @@
                                       tofile="${project.basedir}/../../distribution/conf/oracle-schema.sql" overwrite="true"/>
                                 <copy file="${project.basedir}/../nacos-default-datasource-plugin/nacos-datasource-plugin-oracle/src/main/resources/META-INF/oracle-upgrade-visibility-permission-resource.sql"
                                       tofile="${project.basedir}/../../distribution/conf/oracle-upgrade-visibility-permission-resource.sql" overwrite="true"/>
-                                <copy file="${project.basedir}/../nacos-default-datasource-plugin/nacos-datasource-plugin-oracle/src/main/resources/META-INF/oracle-upgrade-group-capacity-cluster.sql"
-                                      tofile="${project.basedir}/../../distribution/conf/oracle-upgrade-group-capacity-cluster.sql" overwrite="true"/>
                             </target>
                         </configuration>
                     </execution>
@@ -197,8 +195,6 @@
                                            property="schema.source.oracle.exists"/>
                                 <available file="${project.basedir}/../nacos-default-datasource-plugin/nacos-datasource-plugin-oracle/src/main/resources/META-INF/oracle-upgrade-visibility-permission-resource.sql"
                                            property="schema.source.oracle.visibility.upgrade.exists"/>
-                                <available file="${project.basedir}/../nacos-default-datasource-plugin/nacos-datasource-plugin-oracle/src/main/resources/META-INF/oracle-upgrade-group-capacity-cluster.sql"
-                                           property="schema.source.oracle.group.capacity.upgrade.exists"/>
                                 <fail unless="schema.source.derby.exists" message="Missing derby schema source in datasource plugin."/>
                                 <fail unless="schema.source.derby.visibility.upgrade.exists" message="Missing derby visibility permission upgrade script in datasource plugin."/>
                                 <available file="${project.basedir}/../nacos-default-datasource-plugin/nacos-datasource-plugin-h2/src/main/resources/META-INF/h2-schema.sql"
@@ -212,7 +208,6 @@
                                 <fail unless="schema.source.pg.visibility.upgrade.exists" message="Missing postgresql visibility permission upgrade script in datasource plugin."/>
                                 <fail unless="schema.source.oracle.exists" message="Missing oracle schema source in datasource plugin."/>
                                 <fail unless="schema.source.oracle.visibility.upgrade.exists" message="Missing oracle visibility permission upgrade script in datasource plugin."/>
-                                <fail unless="schema.source.oracle.group.capacity.upgrade.exists" message="Missing oracle group capacity upgrade script in datasource plugin."/>
 
                                 <available file="${project.basedir}/../../distribution/conf/derby-schema.sql"
                                            property="schema.output.derby.exists"/>
@@ -234,8 +229,6 @@
                                            property="schema.output.oracle.exists"/>
                                 <available file="${project.basedir}/../../distribution/conf/oracle-upgrade-visibility-permission-resource.sql"
                                            property="schema.output.oracle.visibility.upgrade.exists"/>
-                                <available file="${project.basedir}/../../distribution/conf/oracle-upgrade-group-capacity-cluster.sql"
-                                           property="schema.output.oracle.group.capacity.upgrade.exists"/>
                                 <fail unless="schema.output.derby.exists" message="Missing derby schema in distribution/conf after packaging."/>
                                 <fail unless="schema.output.derby.visibility.upgrade.exists" message="Missing derby visibility permission upgrade script in distribution/conf after packaging."/>
                                 <available file="${project.basedir}/../../distribution/conf/h2-schema.sql"
@@ -249,7 +242,6 @@
                                 <fail unless="schema.output.pg.visibility.upgrade.exists" message="Missing postgresql visibility permission upgrade script in distribution/conf after packaging."/>
                                 <fail unless="schema.output.oracle.exists" message="Missing oracle schema in distribution/conf after packaging."/>
                                 <fail unless="schema.output.oracle.visibility.upgrade.exists" message="Missing oracle visibility permission upgrade script in distribution/conf after packaging."/>
-                                <fail unless="schema.output.oracle.group.capacity.upgrade.exists" message="Missing oracle group capacity upgrade script in distribution/conf after packaging."/>
 
                                 <available file="${project.basedir}/../../distribution/plugins/nacos-ldap-auth-plugin-${project.version}.jar"
                                            property="plugin.output.ldap.exists"/>
