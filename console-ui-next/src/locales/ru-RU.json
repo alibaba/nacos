@@ -234,7 +234,11 @@
     "stopBetaConfirm": "Остановить Beta-публикацию?",
     "betaPublishSuccess": "Beta-публикация выполнена",
     "betaStopSuccess": "Beta остановлена",
-    "noBeta": "Нет Beta-конфигурации"
+    "noBeta": "Нет Beta-конфигурации",
+    "duplicateKeyWarningTitle": "Обнаружены повторяющиеся ключи",
+    "duplicateKeyWarningDescription": "Содержимое конфигурации содержит повторяющиеся ключи. При разборе обычно действует только последнее значение, что может привести к неожиданному поведению конфигурации.",
+    "duplicateKeyMore": "Ещё {{count}} повторяющихся ключей не показано",
+    "publishAnyway": "Опубликовать всё равно"
   },
   "listener": {
     "title": "Список подписок",

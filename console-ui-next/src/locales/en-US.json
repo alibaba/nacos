@@ -234,7 +234,11 @@
     "stopBetaConfirm": "Stop beta publish?",
     "betaPublishSuccess": "Beta published successfully",
     "betaStopSuccess": "Beta stopped",
-    "noBeta": "No beta config"
+    "noBeta": "No beta config",
+    "duplicateKeyWarningTitle": "Duplicate keys detected",
+    "duplicateKeyWarningDescription": "The configuration content contains duplicate keys. When parsed, usually only the last value takes effect, which may lead to unexpected configuration behavior.",
+    "duplicateKeyMore": "{{count}} more duplicate key(s) not shown",
+    "publishAnyway": "Publish anyway"
   },
   "listener": {
     "title": "Listener Query",

@@ -234,7 +234,11 @@
     "stopBetaConfirm": "确定要停止 Beta 发布吗？",
     "betaPublishSuccess": "Beta 发布成功",
     "betaStopSuccess": "Beta 已停止",
-    "noBeta": "当前无 Beta 配置"
+    "noBeta": "当前无 Beta 配置",
+    "duplicateKeyWarningTitle": "检测到重复 Key",
+    "duplicateKeyWarningDescription": "配置内容中存在重复的 Key，解析时通常仅最后一个值生效，可能导致意外的配置行为。",
+    "duplicateKeyMore": "另有 {{count}} 个重复 Key 未展示",
+    "publishAnyway": "仍然发布"
   },
   "listener": {
     "title": "监听查询",
