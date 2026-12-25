@@ -80,6 +80,14 @@ public class ConfigRowMapperInjector {
     public ConfigRowMapperInjector() {
     }
     
+    /**
+     * Read config content from the result set. Oracle stores an empty string as NULL, so the content read back from
+     * the DB can be null; treat it as an empty string to keep the behavior consistent with other databases.
+     */
+    private static String readContent(ResultSet rs) throws SQLException {
+        return StringUtils.defaultIfEmpty(rs.getString("content"), StringUtils.EMPTY);
+    }
+    
     private static void injectConfigRowMapper() {
         // CONFIG_INFO_WRAPPER_ROW_MAPPER
         
@@ -166,7 +174,7 @@ public class ConfigRowMapperInjector {
             }
             
             try {
-                info.setContent(rs.getString("content"));
+                info.setContent(readContent(rs));
             } catch (SQLException ignore) {
             }
             try {
@@ -236,7 +244,7 @@ public class ConfigRowMapperInjector {
             } catch (SQLException ignore) {
             }
             try {
-                info.setContent(rs.getString("content"));
+                info.setContent(readContent(rs));
             } catch (SQLException ignore) {
             }
             try {
@@ -279,7 +287,7 @@ public class ConfigRowMapperInjector {
             } catch (SQLException ignore) {
             }
             try {
-                info.setContent(rs.getString("content"));
+                info.setContent(readContent(rs));
             } catch (SQLException ignore) {
             }
             try {
@@ -367,7 +375,7 @@ public class ConfigRowMapperInjector {
             info.setTenant(rs.getString("tenant_id"));
             info.setAppName(rs.getString("app_name"));
             try {
-                info.setContent(rs.getString("content"));
+                info.setContent(readContent(rs));
             } catch (SQLException ignore) {
             }
             try {
@@ -406,7 +414,7 @@ public class ConfigRowMapperInjector {
             info.setGroup(rs.getString("group_id"));
             
             try {
-                info.setContent(rs.getString("content"));
+                info.setContent(readContent(rs));
             } catch (SQLException ignore) {
             }
             try {
@@ -462,7 +470,7 @@ public class ConfigRowMapperInjector {
             configHistoryInfo.setTenant(rs.getString("tenant_id"));
             configHistoryInfo.setAppName(rs.getString("app_name"));
             configHistoryInfo.setMd5(rs.getString("md5"));
-            configHistoryInfo.setContent(rs.getString("content"));
+            configHistoryInfo.setContent(readContent(rs));
             configHistoryInfo.setSrcUser(rs.getString("src_user"));
             configHistoryInfo.setSrcIp(rs.getString("src_ip"));
             configHistoryInfo.setOpType(rs.getString("op_type"));
