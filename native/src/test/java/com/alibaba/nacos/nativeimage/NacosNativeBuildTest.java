@@ -49,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.times;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 
@@ -247,6 +248,145 @@ class NacosNativeBuildTest {
     }
     
     @Test
+    void shouldAppendAdditionalOptionsAndUseThemForOnlyOneBuild() throws Exception {
+        Path output = temporary.resolve("native output");
+        Path generated = output.resolve("aot");
+        write(generated, "resources/" + NacosAotInitializer.INDEX,
+            "deployment=SERVER\ndatasource=mysql\ncore=example.Core\n");
+        write(generated, "core/sources/example/Core.java", "package example; public class Core {}");
+        Path application = temporary.resolve("application classes");
+        write(application, "application.txt", "application resource");
+        Path optionsFile = temporary.resolve("directory with spaces/native options.args");
+        Files.createDirectories(optionsFile.getParent());
+        String additional = "# Custom options\n-march=compatibility\n--parallelism=4\n";
+        Files.writeString(optionsFile, additional);
+        String previousClasspath = System.getProperty("nacos.native.classpath");
+        String previousExperimental = System.getProperty("nacos.native.derby.experimental");
+        String previousOptions = System.getProperty("nacos.native.options");
+        try (MockedStatic<NacosApplicationAotProcessor> processor =
+            mockStatic(NacosApplicationAotProcessor.class)) {
+            System.setProperty("nacos.native.classpath", application.toString());
+            System.setProperty("nacos.native.derby.experimental", "false");
+            System.setProperty("nacos.native.options", optionsFile.toString());
+            NacosNativeBuild.main(new String[] {output.toString(), application.toString(),
+                temporary.resolve("unused.args").toString()});
+            String options = Files.readString(output.resolve("options.args"));
+            assertTrue(options.contains("# No experimental runtime class loading."));
+            assertTrue(options.contains(additional));
+            System.setProperty("nacos.native.options", "");
+            NacosNativeBuild.main(new String[] {output.toString(), application.toString(),
+                temporary.resolve("unused.args").toString()});
+            processor.verify(() -> NacosApplicationAotProcessor.generate(eq(generated), any()),
+                times(2));
+            assertEquals("# No experimental runtime class loading.\n",
+                Files.readString(output.resolve("options.args")));
+        } finally {
+            restoreProperty("nacos.native.classpath", previousClasspath);
+            restoreProperty("nacos.native.derby.experimental", previousExperimental);
+            restoreProperty("nacos.native.options", previousOptions);
+        }
+    }
+    
+    @Test
+    void shouldAcceptAdditionalNativeImageSyntaxAndWarnOnExactMetadata() throws Exception {
+        Path options = writeOptions("native options.args", String.join("\n",
+            "# Comment and supported GraalVM options",
+            "--exact-reachability-metadata",
+            "-march=compatibility",
+            "-J-Xmx10g",
+            "--parallelism=4",
+            "--exclude-config",
+            ".*",
+            "META-INF/native-image/com.alibaba.nacos/nacos-console/.*",
+            "--initialize-at-run-time io.netty,io.grpc",
+            "--initialize-at-build-time=com.example.Build",
+            "-H:IncludeResources config/.*",
+            "-H:+UnlockExperimentalVMOptions",
+            "-H:ServiceLoaderFeatureExcludeServiceProviders=com.example.Provider") + "\n");
+        NacosNativeBuild.AdditionalOptions loaded = NacosNativeBuild.loadAdditionalOptions(
+            options);
+        assertTrue(loaded.content.contains("--exact-reachability-metadata"));
+        assertEquals(1, loaded.warnings.size());
+        assertTrue(loaded.warnings.get(0).contains("--exact-reachability-metadata"));
+        assertTrue(loaded.warnings.get(0).contains("diagnostic"));
+        assertTrue(NacosNativeBuild.loadAdditionalOptions(
+            writeOptions("plain.args", "-march=compatibility\n")).warnings.isEmpty());
+    }
+    
+    @Test
+    void shouldRejectMissingAndNonRegularAdditionalOptionsFiles() throws Exception {
+        Path missing = temporary.resolve("missing options.args");
+        IllegalArgumentException missingError = assertThrows(IllegalArgumentException.class,
+            () -> NacosNativeBuild.loadAdditionalOptions(missing));
+        assertTrue(missingError.getMessage().contains("does not exist"));
+        assertTrue(missingError.getMessage().contains(missing.toString()));
+        Path directory = Files.createDirectory(temporary.resolve("options directory"));
+        IllegalArgumentException directoryError = assertThrows(IllegalArgumentException.class,
+            () -> NacosNativeBuild.loadAdditionalOptions(directory));
+        assertTrue(directoryError.getMessage().contains("regular file"));
+    }
+    
+    @Test
+    void shouldRejectMalformedAdditionalOptionsFiles() throws Exception {
+        Path invalidUtf8 = temporary.resolve("invalid-utf8.args");
+        Files.write(invalidUtf8, new byte[] {(byte) 0xC3, (byte) 0x28});
+        IllegalArgumentException utf8Error = assertThrows(IllegalArgumentException.class,
+            () -> NacosNativeBuild.loadAdditionalOptions(invalidUtf8));
+        assertTrue(utf8Error.getMessage().contains("not valid UTF-8"));
+        IllegalArgumentException quoteError = assertThrows(IllegalArgumentException.class,
+            () -> NacosNativeBuild.loadAdditionalOptions(
+                writeOptions("unterminated.args", "-march=\"compatibility\n")));
+        assertTrue(quoteError.getMessage().contains("Malformed"));
+        assertTrue(quoteError.getMessage().contains("unterminated quote"));
+        IllegalArgumentException nulError = assertThrows(IllegalArgumentException.class,
+            () -> NacosNativeBuild.loadAdditionalOptions(
+                writeOptions("nul.args", "-march=compatibility\0\n")));
+        assertTrue(nulError.getMessage().contains("NUL"));
+        IllegalArgumentException excludeError = assertThrows(IllegalArgumentException.class,
+            () -> NacosNativeBuild.loadAdditionalOptions(
+                writeOptions("exclude.args", "--exclude-config\n.*\n")));
+        assertTrue(excludeError.getMessage().contains("requires 2 value(s)"));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"@other.args", "--exclude-config\njar\n@pattern"})
+    void shouldRejectNestedArgumentFiles(String content) throws Exception {
+        Path options = writeOptions("nested.args", content + "\n");
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+            () -> NacosNativeBuild.loadAdditionalOptions(options));
+        assertTrue(error.getMessage().contains("nested argument files"));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"-cp /tmp/classes", "--class-path=/x", "-p /x",
+        "--module-path=/x", "--module=java.base/x", "-m java.base/x", "-o out",
+        "--output=out", "-H:Name=nacos", "-H:Path=/tmp", "--shared", "--no-fallback",
+        "--fallback", "--main-class=com.example.Main", "-H:MainClass=com.example.Main",
+        "-H:ConfigurationFileDirectories=/tmp/meta", "-H:ReflectionConfigurationFiles=/tmp/x",
+        "com.example.Main"})
+    void shouldRejectConflictingAdditionalOptions(String content) throws Exception {
+        Path options = writeOptions("conflict.args", content + "\n");
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+            () -> NacosNativeBuild.loadAdditionalOptions(options));
+        assertTrue(error.getMessage().contains("Unsupported option in nacos.native.options file"));
+    }
+    
+    @ParameterizedTest
+    @CsvSource({"nacos.native.build.heap,-J-Xmx", "nacos.native.build.parallelism,--parallelism"})
+    void shouldRejectRemovedLegacyBuildProperties(String key, String replacement) {
+        String previous = System.getProperty(key);
+        try {
+            System.setProperty(key, "value");
+            IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+                NacosNativeBuild::rejectLegacyBuildProperties);
+            assertTrue(error.getMessage().contains(key));
+            assertTrue(error.getMessage().contains(replacement));
+        } finally {
+            restoreProperty(key, previous);
+        }
+    }
+    
+    @Test
     void shouldRejectRuntimeWithoutJavaCompiler() throws Exception {
         Path generated = temporary.resolve("aot");
         write(generated, "core/sources/example/Core.java", "package example; public class Core {}");
@@ -339,6 +479,12 @@ class NacosNativeBuildTest {
         } else {
             System.setProperty(key, previous);
         }
+    }
+    
+    private Path writeOptions(String name, String content) throws Exception {
+        Path file = temporary.resolve(name);
+        Files.writeString(file, content);
+        return file;
     }
     
     private void write(Path root, String relative, String content) throws Exception {
