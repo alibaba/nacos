@@ -19,11 +19,13 @@
 package com.alibaba.nacos.client.utils;
 
 import com.alibaba.nacos.client.constant.Constants;
+import com.alibaba.nacos.client.env.NacosClientProperties;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.File;
+import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -54,6 +56,30 @@ class AppNameUtilsTest {
         assertEquals("testAppName", appName);
     }
     
+    @Test
+    void testClientProjectNamesAreIsolated() {
+        System.setProperty(Constants.SysEnv.PROJECT_NAME, "global");
+        NacosClientProperties first = clientProperties("orders");
+        NacosClientProperties second = clientProperties("billing");
+
+        assertEquals("orders", AppNameUtils.getAppName(first));
+        assertEquals("billing", AppNameUtils.getAppName(second));
+        assertEquals("global", AppNameUtils.getAppName());
+    }
+
+    @Test
+    void testBlankClientProjectNameFallsBackToGlobalName() {
+        System.setProperty(Constants.SysEnv.PROJECT_NAME, "global");
+        assertEquals("global", AppNameUtils.getAppName(clientProperties("")));
+        assertEquals("global", AppNameUtils.getAppName(clientProperties("  ")));
+    }
+
+    private NacosClientProperties clientProperties(String name) {
+        Properties properties = new Properties();
+        properties.setProperty(Constants.SysEnv.PROJECT_NAME, name);
+        return NacosClientProperties.PROTOTYPE.derive(properties);
+    }
+
     @Test
     void testGetAppNameByServerTypeForJboss() {
         System.setProperty("jboss.server.home.dir", "/home/admin/testAppName" + File.separator);
