@@ -505,6 +505,11 @@ public class NamingGrpcClientProxy extends AbstractNamingClientProxy {
     }
     
     @Override
+    public boolean isGrpcConnected() {
+        return rpcClient.isRunning();
+    }
+    
+    @Override
     public boolean serverHealthy() {
         return rpcClient.isRunning();
     }

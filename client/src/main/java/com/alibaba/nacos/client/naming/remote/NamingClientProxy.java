@@ -208,4 +208,13 @@ public interface NamingClientProxy extends Closeable {
      * @return true if server is healthy
      */
     boolean serverHealthy();
+    
+    /**
+     * Read the local gRPC connection state without probing the server.
+     *
+     * @return true if this proxy has a running gRPC client
+     */
+    default boolean isGrpcConnected() {
+        return false;
+    }
 }

@@ -157,6 +157,7 @@ context，而不是修改请求 payload 或让无关 SDK 调用失败。默认 N
 | 模糊订阅 | `fuzzyWatch`, `fuzzyWatchWithServiceKeys`, `cancelFuzzyWatch` | 按 group 或 service pattern 订阅服务 key，接收服务级事件。 |
 | 列举服务 | `getServicesOfServer` | 兼容性大范围查询面。新的大范围列举应使用 Maintainer SDK。 |
 | 本地状态 | `getSubscribeServices`, `getServerStatus`, `shutDown` | 查询已订阅服务、状态并释放资源。 |
+| gRPC 连接状态 | `isGrpcConnected` | 仅读取本地 RPC 客户端状态，处于 `RUNNING` 时返回 `true`，不受 HTTP 探活结果影响。 |
 
 `getServicesOfServer` 的 selector overload 已废弃，仅作为兼容面保留。
 

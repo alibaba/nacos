@@ -820,6 +820,21 @@ public interface NamingService {
     String getServerStatus();
     
     /**
+     * Check whether the naming client is connected to the server via gRPC.
+     *
+     * <p>Unlike {@link #getServerStatus()}, this method only checks the locally
+     * tracked gRPC connection state without contacting the server.
+     *
+     * @return {@code true} if the gRPC client is in the {@code RUNNING} state
+     * @throws UnsupportedOperationException if this operation is not supported
+     */
+    @Since("3.3.2")
+    default boolean isGrpcConnected() {
+        throw new UnsupportedOperationException(
+            "This NamingService does not expose gRPC connection state.");
+    }
+    
+    /**
      * Shutdown the resource service.
      *
      * @throws NacosException exception.

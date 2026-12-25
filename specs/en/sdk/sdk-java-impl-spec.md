@@ -181,6 +181,7 @@ SDK instead of `ConfigService`.
 | Fuzzy watch | `fuzzyWatch`, `fuzzyWatchWithServiceKeys`, `cancelFuzzyWatch` | Watch service keys by group or service pattern and receive service-level events. |
 | List services | `getServicesOfServer` | Compatibility broad query surface. New broad listing should use the Maintainer SDK. |
 | Local status | `getSubscribeServices`, `getServerStatus`, `shutDown` | Query subscribed services, status, and release resources. |
+| gRPC connection status | `isGrpcConnected` | Read only the local RPC client state. Return `true` when the state is `RUNNING`, regardless of HTTP liveness check results. |
 
 The selector overload of `getServicesOfServer` is deprecated and remains only as
 a compatibility surface.

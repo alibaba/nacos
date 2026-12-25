@@ -1382,6 +1382,16 @@ class NacosNamingServiceTest {
     }
     
     @Test
+    void testIsGrpcConnectedDelegatesToClientProxy() {
+        when(proxy.isGrpcConnected()).thenReturn(true, false);
+        
+        assertTrue(client.isGrpcConnected());
+        assertFalse(client.isGrpcConnected());
+        verify(proxy, times(2)).isGrpcConnected();
+        verify(proxy, never()).serverHealthy();
+    }
+    
+    @Test
     void testGetServerStatus() {
         //given
         when(proxy.serverHealthy()).thenReturn(true);

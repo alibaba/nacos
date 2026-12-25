@@ -19,6 +19,7 @@ package com.alibaba.nacos.test.sdk.naming;
 import com.alibaba.nacos.api.PropertyKeyConst;
 import com.alibaba.nacos.api.common.Constants;
 import com.alibaba.nacos.api.exception.NacosException;
+import com.alibaba.nacos.api.naming.NamingFactory;
 import com.alibaba.nacos.api.naming.NamingService;
 import com.alibaba.nacos.api.naming.PreservedMetadataKeys;
 import com.alibaba.nacos.api.naming.listener.AbstractFuzzyWatchEventWatcher;
@@ -32,6 +33,7 @@ import com.alibaba.nacos.api.naming.pojo.ServiceInfo;
 import com.alibaba.nacos.api.naming.selector.NamingSelector;
 import com.alibaba.nacos.api.selector.NoneSelector;
 import com.alibaba.nacos.api.utils.json.JsonUtils;
+import com.alibaba.nacos.common.remote.client.grpc.GrpcConstants;
 import com.alibaba.nacos.test.sdk.JavaSdkBaseITCase;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -91,6 +93,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *     and selector subscribe overloads filter listener events, null listener subscribe is a no-op,
  *     unsubscribe stops later callbacks, fuzzy watch returns matched service keys, receives add
  *     events, stops callbacks after cancel, and deregister cleanup plus SDK shutdown are safe.</li>
+ *     <li>Connection status: verify shutdown and independent gRPC states for two
+ *     clients that both report the server as UP.</li>
  *     <li>Directed recovery: the original publisher and subscriber reconnect after a real
  *     standalone process replacement, redo an ephemeral registration, restore the subscription,
  *     and observe a later instance update.</li>
@@ -108,6 +112,33 @@ public class NamingServiceJavaSdkITCase extends JavaSdkBaseITCase {
             "nacos.naming.reconnect.control.dir";
 
     private static final long RECONNECT_TIMEOUT_MILLIS = 120000L;
+
+    @Test
+    public void testGrpcConnectionLifecycle() throws Exception {
+        NamingService service = NamingFactory.createNamingService(sdkProperties());
+        try {
+            waitUntil("Naming gRPC should connect", service::isGrpcConnected);
+        } finally {
+            service.shutDown();
+        }
+        assertFalse(service.isGrpcConnected());
+    }
+
+    @Test
+    public void testGrpcNotConnectedWithHealthyHttp() throws Exception {
+        NamingService connected = createNamingService();
+        waitUntil("the first client should connect over gRPC", connected::isGrpcConnected);
+
+        Properties properties = sdkProperties();
+        // The standalone HTTP port serves liveness requests but cannot accept Nacos gRPC.
+        properties.setProperty(GrpcConstants.NACOS_SERVER_GRPC_PORT_OFFSET_KEY, "0");
+        NamingService unconnected = createNamingServiceWithoutReadiness(properties);
+
+        assertEquals("UP", connected.getServerStatus());
+        assertEquals("UP", unconnected.getServerStatus());
+        assertTrue(connected.isGrpcConnected());
+        assertFalse(unconnected.isGrpcConnected());
+    }
 
     @Test
     public void testRegisterQuerySelectListAndDeregisterInstance() throws Exception {
@@ -554,12 +585,15 @@ public class NamingServiceJavaSdkITCase extends JavaSdkBaseITCase {
         beforeRestart.addMetadata("source", "changed-after-register");
         batch.clear();
         batch.add(buildInstance(afterRestart.getPort(), Constants.DEFAULT_CLUSTER_NAME));
+        assertTrue(publisher.isGrpcConnected());
+        assertTrue(subscriber.isGrpcConnected());
         writeMarker(ready, serviceName);
 
         waitForMarker(serverStopped, "external harness should stop the standalone server");
         waitUntil("the original Naming clients should observe the stopped server",
                 RECONNECT_TIMEOUT_MILLIS,
-                () -> "DOWN".equals(publisher.getServerStatus())
+                () -> !publisher.isGrpcConnected() && !subscriber.isGrpcConnected()
+                        && "DOWN".equals(publisher.getServerStatus())
                         && "DOWN".equals(subscriber.getServerStatus()));
         assertTrue(containsInstance(subscriber.getAllInstances(serviceName, groupName, true),
                 originalPort), "discovery with an active intent should keep the cached view while DOWN");
@@ -570,7 +604,8 @@ public class NamingServiceJavaSdkITCase extends JavaSdkBaseITCase {
 
         waitUntil("the original Naming clients should reconnect after restart",
                 RECONNECT_TIMEOUT_MILLIS,
-                () -> "UP".equals(publisher.getServerStatus())
+                () -> publisher.isGrpcConnected() && subscriber.isGrpcConnected()
+                        && "UP".equals(publisher.getServerStatus())
                         && "UP".equals(subscriber.getServerStatus()));
         waitUntil("Naming redo should restore single and batch registrations",
                 RECONNECT_TIMEOUT_MILLIS,

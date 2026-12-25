@@ -610,6 +610,17 @@ class NamingGrpcClientProxyTest {
     }
     
     @Test
+    void testIsGrpcConnectedReadsOnlyRpcClientState() {
+        Mockito.clearInvocations(rpcClient);
+        when(rpcClient.isRunning()).thenReturn(true, false);
+        
+        assertTrue(client.isGrpcConnected());
+        assertFalse(client.isGrpcConnected());
+        verify(rpcClient, times(2)).isRunning();
+        Mockito.verifyNoMoreInteractions(rpcClient);
+    }
+    
+    @Test
     void testServerHealthy() {
         when(this.rpcClient.isRunning()).thenReturn(true);
         assertTrue(client.serverHealthy());
