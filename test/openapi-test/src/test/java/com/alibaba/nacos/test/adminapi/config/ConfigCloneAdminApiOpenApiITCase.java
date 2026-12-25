@@ -68,6 +68,28 @@ public class ConfigCloneAdminApiOpenApiITCase extends ConfigAdminApiBaseITCase {
     }
 
     @Test
+    public void testOverwriteCloneKeepsExistingTargetTags() throws Exception {
+        String sourceDataId = randomDataId("clone-tag-source");
+        String targetDataId = randomDataId("clone-tag-target");
+        String group = randomGroupName("clone-tags");
+        publishConfig(sourceDataId, group, "", "source content", ConfigType.TEXT.getType(), "", "source-tag");
+        addCleanup(() -> deleteConfigQuietly(sourceDataId, group, ""));
+        publishConfig(targetDataId, group, "", "target content", ConfigType.TEXT.getType(), "", "target-tag");
+        addCleanup(() -> deleteConfigQuietly(targetDataId, group, ""));
+        JsonNode source = queryConfig(sourceDataId, group, "").get("data");
+
+        String body = "[{\"configId\":" + source.get("id").asText() + ",\"targetDataId\":\""
+                + targetDataId + "\",\"targetGroupName\":\"" + group + "\"}]";
+        JsonNode root = postJsonOk(ADMIN_CONFIG_CLONE_PATH,
+                Query.newInstance().addParam("namespaceId", DEFAULT_NAMESPACE).addParam("policy", "OVERWRITE"),
+                body);
+        assertEquals(1, root.get("data").get("succCount").asInt(), root.toString());
+        JsonNode cloned = queryConfig(targetDataId, group, "").get("data");
+        assertEquals("source content", cloned.path("content").asText(), cloned.toString());
+        assertEquals("target-tag", cloned.path("configTags").asText(""), cloned.toString());
+    }
+
+    @Test
     public void testCloneConfigWithSourceNamespace() throws Exception {
         String sourceNamespaceId = randomNamespaceId("clone_src");
         String targetNamespaceId = randomNamespaceId("clone_tgt");

@@ -19,6 +19,7 @@ package com.alibaba.nacos.test.consoleapi.config;
 import com.alibaba.nacos.api.config.ConfigType;
 import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.common.http.param.Query;
+import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.config.server.constant.Constants;
 import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
@@ -58,7 +59,8 @@ public class ConfigExportConsoleApiOpenApiITCase extends ConfigConsoleApiBaseITC
         String dataId = randomDataId("export");
         String groupName = randomGroupName("export");
         String content = "console-export-content";
-        publishConfig(dataId, groupName, "", content, ConfigType.TEXT.getType(), "console export desc", "");
+        String tags = "blue";
+        publishConfig(dataId, groupName, "", content, ConfigType.TEXT.getType(), "console export desc", tags);
         addCleanup(() -> deleteConfigQuietly(dataId, groupName, ""));
         JsonNode config = queryConfig(dataId, groupName, "").get("data");
 
@@ -75,6 +77,41 @@ public class ConfigExportConsoleApiOpenApiITCase extends ConfigConsoleApiBaseITC
         assertTrue(metadata.contains("dataId: " + dataId), metadata);
         assertTrue(metadata.contains("group: " + groupName), metadata);
         assertTrue(metadata.contains("type: text"), metadata);
+        assertTrue(metadata.contains("configTags: " + tags), metadata);
+        deleteConfig(dataId, groupName, "");
+        HttpResponse imported = postMultipartRaw(CONSOLE_CONFIG_IMPORT_PATH,
+                Query.newInstance().addParam("policy", "ABORT"), "file", "console-export.zip",
+                "application/zip", response.body());
+        assertEquals(200, imported.code(), imported.body());
+        assertSuccess(JacksonUtils.toObj(imported.body()));
+        JsonNode restored = queryConfig(dataId, groupName, "").get("data");
+        assertEquals(tags, restored.path("configTags").asText(""), restored.toString());
+    }
+
+    @Test
+    public void testOverwriteFromUntaggedExportClearsExistingTags() throws Exception {
+        String dataId = randomDataId("export-untagged");
+        String groupName = randomGroupName("export-untagged");
+        publishConfig(dataId, groupName, "", "untagged content");
+        addCleanup(() -> deleteConfigQuietly(dataId, groupName, ""));
+        JsonNode config = queryConfig(dataId, groupName, "").get("data");
+        ByteResponse archive = getRawBytes(CONSOLE_CONFIG_EXPORT_PATH,
+                Query.newInstance().addParam("ids", config.get("id").asText()));
+        assertEquals(200, archive.code());
+        String metadata = unzip(archive.body()).get(Constants.CONFIG_EXPORT_METADATA_NEW);
+        assertTrue(metadata.contains("configTags: ''"), metadata);
+
+        publishConfig(dataId, groupName, "", "old content", ConfigType.TEXT.getType(), "", "existing");
+        HttpResponse imported = postMultipartRaw(CONSOLE_CONFIG_IMPORT_PATH,
+                Query.newInstance().addParam("policy", "OVERWRITE"), "file", "console-untagged.zip",
+                "application/zip", archive.body());
+        assertEquals(200, imported.code(), imported.body());
+        JsonNode result = JacksonUtils.toObj(imported.body());
+        assertSuccess(result);
+        assertEquals(1, result.get("data").get("succCount").asInt());
+        JsonNode restored = queryConfig(dataId, groupName, "").get("data");
+        assertEquals("untagged content", restored.path("content").asText(), restored.toString());
+        assertEquals("", restored.path("configTags").asText(""), restored.toString());
     }
 
     @Test

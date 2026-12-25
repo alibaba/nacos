@@ -417,11 +417,13 @@ public class EmbeddedConfigInfoPersistServiceImpl implements ConfigInfoPersistSe
                         FileTypeEnum.getFileTypeEnumByFileExtensionOrFileType(null).getFileType();
                 }
             }
-            if (configAdvanceInfo == null) {
-                configAdvanceInfo = new HashMap<>(16);
+            Map<String, Object> itemAdvanceInfo = configAdvanceInfo == null
+                ? new HashMap<>(4) : new HashMap<>(configAdvanceInfo);
+            itemAdvanceInfo.put("type", type);
+            itemAdvanceInfo.put("desc", configInfo.getDesc());
+            if (configInfo.getConfigTags() != null) {
+                itemAdvanceInfo.put("config_tags", configInfo.getConfigTags());
             }
-            configAdvanceInfo.put("type", type);
-            configAdvanceInfo.put("desc", configInfo.getDesc());
             try {
                 ConfigInfoStateWrapper foundCfg = findConfigInfoState(configInfo2Save.getDataId(),
                     configInfo2Save.getGroup(), configInfo2Save.getTenant());
@@ -429,7 +431,7 @@ public class EmbeddedConfigInfoPersistServiceImpl implements ConfigInfoPersistSe
                     throw new Throwable(
                         "DuplicateKeyException: config already exists, should be overridden");
                 }
-                addConfigInfo(srcIp, srcUser, configInfo2Save, configAdvanceInfo, callFinally);
+                addConfigInfo(srcIp, srcUser, configInfo2Save, itemAdvanceInfo, callFinally);
                 succCount++;
             } catch (Throwable e) {
                 if (!StringUtils.contains(e.toString(), "DuplicateKeyException")) {
@@ -463,7 +465,7 @@ public class EmbeddedConfigInfoPersistServiceImpl implements ConfigInfoPersistSe
                     skipData.add(skipitem);
                 } else if (SameConfigPolicy.OVERWRITE.equals(policy)) {
                     succCount++;
-                    updateConfigInfo(configInfo2Save, srcIp, srcUser, configAdvanceInfo);
+                    updateConfigInfo(configInfo2Save, srcIp, srcUser, itemAdvanceInfo);
                 }
             }
         }

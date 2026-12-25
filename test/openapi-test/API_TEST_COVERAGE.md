@@ -251,9 +251,15 @@ budget. Platform cases are skipped when their required server properties are
 absent. API checks cover persistence/query and controlled errors, while config
 unit tests cover actual disk round trips; they do not prove cross-OS migration
 or all-filesystem writability. Batch delete and export-by-id scenarios verify
-that storage IDs remain scoped by the requested namespace, and clone
-scenarios verify that storage IDs are resolved only within the requested source
-namespace before writing to the target namespace. Config, history, and capacity
+that storage IDs remain scoped by the requested namespace. Config archive tests
+verify tag preservation through Admin and Console export and import, including
+tag filtering after a mixed-tag archive, clearing tags on overwrite from a new
+untagged export, and preserving existing tags when tags are omitted or YAML null.
+Admin and Console import tests reject archives with too many or too long tags
+before any config is written, including mixed valid and invalid entries, and
+verify ordered duplicate-tag removal on insert and overwrite.
+Clone scenarios verify source-scoped ID resolution and preservation of target
+tags on overwrite. Config, history, and capacity
 responses also verify that storage IDs remain JSON strings. Removed pre-3.0 compatibility
 migration paths, including empty-tenant storage migration and legacy
 `config_info_beta` / `config_info_tag` old-table migration, are not counted as
