@@ -348,3 +348,9 @@ server. Background indexing includes eligible PRIVATE and PUBLIC resources; quer
 authorization is unchanged. Upgrade recovery of pre-existing private resources is a
 separate persisted-data validation, not simulated by republishing a resource in API IT.
 MCP Artifact canonical-name/UUID handling remains outside this fix.
+
+## MCP shared configuration
+
+| Scenario | Public assertions | Test |
+| --- | --- | --- |
+| Release and query | A JSON object in the Server specification round-trips on a serving query. Invalid JSON fails before publication. | `McpPublishClientOpenApiITCase.testSharedConfigOnRelease` |

@@ -212,7 +212,7 @@ public class LegacyMcpOperationService implements McpOperationService {
             serverSpecification.getId());
         serverSpecification.setId(identity.mcpId);
         McpVersionStorageDescriptor oldDescriptor = existingDescriptor(normalizedNamespace,
-            identity.mcpId, requested.version);
+            identity.mcpId, requested.version, serverSpecification);
         PreparedVersion prepared = prepareVersion(normalizedNamespace, identity.mcpId,
             serverSpecification, toolSpecification, resourceSpecification, endpointSpecification,
             overrideExisting);
@@ -278,6 +278,8 @@ public class LegacyMcpOperationService implements McpOperationService {
         boolean overrideExisting) throws NacosException {
         McpServerStorageInfo server = new McpServerStorageInfo();
         BeanUtils.copyProperties(serverSpecification, server);
+        server.setSharedConfig(
+            McpSharedConfigSupport.forStorage(serverSpecification.getSharedConfig()));
         server.setId(mcpId);
         ServerVersionDetail versionDetail = copyVersionDetail(
             requireVersionDetail(serverSpecification));
@@ -324,7 +326,7 @@ public class LegacyMcpOperationService implements McpOperationService {
     }
     
     private McpVersionStorageDescriptor existingDescriptor(String namespaceId, String mcpId,
-        String version) throws NacosException {
+        String version, McpServerBasicInfo replacement) throws NacosException {
         McpVersionStorageDescriptor serverDescriptor = McpVersionStorageKeyComposer.compose(
             namespaceId, mcpId, version, false, false);
         McpVersionStorageContents serverOnly = versionStorageService.loadIfPresent(
@@ -334,6 +336,9 @@ public class LegacyMcpOperationService implements McpOperationService {
         }
         McpServerStorageInfo server = decode(serverOnly.getServerContent(),
             McpServerStorageInfo.class, "Server", mcpId, version);
+        if (replacement.getSharedConfig() == null) {
+            replacement.setSharedConfig(server.getSharedConfig());
+        }
         return McpVersionStorageKeyComposer.fromLegacy(namespaceId, mcpId, version, server);
     }
     
@@ -527,6 +532,7 @@ public class LegacyMcpOperationService implements McpOperationService {
         if (specification == null || StringUtils.isBlank(specification.getName())) {
             throw invalidParameter("MCP server specification and name must not be blank", null);
         }
+        McpSharedConfigSupport.validate(specification.getSharedConfig());
         ServerVersionDetail detail = requireVersionDetail(specification);
         return new VersionIdentity(specification.getName(), detail.getVersion());
     }

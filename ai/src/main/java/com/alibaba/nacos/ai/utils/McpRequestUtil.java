@@ -301,10 +301,8 @@ public class McpRequestUtil {
         try {
             return JacksonUtils.toObj(spec, typeReference);
         } catch (NacosDeserializationException e) {
-            logger.error(
-                String.format("Deserialize %s from %s failed, ",
-                    typeReference.getType().getTypeName(), spec),
-                e);
+            logger.warn("Failed to deserialize MCP field of type {}",
+                typeReference.getType().getTypeName());
             throw new NacosApiException(NacosApiException.INVALID_PARAM,
                 ErrorCode.PARAMETER_VALIDATE_ERROR,
                 "serverSpecification or toolSpecification is invalid. Can't be parsed.");

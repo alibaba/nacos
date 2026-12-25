@@ -628,3 +628,9 @@ Maintainer/migration suites remain the HTTP and historical regression surfaces.
 Use the existing Skill draft methods to create, update and publish a Skill.
 Verify that the Java client reads the updated Unicode content from the
 versioned ZIP.
+
+## MCP shared configuration (#16208)
+
+`McpHttpClientJavaSdkITCase.shouldRoundTripSharedConfigByVersion` exercises
+`McpServerBasicInfo.sharedConfig` over HTTP and gRPC, exact-Version isolation,
+and invalid input. See the [Java SDK scenarios](JAVA_SDK_IT_SCENARIOS.md).

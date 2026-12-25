@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import {
+  FileCode2,
   ArrowLeft,
   Pencil,
   Plus,
@@ -770,6 +771,21 @@ export default function McpServerDetailPage() {
               )}
             </CardContent>
           </Card>
+
+          {mcp.sharedConfig && (
+            <Card className="overflow-hidden py-0 gap-0">
+              <div className="px-5 py-3.5 border-b bg-muted/30 flex items-center justify-between">
+                <h2 className="text-sm font-semibold flex items-center gap-2">
+                  <FileCode2 className="h-4 w-4 text-teal-600" />
+                  {t('mcp.sharedConfig')}
+                </h2>
+                <Badge variant="outline">{mcp.sharedConfig.format.toUpperCase()}</Badge>
+              </div>
+              <pre className="p-5 text-sm font-mono max-h-96 overflow-auto">
+                {mcp.sharedConfig.content}
+              </pre>
+            </Card>
+          )}
 
           {/* Tools */}
           <Card className="overflow-hidden py-0 gap-0">

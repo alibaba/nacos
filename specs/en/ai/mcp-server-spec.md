@@ -254,6 +254,41 @@ Normative rules:
 Preserving Config and Naming means preserving physical compatibility, not
 preserving a service-to-Config layering violation.
 
+### 4.4 Shared configuration for one Server Version
+
+An optional `serverSpecification.sharedConfig` holds business settings shared by
+the tools of one MCP Server Version. For example, a consumer can read a single
+routing policy when it loads the server and use it for any tool.
+
+```json
+{
+  "sharedConfig": {
+    "format": "yaml",
+    "content": "routing:\n  region: west\n"
+  }
+}
+```
+
+- `format` is `json` or `yaml`. Validate one JSON object or one YAML mapping
+  with unique keys before writing the Resource, Endpoint or Version. YAML uses
+  safe types and disallows aliases to collections. Reject malformed content
+  with a parameter error that omits the input. Store the
+  original text, including indentation and YAML comments.
+- Omission or null means no configuration on creation, including a new Version.
+  On replacement of the same Version, retain its value for older writers.
+  Sending a valid format and an empty or whitespace-only string clears it.
+  The Console pre-fills the selected source when creating a draft from a Version.
+- Store the field only in the existing Version Server Config. Exact management
+  detail returns it under `serverSpecification`. Compatibility and Client detail
+  return `sharedConfig` on the selected server. Existing visibility and publication
+  rules apply. Keep it out of manifests, lists, search documents, external registry
+  representations and generated client launch configuration. Anyone who can read
+  the server definition can read these settings. Keep secrets out of this field.
+- The Console offers a separate JSON/YAML editor for local and remote servers.
+  Changing formats preserves the text for editing. Consumers decide how to use
+  the settings. Nacos leaves tool metadata, templates, security and invocation
+  unchanged. No tool is required.
+
 ## 5. Endpoint And Serving Compatibility
 
 The public endpoint model and current resolution algorithm remain unchanged:

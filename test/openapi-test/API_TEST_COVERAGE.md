@@ -1003,3 +1003,11 @@ invalid credentials, missing versions and namespace isolation. `resourceName` is
 not a deprecated MCP ID selector. Offline/disabled consumption rules remain outside
 these cases. The existing Artifact row remains Partial; standalone API totals and
 ARD strict/effective coverage (40%/70%) are unchanged.
+
+## MCP shared configuration (#16208)
+
+Existing MCP draft and release routes accept optional `serverSpecification.sharedConfig`.
+[Admin](ADMIN_API_TEST_SCENARIOS.md#mcp-shared-configuration) and
+[Console](CONSOLE_API_TEST_SCENARIOS.md#mcp-shared-configuration) test replacement,
+clearing and validation. [Client](CLIENT_API_TEST_SCENARIOS.md#mcp-shared-configuration)
+tests release and serving query. Route counts are unchanged.

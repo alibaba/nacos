@@ -1279,6 +1279,7 @@ const I18N_CONF = {
     pleaseEnterImportData: '请输入导入数据',
   },
   McpDetail: {
+    sharedConfig: '公共配置',
     basicInformation: '基本信息',
     serviceRef: '服务引用',
     version: '版本',
@@ -1365,6 +1366,10 @@ const I18N_CONF = {
     defaultCredential: '默认凭证',
   },
   NewMcpServer: {
+    sharedConfig: '公共配置',
+    sharedConfigFormat: '公共配置格式',
+    sharedConfigTip: '可选。此版本的所有工具可以共用这份配置。能读取服务详情的用户也能查看配置，请勿填写密钥。',
+    invalidSharedConfig: '请输入有效的 {{format}} 对象，键名不能重复。',
     pleaseComplete: '请先完善基础配置',
     localServerTips1: '【自动安装部署】配合',
     localServerTips2: '可以自动安装到对应环境；',

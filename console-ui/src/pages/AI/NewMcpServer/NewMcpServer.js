@@ -1,4 +1,5 @@
 import React from 'react';
+import YAML from 'js-yaml';
 import PropTypes from 'prop-types';
 import { getParams, setParams, request } from '../../../globalLib';
 import {
@@ -77,6 +78,7 @@ class NewMcpServer extends React.Component {
       namespaceSelects: [],
       useExistService: true,
       serviceList: [],
+      sharedConfig: { format: 'json', content: '' },
       serverConfig: {},
       restToMcpSwitch: true, // true表示开启HTTP转MCP服务，false表示关闭
       currentVersion: '',
@@ -219,6 +221,7 @@ class NewMcpServer extends React.Component {
         });
 
         this.setState({
+          sharedConfig: result.data.sharedConfig || { format: 'json', content: '' },
           serverConfig: result.data,
           useExistService: true, // 编辑时 默认使用已有服务，隐藏新建服务
           restToMcpSwitch: restToMcpSwitchValue,
@@ -598,12 +601,17 @@ class NewMcpServer extends React.Component {
           ? values.description
           : `${values?.serverName || 'MCP Server'} v${values?.version || '1.0.0'}`;
 
+        const sharedConfig =
+          this.state.sharedConfig.content.trim() || this.state.serverConfig.sharedConfig
+            ? this.state.sharedConfig
+            : undefined;
         let serverSpec = {
           protocol: protocol,
           frontProtocol: values?.frontProtocol,
           name: values?.serverName,
           id: mcpServerId,
           description: defaultDescription,
+          sharedConfig,
           versionDetail: {
             version: values?.version || '1.0.0',
           },
@@ -673,6 +681,7 @@ class NewMcpServer extends React.Component {
                   name: values?.serverName,
                   id: mcpServerId,
                   description: defaultDescription,
+                  sharedConfig,
                   versionDetail: {
                     version: values?.version || '1.0.0',
                   },
@@ -711,6 +720,7 @@ class NewMcpServer extends React.Component {
                 name: values?.serverName,
                 id: mcpServerId,
                 description: defaultDescription,
+                sharedConfig,
                 versionDetail: {
                   version: values?.version || '1.0.0',
                 },
@@ -771,6 +781,24 @@ class NewMcpServer extends React.Component {
       console.log('input error ' + this.state.isInputError);
       Dialog.alert(this.state.isInputError);
       return;
+    }
+
+    const { format, content } = this.state.sharedConfig;
+    if (content.trim()) {
+      try {
+        const value =
+          format === 'json'
+            ? JSON.parse(content)
+            : YAML.load(content, { schema: YAML.JSON_SCHEMA });
+        if (!value || typeof value !== 'object' || Array.isArray(value)) {
+          throw new Error();
+        }
+      } catch {
+        Dialog.alert(
+          this.props.locale.invalidSharedConfig.replace('{{format}}', format.toUpperCase())
+        );
+        return;
+      }
     }
 
     const params = await this.handleData();
@@ -1437,7 +1465,6 @@ class NewMcpServer extends React.Component {
                             : {}),
                         },
                       });
-                      console.log('state', this.state);
                     } else {
                       // stdio协议时重置HTTP转MCP服务状态并更新serverConfig
                       this.setState({
@@ -1943,6 +1970,30 @@ class NewMcpServer extends React.Component {
                   },
                 },
               })}
+            />
+          </FormItem>
+
+          <FormItem label={locale.sharedConfig}>
+            <RadioGroup
+              aria-label={locale.sharedConfigFormat}
+              value={this.state.sharedConfig.format}
+              disabled={currentVersionExist}
+              onChange={format =>
+                this.setState({ sharedConfig: { ...this.state.sharedConfig, format } })
+              }
+            >
+              <Radio value="json">JSON</Radio>
+              <Radio value="yaml">YAML</Radio>
+            </RadioGroup>
+            <p>{locale.sharedConfigTip}</p>
+            <Input.TextArea
+              aria-label={locale.sharedConfig}
+              rows={6}
+              readOnly={currentVersionExist}
+              value={this.state.sharedConfig.content}
+              onChange={content =>
+                this.setState({ sharedConfig: { ...this.state.sharedConfig, content } })
+              }
             />
           </FormItem>
 

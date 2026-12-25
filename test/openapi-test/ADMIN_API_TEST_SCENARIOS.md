@@ -277,3 +277,10 @@ Status: Covered = deployed contract verified; Partial = representative scenarios
 | A2A Admin / `A2aAdminApiOpenApiITCase` | Register and query AgentCard with Skill requirements | Covered | Standard `schemes/list`, OR alternatives, multiple schemes/scopes, independent Card requirements, absent/null/empty values; malformed or flat Skill requirements return HTTP 400. No 0.3 Skill conversion or historical rewrite. |
 
 These scenarios extend the existing A2A Admin surface; surface counts and overall classifications remain unchanged.
+
+## MCP shared configuration
+
+| Scenario | Public assertions | Test |
+| --- | --- | --- |
+| Draft create, read, replace and clear | YAML comments survive a round trip. An omitted field preserves the current value. A JSON replacement leaves tools unchanged. Blank content removes the field. | `McpAdminApiOpenApiITCase.testSharedConfigOnDraft` |
+| Invalid draft | A malformed mapping returns a controlled parameter error and leaves the target name available for creation. | Same case |

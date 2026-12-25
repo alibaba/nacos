@@ -45,6 +45,7 @@ import com.alibaba.nacos.api.ai.model.mcp.McpServerVersionDetail;
 import com.alibaba.nacos.api.ai.model.mcp.McpServerVersionSummary;
 import com.alibaba.nacos.api.ai.model.mcp.McpResourceSpecification;
 import com.alibaba.nacos.api.ai.model.mcp.McpServerBasicInfo;
+import com.alibaba.nacos.api.ai.model.mcp.McpSharedConfig;
 import com.alibaba.nacos.api.ai.model.mcp.McpServerDetailInfo;
 import com.alibaba.nacos.api.ai.model.mcp.McpServerVersionInfo;
 import com.alibaba.nacos.api.ai.model.mcp.McpToolSpecification;
@@ -964,6 +965,52 @@ class McpLifecycleOperationServiceTest {
     }
     
     @Test
+    void testSharedConfigFollowsOnlyTheSelectedServerVersion() throws Exception {
+        McpServerBasicInfo first = server(VERSION_ONE, "first");
+        McpSharedConfig config = new McpSharedConfig();
+        config.setFormat("yaml");
+        config.setContent("# routing\nroutes: [east, west]\n");
+        first.setSharedConfig(config);
+        service.createMcpServer(NAMESPACE_ID, first, null, null, null);
+        assertNull(manifest.get().getSharedConfig());
+        assertNull(service.getMcpServerIndexSource(resource.get(), VERSION_ONE).getSharedConfig());
+        assertNull(service.listMcpServerWithPage(NAMESPACE_ID, "demo",
+            Constants.MCP_LIST_SEARCH_BLUR, 1, 10).getPageItems().get(0).getSharedConfig());
+        service.updateMcpServer(NAMESPACE_ID, true, server(VERSION_ONE, "old writer"),
+            null, null, null, true);
+        service.updateMcpServer(NAMESPACE_ID, true, server(VERSION_TWO, "second"),
+            null, null, null, false);
+        assertNull(
+            service.getServingMcpServerDetail(NAMESPACE_ID, MCP_NAME, null).getSharedConfig());
+        McpServerDetailInfo detail = service.getServingMcpServerDetail(NAMESPACE_ID,
+            MCP_NAME, VERSION_ONE);
+        assertEquals(config.getContent(), detail.getSharedConfig().getContent());
+        assertNull(detail.getToolSpec());
+    }
+    
+    @Test
+    void testDraftConfigValidationPrecedesCreationAndSupportsClearing() throws Exception {
+        McpServerBasicInfo draft = server(VERSION_ONE, "draft");
+        McpSharedConfig config = new McpSharedConfig();
+        draft.setSharedConfig(config);
+        config.setFormat("json");
+        config.setContent("[");
+        assertThrows(NacosException.class,
+            () -> service.createMcpServerDraft(NAMESPACE_ID, draft, null, null, null));
+        assertNull(resource.get());
+        config.setContent("{\"routing\":{\"region\":\"east\"}}");
+        service.createMcpServerDraft(NAMESPACE_ID, draft, null, null, null);
+        McpServerVersionDetail retained = service.updateMcpServerDraft(NAMESPACE_ID,
+            server(VERSION_ONE, "changed"), null, null, null);
+        assertEquals(config.getContent(),
+            retained.getServerSpecification().getSharedConfig().getContent());
+        config.setContent("");
+        McpServerVersionDetail cleared = service.updateMcpServerDraft(NAMESPACE_ID,
+            draft, null, null, null);
+        assertNull(cleared.getServerSpecification().getSharedConfig());
+    }
+    
+    @Test
     void testStandardDraftCreateUpdateListAndLabelsUseLifecycleRows() throws Exception {
         McpToolSpecification tools = new McpToolSpecification();
         McpResourceSpecification resources = resourceSpecification();
@@ -1582,6 +1629,9 @@ class McpLifecycleOperationServiceTest {
             return null;
         }).when(versionStorageService).save(any(McpVersionStorageDescriptor.class),
             any(McpVersionStorageContents.class));
+        when(versionStorageService.loadServer(any(McpVersionStorageDescriptor.class)))
+            .thenAnswer(invocation -> contents.get(storageKey(invocation.getArgument(0)))
+                .getServerContent());
         when(versionStorageService.load(any(McpVersionStorageDescriptor.class)))
             .thenAnswer(invocation -> {
                 McpVersionStorageContents result =

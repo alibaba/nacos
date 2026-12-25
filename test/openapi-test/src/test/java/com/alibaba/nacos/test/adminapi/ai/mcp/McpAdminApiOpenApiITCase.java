@@ -49,6 +49,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 public class McpAdminApiOpenApiITCase extends AiAdminApiBaseITCase {
 
     @Test
+    public void testSharedConfigOnDraft() throws Exception {
+        assertMcpSharedConfigOnDraft(ADMIN_MCP_PATH);
+    }
+
+    @Test
     public void testCreateUpdateListGetAndDeleteMcpServer() throws Exception {
         String mcpName = randomAiName("mcp");
         String toolName = "tool_" + mcpName.replace('-', '_');

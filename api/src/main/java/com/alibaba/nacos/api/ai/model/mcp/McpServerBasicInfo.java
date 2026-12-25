@@ -73,6 +73,8 @@ public class McpServerBasicInfo {
      */
     private Map<String, Object> localServerConfig;
     
+    private McpSharedConfig sharedConfig;
+    
     private boolean enabled = true;
     
     /**
@@ -125,6 +127,24 @@ public class McpServerBasicInfo {
     
     public void setLocalServerConfig(Map<String, Object> localServerConfig) {
         this.localServerConfig = localServerConfig;
+    }
+    
+    /**
+     * Get the configuration shared by this server's tools.
+     *
+     * @return optional shared business configuration for this version
+     */
+    public McpSharedConfig getSharedConfig() {
+        return sharedConfig;
+    }
+    
+    /**
+     * Set the configuration shared by this server's tools.
+     *
+     * @param sharedConfig shared settings, or null to leave an existing version unchanged
+     */
+    public void setSharedConfig(McpSharedConfig sharedConfig) {
+        this.sharedConfig = sharedConfig;
     }
     
     public String getFrontProtocol() {

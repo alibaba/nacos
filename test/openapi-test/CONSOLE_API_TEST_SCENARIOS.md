@@ -328,3 +328,10 @@ parameter-validation error, blank-message normalization, and Beta bypass.
 Database-specific transaction fault injection, rolling-version deployments,
 independent-console deployment, and interactive UI behavior remain deployment
 validation scenarios; test definitions do not imply those environments were run.
+
+## MCP shared configuration
+
+| Scenario | Public assertions | Test |
+| --- | --- | --- |
+| Draft create, read, replace and clear | YAML comments survive a round trip. An omitted field preserves the current value. A JSON replacement leaves tools unchanged. Blank content removes the field. | `McpConsoleApiOpenApiITCase.testSharedConfigOnDraft` |
+| Invalid draft | A malformed mapping returns a controlled parameter error and leaves the target name available for creation. | Same case |
