@@ -122,14 +122,65 @@ and the absence of a Derby-to-H2 migration are in the
 | `nacos.native.plugins` | `native/target/native-plugins` | Additional plugin/driver JAR directory |
 | `nacos.native.metadata` | `native/target/native-metadata` | Additional exercised Native metadata directory |
 | `nacos.native.derby.experimental` | `false` | Explicit opt-in to the experimental Derby arguments below |
-| `nacos.native.build.heap` | `8g` | Maximum Native builder heap |
-| `nacos.native.build.parallelism` | `2` | Native compiler parallelism |
+| `nacos.native.options` | Unset | Optional additional Native Image argument file |
 
 Embedded Derby Server builds fail with an explanatory error unless
 `-Dnacos.native.derby.experimental=true` is provided. The profile does not select the Derby plugin or
 its drivers, so the build also needs them in `nacos.native.plugins`. This flag additionally requires the
 experimental toolchain described below; it does not make ordinary GraalVM support runtime class
 loading. Independent Console images do not embed the Server's database.
+
+### Additional Native Image options
+
+`nacos.native.options` optionally names one UTF-8 argument file for the Native build. Set it in the
+Maven command, for example:
+
+```sh
+mvn -B '-Pnative,release-native,!dev' -pl distribution -am clean package \
+  -Dnacos.native.config=/absolute/path/build/application.properties \
+  -Dnacos.native.options='/absolute/path/build/native-options.args'
+```
+
+Quote paths containing spaces. The file uses GraalVM's Native Image argument syntax, which follows
+the Java launcher argument-file syntax: arguments are separated by whitespace, `#` starts a comment,
+and quotes group values containing spaces. Only one file is supported; nested `@file` references and
+positional arguments are rejected. The property is build-time input only: it is not read from
+`application.properties` and the running Nacos Server never reads it.
+
+Example `native-options.args`:
+
+```
+# Diagnostic build with exact reachability metadata for compatibility CPUs.
+--exact-reachability-metadata
+-march=compatibility
+-J-Xmx10g
+--parallelism=4
+```
+
+Precedence and restrictions:
+
+- The build sets its required classpath, main class, output name and directory, metadata directories
+  and `--no-fallback` itself. Options that change or duplicate those controls are rejected explicitly:
+  classpath and module options (`-cp`, `-classpath`, `--class-path`, `-p`, `--module-path`,
+  `--module`, `-m`, `--add-modules`, `--limit-modules`), output and packaging options (`-o`,
+  `--output`, `-H:Name`, `-H:Path`, `--shared`, `--fallback`, `--no-fallback`), entry point options
+  (`--main-class`, `-H:MainClass`) and reachability metadata configuration files
+  (`-H:*ConfigurationFile*`). Add extra metadata directories through `nacos.native.metadata`.
+- The file is appended after the default build arguments. A repeated tuning option therefore takes
+  precedence, including `-J-Xmx` (default `-J-Xmx8g`) and `--parallelism` (default
+  `--parallelism=2`). Prefer the `--option=value` form for options that take values;
+  `--exclude-config` accepts its two following arguments.
+- `--exact-reachability-metadata` is accepted as a diagnostic option but logs a warning because it is
+  not intended for release builds. `-march=compatibility` is opt-in and does not change the default
+  CPU target.
+- An explicitly supplied file that is missing, unreadable, not valid UTF-8 or malformed fails the
+  build with its path in the error message. A build without `nacos.native.options` does not keep
+  arguments from an earlier build because `native/target/native/options.args` is regenerated on every
+  build.
+- The previous `nacos.native.build.heap` and `nacos.native.build.parallelism` properties have been
+  removed and now fail with a migration message instead of being ignored. Use `-J-Xmx<size>` and
+  `--parallelism=<threads>` in the file referenced by `nacos.native.options` to set the same values;
+  the defaults remain `8g` and `2`.
 
 Outputs are `native/target/native/nacos-server` (or `.exe`) and an archive under
 `distribution/target` named `nacos-server-<version>-native-<os>-<arch>`. The archive contains the
@@ -504,8 +555,8 @@ The job takes 30 to 36 minutes on a GitHub-hosted `ubuntu-latest` runner (4 CPUs
 25.2.4): 1 to 2 minutes for the JVM artifacts of the test modules, 6 to 10 minutes for the Native build, and
 22 to 23 minutes for the suites (OpenAPI 10, Java SDK 12, Maintainer SDK 1). The Native compiler is the part
 that needs memory. It was measured for the configuration of the job (quick build `-Ob`, G1, the bundled
-metadata), on the same commit, with only `nacos.native.build.heap`, `nacos.native.build.parallelism` and the
-garbage collector of the builder changed:
+metadata), on the same commit, with only the builder heap (`-J-Xmx`), parallelism (`--parallelism`)
+and the garbage collector of the builder changed:
 
 | Builder heap | Parallelism | `native-image` | Peak RSS of the builder | Used on the machine at most | Result |
 | --- | --- | --- | --- | --- | --- |
@@ -529,8 +580,8 @@ garbage collector of the builder changed:
 - Serial GC does not make the build fit a smaller machine. At 6g it saves 0.2 GiB and takes 2.5 times as
   long, and 64 % of that time is garbage collection. At 5g it still runs out of memory.
 - The default (8g, parallelism 2) is what the job uses. The 2 GB between it and the smallest heap are
-  headroom for the metadata and the dependencies to grow before the builder fails with the error above. When
-  it does, raise `nacos.native.build.heap`.
+  headroom for the metadata and the dependencies to grow before the builder fails with the error above.
+  When it does, raise the builder heap with `-J-Xmx<size>` in `nacos.native.options`.
 - The Server itself is small: it runs with `-Xmx1g`, and its resident set is about 480 MiB after the suites.
 
 ## Generate and run JVM AOT

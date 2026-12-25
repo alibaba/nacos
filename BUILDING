@@ -38,3 +38,10 @@ Build Instructions for NACOS
     #build nacos
     $ mvn -Prelease-nacos -Dmaven.test.skip=true clean install -U
     $ ./mvnw -Prelease-nacos -Dmaven.test.skip=true clean install -U
+
+(5) Build Native executable
+
+    Native builds require GraalVM 25+ with native-image and its platform C toolchain.
+    The opt-in native and release-native Maven profiles build a platform-specific executable
+    and archive. See native/README-AOT.md for build properties, additional Native Image
+    options, packaged outputs and validation details.
