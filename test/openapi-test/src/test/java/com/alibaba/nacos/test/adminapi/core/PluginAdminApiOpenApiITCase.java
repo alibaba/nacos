@@ -32,7 +32,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Scenario coverage:
  * <ul>
  *     <li>Expected capability: plugin list exposes discovered plugin inventory, pluginType filters narrow results, and
- *     plugin detail returns the same identity plus type capability and mutable-state fields.</li>
+ *     plugin detail returns the same identity plus type capability and mutable-state fields; plugin availability
+     *     returns a per-node boolean map for a discovered plugin.</li>
  *     <li>Boundary/validation: unknown pluginType filters return an empty list; status update requires
  *     {@code pluginName}; config update requires {@code config} and rejects non-configurable plugins; missing plugin
  *     detail is reported as not found.</li>
@@ -226,6 +227,25 @@ public class PluginAdminApiOpenApiITCase extends CoreAdminApiBaseITCase {
                 404, ErrorCode.RESOURCE_NOT_FOUND, "auth:missing-plugin");
     }
 
+    @Test
+    public void testPluginAvailabilityReturnsNodeMapAndNotFound() throws Exception {
+        JsonNode plugins = getJsonOk(ADMIN_CORE_PLUGIN_PATH + "/list", Query.newInstance()).get("data");
+        assertTrue(plugins.size() > 0, plugins.toString());
+        JsonNode plugin = plugins.get(0);
+        
+        JsonNode availability = getJsonOk(ADMIN_CORE_PLUGIN_PATH + "/availability",
+                Query.newInstance().addParam("pluginType", plugin.get("pluginType").asText())
+                        .addParam("pluginName", plugin.get("pluginName").asText())).get("data");
+        assertTrue(availability.isObject(), availability.toString());
+        assertTrue(availability.size() > 0, availability.toString());
+        availability.fields().forEachRemaining(entry ->
+                assertTrue(entry.getValue().isBoolean(), availability.toString()));
+        
+        assertError(getRaw(ADMIN_CORE_PLUGIN_PATH + "/availability",
+                Query.newInstance().addParam("pluginType", "auth").addParam("pluginName", "missing-plugin")),
+                404, ErrorCode.RESOURCE_NOT_FOUND, "auth:missing-plugin");
+    }
+    
     @Test
     public void testPluginMutationValidationReturnsBadRequest() throws Exception {
         assertError(putRaw(ADMIN_CORE_PLUGIN_PATH + "/status",
