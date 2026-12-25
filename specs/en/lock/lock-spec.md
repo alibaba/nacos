@@ -170,6 +170,10 @@ The public SDK boundary is:
 The SDK must not expose server internals such as CP group names, snapshot files,
 lock manager maps, or low-level request processors as stable user contracts.
 
+The Java client retains a lock notification that arrives before it starts
+waiting. If a client-side wait times out first, the next wait for the same
+registration can still receive the notification.
+
 ## 8. Extension Boundary
 
 The server has a `LockFactory` SPI keyed by `lockType`. The built-in
