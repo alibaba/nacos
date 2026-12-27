@@ -105,7 +105,14 @@ changes:
 - creation and modification timestamps.
 
 History list and detail APIs are management APIs. Page size must be bounded.
-History cleanup uses the configured retention window, default `30` days.
+History cleanup retention days are controlled by `nacos.config.retention.days`,
+default `30` days; the schedule interval is controlled by
+`nacos.config.history.clear.interval` in minutes, default `10` minutes, with
+non-positive values falling back to the default. Both the initial delay and the
+wait after each cleanup run use this interval; the interval is read only when
+the task is registered at node startup, and modifying the configuration file
+does not reschedule an existing task, so a node restart is required to take
+effect.
 
 ### Publish operation messages
 

@@ -32,13 +32,17 @@ public class HistoryConfigCleanerConfig extends AbstractDynamicConfig {
     
     private static final String HISTORY_CONFIG_CLEANER = "historyConfigCleaner";
     
+    private static final String HISTORY_CLEAR_NAME_KEY = "nacos.config.history.clear.name";
+    
+    private static final String DEFAULT_HISTORY_CONFIG_CLEANER = "nacos";
+    
     private static final String HISTORY_CLEAR_INTERVAL_KEY = "nacos.config.history.clear.interval";
     
     private static final long DEFAULT_HISTORY_CLEAR_INTERVAL_IN_MINUTE = 10L;
     
     private static final HistoryConfigCleanerConfig INSTANCE = new HistoryConfigCleanerConfig();
     
-    private String activeHistoryConfigCleaner = "nacos";
+    private String activeHistoryConfigCleaner = DEFAULT_HISTORY_CONFIG_CLEANER;
     
     private long historyConfigClearInterval = DEFAULT_HISTORY_CLEAR_INTERVAL_IN_MINUTE;
     
@@ -58,23 +62,26 @@ public class HistoryConfigCleanerConfig extends AbstractDynamicConfig {
     
     @Override
     protected void getConfigFromEnv() {
-        activeHistoryConfigCleaner =
-            EnvUtil.getProperty("nacos.config.history.clear.name", String.class, "nacos");
-        if (StringUtils.isBlank(activeHistoryConfigCleaner)) {
-            activeHistoryConfigCleaner = "nacos";
+        String cleaner = EnvUtil.getProperty(HISTORY_CLEAR_NAME_KEY, String.class,
+            DEFAULT_HISTORY_CONFIG_CLEANER);
+        if (StringUtils.isBlank(cleaner)) {
+            cleaner = DEFAULT_HISTORY_CONFIG_CLEANER;
         }
         Long interval = EnvUtil.getProperty(HISTORY_CLEAR_INTERVAL_KEY, Long.class,
             DEFAULT_HISTORY_CLEAR_INTERVAL_IN_MINUTE);
+        long resolvedInterval;
         if (interval == null) {
-            historyConfigClearInterval = DEFAULT_HISTORY_CLEAR_INTERVAL_IN_MINUTE;
+            resolvedInterval = DEFAULT_HISTORY_CLEAR_INTERVAL_IN_MINUTE;
         } else if (interval <= 0) {
             LOGGER.warn(
                 "Invalid {} value: {}, must be greater than 0, fallback to default {} minutes",
                 HISTORY_CLEAR_INTERVAL_KEY, interval, DEFAULT_HISTORY_CLEAR_INTERVAL_IN_MINUTE);
-            historyConfigClearInterval = DEFAULT_HISTORY_CLEAR_INTERVAL_IN_MINUTE;
+            resolvedInterval = DEFAULT_HISTORY_CLEAR_INTERVAL_IN_MINUTE;
         } else {
-            historyConfigClearInterval = interval;
+            resolvedInterval = interval;
         }
+        this.activeHistoryConfigCleaner = cleaner;
+        this.historyConfigClearInterval = resolvedInterval;
     }
     
     /**
