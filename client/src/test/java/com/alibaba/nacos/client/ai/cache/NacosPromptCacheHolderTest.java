@@ -63,7 +63,8 @@ class NacosPromptCacheHolderTest {
     @BeforeEach
     void setUp() {
         Properties properties = new Properties();
-        properties.put(AiConstants.AI_PROMPT_CACHE_UPDATE_INTERVAL, "100");
+        // Use a long interval so scheduled polling does not race with manual updater.run().
+        properties.put(AiConstants.AI_PROMPT_CACHE_UPDATE_INTERVAL, "60000");
         NotifyCenter.registerToPublisher(PromptChangedEvent.class, 16384);
         cacheHolder = new NacosPromptCacheHolder(aiClientProxy,
             NacosClientProperties.PROTOTYPE.derive(properties));
@@ -91,18 +92,21 @@ class NacosPromptCacheHolderTest {
     }
     
     @Test
-    void subscribePromptShouldCacheAndPublishEventWhenFound() throws Exception {
+    void subscribePromptShouldCacheButNotPublishEventWhenFound() throws Exception {
         Prompt prompt = new Prompt("p1", "1.0.0", "v1");
         prompt.setMd5("m1");
         when(aiClientProxy.queryPrompt("p1", "1.0.0", null, null)).thenReturn(prompt);
         MockPromptEventSubscriber subscriber = registerMockSubscriber();
         
-        cacheHolder.subscribePrompt("p1", "1.0.0", null);
+        Prompt result = cacheHolder.subscribePrompt("p1", "1.0.0", null);
         
+        assertNotNull(result);
         assertNotNull(getPromptCache().get("p1::version:1.0.0"));
-        assertTrue(subscriber.await(5000),
-            "Event should be received by subscriber within 5 seconds");
-        assertTrue(subscriber.invokedMark.get(), "Subscriber should have been invoked");
+        // Initial subscribe must NOT publish event; the caller (NacosAiService)
+        // is responsible for the first listener notification to avoid double-invocation.
+        assertFalse(subscriber.await(200),
+            "Initial subscribe should not publish event via NotifyCenter");
+        assertFalse(subscriber.invokedMark.get(), "Subscriber should not be invoked");
     }
     
     @Test
@@ -112,11 +116,8 @@ class NacosPromptCacheHolderTest {
         when(aiClientProxy.queryPrompt("p1", "1.0.0", null, null)).thenReturn(prompt);
         when(aiClientProxy.queryPrompt("p1", "1.0.0", null, "m1"))
             .thenThrow(new NacosException(NacosException.NOT_MODIFIED, "up to date"));
-        MockPromptEventSubscriber subscriber = registerMockSubscriber();
         cacheHolder.subscribePrompt("p1", "1.0.0", null);
-        assertTrue(subscriber.await(5000),
-            "Initial event should be received by subscriber within 5 seconds");
-        subscriber.reset();
+        MockPromptEventSubscriber subscriber = registerMockSubscriber();
         
         Runnable updater = getOnlyUpdater();
         updater.run();
@@ -124,6 +125,44 @@ class NacosPromptCacheHolderTest {
         assertEquals("v1", getPromptCache().get("p1::version:1.0.0").getTemplate());
         assertFalse(subscriber.await(200), "Not modified prompt should not publish event");
         assertFalse(subscriber.invokedMark.get(), "Subscriber should not be invoked");
+    }
+    
+    @Test
+    void secondSubscribeShouldPublishEventWhenContentChanged() throws Exception {
+        Prompt first = new Prompt("p1", "1.0.0", "v1");
+        first.setMd5("m1");
+        Prompt second = new Prompt("p1", "1.0.0", "v2");
+        second.setMd5("m2");
+        when(aiClientProxy.queryPrompt("p1", "1.0.0", null, null)).thenReturn(first, second);
+        cacheHolder.subscribePrompt("p1", "1.0.0", null);
+        MockPromptEventSubscriber subscriber = registerMockSubscriber();
+        
+        Prompt result = cacheHolder.subscribePrompt("p1", "1.0.0", null);
+        
+        assertEquals("v2", result.getTemplate());
+        assertEquals("v2", getPromptCache().get("p1::version:1.0.0").getTemplate());
+        assertTrue(subscriber.await(5000),
+            "Warm-cache re-subscribe that observes a change should notify existing listeners");
+        assertTrue(subscriber.invokedMark.get());
+    }
+    
+    @Test
+    void updaterShouldPublishEventWhenContentChanged() throws Exception {
+        Prompt first = new Prompt("p1", "1.0.0", "v1");
+        first.setMd5("m1");
+        Prompt second = new Prompt("p1", "1.0.0", "v2");
+        second.setMd5("m2");
+        when(aiClientProxy.queryPrompt("p1", "1.0.0", null, null)).thenReturn(first);
+        when(aiClientProxy.queryPrompt("p1", "1.0.0", null, "m1")).thenReturn(second);
+        cacheHolder.subscribePrompt("p1", "1.0.0", null);
+        MockPromptEventSubscriber subscriber = registerMockSubscriber();
+        
+        Runnable updater = getOnlyUpdater();
+        updater.run();
+        
+        assertEquals("v2", getPromptCache().get("p1::version:1.0.0").getTemplate());
+        assertTrue(subscriber.await(5000), "Changed prompt should publish event");
+        assertTrue(subscriber.invokedMark.get());
     }
     
     @Test

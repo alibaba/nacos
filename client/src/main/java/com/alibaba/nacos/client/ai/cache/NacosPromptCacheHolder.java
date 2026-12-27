@@ -91,16 +91,33 @@ public class NacosPromptCacheHolder implements Closeable {
                 "Required parameter `promptKey` not present");
         }
         String cacheKey = CacheKeyUtils.buildPromptKey(promptKey, version, label);
+        // First subscribe for this key: prime cache only (no NotifyCenter event).
+        // NacosAiService sync-notifies the new listener; publishing here would race and
+        // double-invoke. Later subscribe on a warm key still goes through processPrompt so
+        // existing listeners are notified of content/delete observed by the re-query.
+        boolean firstSubscribe = !updateTaskMap.containsKey(cacheKey);
         
         Prompt prompt = null;
         try {
             prompt = queryPrompt(promptKey, version, label);
-            processPrompt(promptKey, cacheKey, prompt);
+            if (firstSubscribe) {
+                if (prompt != null) {
+                    promptCache.put(cacheKey, prompt);
+                } else {
+                    promptCache.remove(cacheKey);
+                }
+            } else {
+                processPrompt(promptKey, cacheKey, prompt);
+            }
         } catch (NacosException e) {
             if (e.getErrCode() != NacosException.NOT_FOUND) {
                 throw e;
             }
-            processPrompt(promptKey, cacheKey, null);
+            if (firstSubscribe) {
+                promptCache.remove(cacheKey);
+            } else {
+                processPrompt(promptKey, cacheKey, null);
+            }
         }
         addPromptUpdateTask(promptKey, version, label);
         LOGGER.info("Subscribed prompt: {}, version: {}, label: {}", promptKey, version, label);
