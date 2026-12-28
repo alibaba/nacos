@@ -80,6 +80,13 @@ public class NacosPromptCacheHolder implements Closeable {
     /**
      * Subscribe prompt and start polling for prompt changes.
      *
+     * <p>Query first, then tie silent cache warm-up to creation of the polling task via
+     * {@code updateTaskMap.computeIfAbsent}. Only the call that creates the task primes
+     * the cache without publishing an event ({@code NacosAiService} owns the initial
+     * sync callback). Concurrent or later subscribe that finds an existing task passes
+     * the query result through {@link #processPrompt} so existing listeners still see
+     * content or deletion changes.
+     *
      * @param promptKey prompt key
      * @return current Prompt object, null if not found
      * @throws NacosException if error occurs
@@ -91,35 +98,21 @@ public class NacosPromptCacheHolder implements Closeable {
                 "Required parameter `promptKey` not present");
         }
         String cacheKey = CacheKeyUtils.buildPromptKey(promptKey, version, label);
-        // First subscribe for this key: prime cache only (no NotifyCenter event).
-        // NacosAiService sync-notifies the new listener; publishing here would race and
-        // double-invoke. Later subscribe on a warm key still goes through processPrompt so
-        // existing listeners are notified of content/delete observed by the re-query.
-        boolean firstSubscribe = !updateTaskMap.containsKey(cacheKey);
         
         Prompt prompt = null;
         try {
             prompt = queryPrompt(promptKey, version, label);
-            if (firstSubscribe) {
-                if (prompt != null) {
-                    promptCache.put(cacheKey, prompt);
-                } else {
-                    promptCache.remove(cacheKey);
-                }
-            } else {
-                processPrompt(promptKey, cacheKey, prompt);
-            }
         } catch (NacosException e) {
             if (e.getErrCode() != NacosException.NOT_FOUND) {
                 throw e;
             }
-            if (firstSubscribe) {
-                promptCache.remove(cacheKey);
-            } else {
-                processPrompt(promptKey, cacheKey, null);
-            }
+            // NOT_FOUND: keep prompt null and continue so warm-up / processPrompt can run.
         }
-        addPromptUpdateTask(promptKey, version, label);
+        boolean createdTask = addPromptUpdateTask(promptKey, version, label, prompt);
+        if (!createdTask) {
+            // Task already existed: notify existing listeners of content/delete changes.
+            processPrompt(promptKey, cacheKey, prompt);
+        }
         LOGGER.info("Subscribed prompt: {}, version: {}, label: {}", promptKey, version, label);
         return prompt;
     }
@@ -145,13 +138,28 @@ public class NacosPromptCacheHolder implements Closeable {
         this.updaterExecutor.shutdownNow();
     }
     
-    private void addPromptUpdateTask(String promptKey, String version, String label) {
+    /**
+     * Create the polling task if absent. The creating call silently primes
+     * {@code promptCache} with {@code prompt} (no NotifyCenter event).
+     *
+     * @return {@code true} if this call created the task, {@code false} if one already existed
+     */
+    private boolean addPromptUpdateTask(String promptKey, String version, String label,
+        Prompt prompt) {
         String key = CacheKeyUtils.buildPromptKey(promptKey, version, label);
+        AtomicBoolean created = new AtomicBoolean(false);
         this.updateTaskMap.computeIfAbsent(key, s -> {
+            created.set(true);
+            if (prompt != null) {
+                promptCache.put(key, prompt);
+            } else {
+                promptCache.remove(key);
+            }
             PromptUpdater task = new PromptUpdater(promptKey, version, label);
             updaterExecutor.schedule(task, updateIntervalMillis, TimeUnit.MILLISECONDS);
             return task;
         });
+        return created.get();
     }
     
     private void removePromptUpdateTask(String promptKey, String version, String label) {
