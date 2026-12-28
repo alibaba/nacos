@@ -332,6 +332,20 @@ Native build does not require the operator to trace the Server first.
   reported separately. An Oracle driver needs more: a Native build with it is not supported until
   the redistribution terms of the driver and the database versions that it supports, which are
   fewer than the Oracle 12c and later that the datasource plugin supports, are settled.
+- Responsibility. Nacos owns the Native adaptation required by its internal implementation and
+  the community-supported default combination, so users do not need to inspect or repair those
+  internal details. Upstream metadata is reused where it covers an access; where upstream does
+  not cover an access, or expects the application to provide metadata under the AOT model, Nacos
+  keeps the necessary local additions within its supported scope. Users own their configuration
+  values and custom build choices: logging configuration, plugins, datasources and
+  implementations outside the explicitly supported combination are supplied and validated by the
+  user or extension provider, while Nacos provides the necessary build interfaces and
+  documentation and makes clear which choices require a rebuild and which values can be supplied
+  at runtime. Choosing a supported configuration does not move an internal adaptation gap to the
+  user: for example, missing metadata for supported `HikariConfig` setters or for the default
+  logging implementation remains a Nacos integration issue. Replacing the default logging
+  implementation or extending logging behavior beyond the supported scope is a customization;
+  Native does not promise every JVM logging configuration method.
 - Content rules. Entries derive from tracing representative runs on the exact classpath of the
   Native build. What no trace contains comes from the reports of an exact-mode build or, for
   lookups that the tracing agent does not record (for example the accessors that protobuf looks up
@@ -353,17 +367,20 @@ Native build does not require the operator to trace the Server first.
   `META-INF/native-image` files in the jars of the Native classpath, except those that
   `native-image.args` excludes, and the files that the AOT generator writes in the same build. An
   entry that these sources provide in full is not kept, and of an entry that they provide in part
-  only the rest is kept. Only an entry without a condition counts as provided: an entry with a
-  `typeReached` condition is available once its type is reached, and the access that the bundled
-  entry serves may come before.
+  only the rest is kept. Only an entry without a condition is treated as provided without further
+  verification: an entry with a `typeReached` condition is available once its type is reached, and
+  the access that the bundled entry serves may come before. A conditional entry may replace a
+  local entry only after the verification described under upstream repairs and local removal.
 - Reachability metadata repository. The `native` profile always adds the GraalVM reachability
   metadata repository, in the release that `graalvm-reachability-metadata.version` of the root POM
   names, to the Native classpath. The `native-maven-plugin` adds it only to a classpath that it
   builds itself, so the profile runs its `add-reachability-metadata` goal and puts the output on
   the Native classpath. The output directory is deleted before the goal runs, so stale metadata
-  cannot survive a dependency or repository-version change. The files do not rely on it and do not
-  count it as a source, because it guards nearly all of its entries with a condition: a new release
-  of the repository needs no change of the files.
+  cannot survive a dependency or repository-version change. The files do not rely on it and do
+  not treat it as automatically replacing their entries, because it guards nearly all of its
+  entries with a condition: a new release of the repository needs no change of the files. An
+  equivalent upstream replacement is still subject to the verification described under upstream
+  repairs and local removal.
 - Conditions. Every entry carries a `typeReached` condition that depends on its owner. The entries
   of Nacos and of the JDK carry `com.alibaba.nacos.bootstrap.NacosBootstrap`, the Server entry
   point, which is initialized before any other Server code runs. The entries of a third-party
@@ -378,10 +395,25 @@ Native build does not require the operator to trace the Server first.
   is built, before any gRPC server starts. A condition type is accepted after a comparison with the
   order in which a run of the Server loads and initializes classes. Every entry of an owner carries
   the same condition.
+- Upstream repairs and local removal. Nacos may fix a gap locally within its supported scope
+  without waiting for upstream acceptance or a release, and may report it upstream in parallel.
+  Reports go to the project responsible for the gap: the dependency library for a general gap,
+  the project that repackages or relocates classes for a relocation gap, and the GraalVM
+  reachability metadata repository for entries suitable for shared maintenance. Metadata specific
+  to how Nacos uses a dependency does not have to be accepted upstream. A local entry is removed
+  only after confirming that upstream support is an equivalent replacement in the dependency or
+  metadata-repository version actually used by Nacos: it must cover the required classes, members
+  and resources, and its registrations must be available when the relevant accesses occur. For
+  conditional metadata, verify that the condition is reached at the right time on the actual
+  Nacos path; the same class name is not sufficient evidence by itself. Validate the affected
+  scenarios before removing local additions.
 - Maintenance. A change to the dependency set, the plugin SPI providers, reflectively serialized
-  model classes or reflective code paths requires refreshing the metadata and validating the
-  Native executable again. A refresh is a reviewed source change, and each entry goes into the
-  file of its owner.
+  model classes or reflective code paths requires checking the affected metadata in the same
+  change, refreshing it when needed, and validating the Native executable again. The change must
+  state whether an update is needed and provide the corresponding validation results for review.
+  A refresh is a reviewed source change, and each entry goes into the file of its owner. CI
+  validates the community-supported scenarios it covers; one successful CI run does not establish
+  support for every custom combination.
 - Acceptance. The metadata is accepted by running the standalone integration suites against the
   Native executable. What an executable contains is fixed when it is built (the datasource, the
   switches of the AI registries, the adaptors, the plugin jars, standalone or cluster mode), so
