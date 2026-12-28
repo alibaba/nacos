@@ -96,6 +96,8 @@ V02 的 1.0 请求示例，发送到发现基址追加的 `/search`。将 `agent
 U01–U04 使用 `ArdOpenApiContractTest`、`ArdEntryRendererTest`、`ArdIdentifierCodecTest`、`ArdRfc8785ValidatorTest` 和 `ArdTrustIdentityValidatorTest`。
 U05–U08 由 `ArdSearchServiceImplTest`、`ArdQueryMapperTest`、`ArdContextResolverTest` 与 `AiResourceSearchPathTest` 覆盖。
 U09–U10 由 `AiResourceSearchRelevanceTest`、`AiResourceSearchServiceTest` 与适配器服务测试覆盖。
+U09 另用 6 条候选、每个评分窗口 3 条，按 1、2、2、1 的页大小连续请求。验证续页重新评估
+锚点之后首个未消费项所在的完整窗口，两个窗口的候选分组分别与 Explore 一致，结果无重漏。
 
 ## 4. 独立服务 HTTP 矩阵
 
@@ -129,7 +131,16 @@ V01–V07 同样必须经实际 HTTP 验收。以下用例补足跨端点和异�
 | H01–H10 | 开启主服务与适配器鉴权，关闭在线增强。主端口 28848，适配器端口 29080。允许匿名访问时完整 21 项通过，包含 105 项资源的跨页遍历、JSONPath、旧输入转换和精确制品下载。关闭匿名访问后 6 项通过，含跨 namespace 同名资源。另用独立实例分别验证 `did:key:` 声明与 authority 冲突，后者仅在包含 Registry 的文档返回 500。两条 well-known 路径均保留一次 `/proxy`。 |
 
 远端 context 的超时和字节预算由受控加载器测试覆盖。代理检查校验公开 URL，未部署真实反向代理。
-未执行外部 Jev、双节点滚动升级或回滚。多版本同时发现及历史 MCP 消费不在本次验证范围。
+
+### 增强分页复测
+
+使用独立的本机 Nacos 和 3 个仅有 1.0.0 版本的 A2A Agent，固定查询与过滤条件。
+受控 HTTP 评分服务在第三个候选与首个候选同批时为其返回 0.9，否则返回 0.1，阈值为 0.5。
+修复前接入受控服务时，全量 Search 和 Explore 为 3 项，按 1→2、2→1、1→1→1、1→50 翻页均只得到 2 项。
+修复后，受控服务和真实 Jev 各跑一轮，四种分页均按顺序返回全部 3 项，每页均为 `applied`。
+真实 Jev 在旧包上也有未复现漏项的轮次。回归测试固定候选分组，不假设真实服务跨请求的评分恒定。
+
+未执行双节点滚动升级或回滚。多版本同时发现及历史 MCP 消费不在本次验证范围。
 
 [proposal]: ../../specs/zh-cn/ai/ard-v1-adaptation-spec.md
 [validator]: ../../ai-registry-adaptor/src/test/java/com/alibaba/nacos/airegistry/contract/ArdContractSchemas.java

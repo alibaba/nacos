@@ -868,9 +868,13 @@ public class AiResourceSearchService {
             }
             from = cursorIndex(candidates, cursor, query);
         }
-        int end = from + Math.min(relevanceFilter.maxCandidates(), candidates.size() - from);
+        // Match Explore's scoring windows even when a page ends inside a batch.
+        // The cursor controls consumption only. Changing the batch can change Jev scores.
+        int windowSize = relevanceFilter.maxCandidates();
+        int windowStart = from == candidates.size() ? from : from - from % windowSize;
+        int end = windowStart + Math.min(windowSize, candidates.size() - windowStart);
         AiResourceRelevanceFilter.Evaluation evaluation =
-            evaluateWindow(candidates, query, from, end, started);
+            evaluateWindow(candidates, query, windowStart, end, started);
         boolean bypassed = "bypassed".equals(evaluation.getStatus());
         // Fallback only consumes the base page, not the entire assessment window.
         if (bypassed) {

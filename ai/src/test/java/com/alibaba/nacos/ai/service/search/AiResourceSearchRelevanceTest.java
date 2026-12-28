@@ -197,6 +197,54 @@ class AiResourceSearchRelevanceTest {
     }
     
     @Test
+    void continuationUsesTheSameScoringWindowsAsExplore() throws Exception {
+        List<List<String>> windows = new ArrayList<>();
+        when(provider.evaluateBatch(any(), any(), any(), anyLong())).thenAnswer(invocation -> {
+            List<Map<String, String>> batch = invocation.getArgument(1);
+            List<String> ids = batch.stream().map(item -> item.get("id")).toList();
+            windows.add(ids);
+            Map<String, Double> scores = new java.util.LinkedHashMap<>();
+            for (String id : ids) {
+                // A batch-sensitive provider rejects the third candidate without the first.
+                boolean rejected = id.equals("candidate_2") && !ids.contains("candidate_0");
+                scores.put(id, rejected ? 0.1 : 0.9);
+            }
+            return scores;
+        });
+        assertEquals(6, service.aggregate(query, List.of()).getTotalMatched());
+        List<List<String>> expected = List.copyOf(windows);
+        windows.clear();
+        List<String> names = new ArrayList<>();
+        for (int limit : List.of(1, 2, 2, 1)) {
+            query.setLimit(limit);
+            Page page = service.search(query);
+            assertEquals("applied", page.getEnhancementStatus());
+            page.getItems().forEach(item -> names.add(item.getResourceName()));
+            query.setCursor(page.getNextCursor());
+            if (query.getCursor() == null) {
+                break;
+            }
+        }
+        assertNull(query.getCursor());
+        assertEquals(List.of("skill-1", "skill-2", "skill-3", "skill-4", "skill-5", "skill-6"),
+            names);
+        assertEquals(List.of(expected.get(0), expected.get(0), expected.get(1), expected.get(1)),
+            windows);
+    }
+    
+    @Test
+    void exhaustedContinuationDoesNotReassessConsumedItems() throws Exception {
+        scores(0.9);
+        query.setCursor(service.search(query).getNextCursor());
+        documents.subList(2, documents.size()).clear();
+        org.mockito.Mockito.clearInvocations(provider);
+        Page page = service.search(query);
+        assertTrue(page.getItems().isEmpty());
+        assertNull(page.getNextCursor());
+        verify(provider, never()).evaluateBatch(any(), any(), any(), anyLong());
+    }
+    
+    @Test
     void failedAssessmentReturnsBasicPageWithCorrectContinuation() throws Exception {
         when(provider.evaluateBatch(any(), any(), any(), anyLong()))
             .thenThrow(new IllegalStateException("failed"));

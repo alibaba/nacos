@@ -886,6 +886,7 @@ rows without changing the Nacos API-surface totals. Private-index coverage is tr
 | Jev protocol, invalid scores/IDs, 429, no retry | `JevRelevanceProviderTest`, deterministic local HTTP stub |
 | Concurrent batches, timeout/cancel, node saturation, all-or-nothing fallback | `AiResourceRelevanceFilterTest` |
 | Threshold, stable order and score, empty continuation, multi-window Explore fallback, currentness and version binding | `AiResourceSearchRelevanceTest` |
+| A page size change within a scoring window keeps Search aligned with Explore, including the next window | `AiResourceSearchRelevanceTest.continuationUsesTheSameScoringWindowsAsExplore` |
 | Header propagation and no JSON field leakage | `ArdSearchControllerTest` |
 
 The paid-provider success path is not a prerequisite for standalone IT. Deterministic provider

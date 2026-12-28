@@ -585,8 +585,12 @@ The prefix `nacos.ai.resource.search.relevance.` defines `provider` (jev), `endp
 Enabled configurations must have a known provider and complete credentials; invalid limits fail
 startup. Per-request concurrency cannot exceed the node limit. Settings require restart.
 
-Search evaluates one bounded window per page. Explore traverses all windows under
-one deadline and rechecks visibility and currentness before counting buckets.
+Search and Explore partition the ordered candidates into windows of `max-candidates`
+starting at the first candidate. Search evaluates only the full window containing the next
+unconsumed candidate. Earlier items in that window participate in scoring again but are
+never returned twice. With unchanged candidates, changing the page size preserves the
+scoring groups. Explore traverses all windows under one deadline and rechecks visibility
+and currentness before counting buckets.
 A shared bounded executor handles concurrent batches without automatic retries.
 If any batch times out, fails or lacks capacity, discard all scores for the request.
 Search returns a basic page. Explore counts the full eligible set. Running requests
