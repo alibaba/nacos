@@ -63,10 +63,13 @@ final class ArdTrustIdentityValidator {
         String authority;
         boolean dnsHost = true;
         try {
+            URI uri = new URI(identity);
+            if (!uri.isAbsolute()) {
+                throw invalidIdentity();
+            }
             if (lower.startsWith("https:")) {
-                authority = httpsHost(new URI(identity));
+                authority = httpsHost(uri);
             } else if (lower.startsWith("spiffe:")) {
-                URI uri = new URI(identity);
                 authority = uri.getRawAuthority();
                 if (authority == null || !SPIFFE_DOMAIN.matcher(authority).matches()
                     || uri.getRawQuery() != null || uri.getRawFragment() != null) {

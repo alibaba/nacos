@@ -204,7 +204,7 @@ class ArdSearchServiceImplTest {
             Constants.Skills.RESOURCE_TYPE_SKILL, "1.0.0")).thenReturn(onlineVersion("1.0.0"));
         
         ArdSearchResponse response = service.search(request("api",
-            Map.of("metadata.resourceType", (Object) "skill")));
+            Map.of("$.metadata.resourceType", (Object) "skill")));
         
         assertEquals(1, response.getResults().size());
         assertEquals(100, response.getResults().get(0).getScore());
@@ -273,8 +273,7 @@ class ArdSearchServiceImplTest {
             Constants.Skills.RESOURCE_TYPE_SKILL, "1.0.0")).thenReturn(onlineVersion("1.0.0"));
         
         ArdSearchResponse response = service.search(request("api",
-            Map.of("metadata.inputTypes", (Object) List.of("json"),
-                "metadata.riskLevel", (Object) "low")));
+            Map.of("$.metadata.riskLevel", (Object) "low", "$.tags[*]", "api")));
         
         assertEquals(1, response.getResults().size());
     }
@@ -294,7 +293,7 @@ class ArdSearchServiceImplTest {
         
         ArdSearchResponse response = service.search(requestWithFilters("api",
             List.of(filter("metadata.resourceType", List.of("skill")),
-                filter("metadata.inputTypes", "json"), filter("version", "1.0.0"),
+                filter("metadata.riskLevel", "low"), filter("version", "1.0.0"),
                 filter("displayName", "api"))));
         
         assertEquals(1, response.getResults().size());
@@ -399,7 +398,7 @@ class ArdSearchServiceImplTest {
         when(repository.findEntriesByIds(anyCollection())).thenReturn(List.of(pureA2a, custom));
         
         ArdSearchResponse defaultResponse = service.search(request("agent",
-            Map.of("metadata.resourceType", (Object) "agent")));
+            Map.of("$.metadata.resourceType", (Object) "agent")));
         ArdSearchResponse a2aResponse = service.search(request("agent",
             Map.of("type", (Object) ArdProtocolConstants.MEDIA_TYPE_A2A_AGENT_CARD)));
         
@@ -519,12 +518,10 @@ class ArdSearchServiceImplTest {
     }
     
     @Test
-    void searchShouldRejectUnavailableTrustDimension() throws Exception {
-        ArdSearchServiceImpl service = service();
-        ArdSearchRequest request = request("api",
-            Map.of("trustManifest.attestations.type", (Object) List.of("SOC2-Type2")));
-        assertThrows(NacosException.class, () -> service.search(request));
-        verifyNoInteractions(repository, resourceManager, mcpServerOperationService);
+    void searchShouldReturnNoMatchesForAbsentTrust() throws Exception {
+        var request =
+            request("api", Map.of("$.trustManifests[*].contributor", "did:web:example.org"));
+        assertTrue(service().search(request).getResults().isEmpty());
     }
     
     @Test
@@ -542,7 +539,7 @@ class ArdSearchServiceImplTest {
     void searchShouldRejectMalformedFilterKey() {
         ArdSearchServiceImpl service = service();
         ArdSearchRequest request = request("api",
-            Map.of("metadata..unknown", (Object) List.of("x")));
+            Map.of("$.metadata..unknown", (Object) List.of("x")));
         
         assertThrows(NacosException.class, () -> service.search(request));
     }
@@ -764,14 +761,10 @@ class ArdSearchServiceImplTest {
     
     @Test
     void hostCatalogShouldExposeOnlyRegistryEntry() {
-        ArdSearchServiceImpl service = service();
-        
-        ArdCatalog catalog = service.hostCatalog();
-        
-        assertEquals("1.0", catalog.getSpecVersion());
-        assertEquals("Nacos AI Registry", catalog.getHost().getDisplayName());
+        var catalog = service().hostManifest();
+        assertEquals("0.9", catalog.getSpecVersion());
         assertEquals(1, catalog.getEntries().size());
-        assertEquals("urn:air:nacos:registry:nacos",
+        assertEquals("urn:nacos:ard:n1_bmFjb3M:registry",
             catalog.getEntries().get(0).getIdentifier());
         assertEquals("application/ai-registry+json", catalog.getEntries().get(0).getType());
         assertEquals("/v3/ai/ard", catalog.getEntries().get(0).getUrl());
@@ -779,17 +772,15 @@ class ArdSearchServiceImplTest {
     }
     
     @Test
-    void hostManifestShouldKeepLegacyProjectionAndRequestOriginIsolated() throws Exception {
+    void hostManifestShouldUseConfiguredBaseAndCurrentSchema() throws Exception {
         System.setProperty(CATALOG_BASE_URL_KEY, "https://nacos.example.com/proxy/");
         ArdSearchServiceImpl service = service();
-        JsonNode before =
-            JacksonUtils.toObj(JacksonUtils.toJson(service.hostCatalog()), JsonNode.class);
         JsonNode manifest =
             JacksonUtils.toObj(JacksonUtils.toJson(service.hostManifest()), JsonNode.class);
         var contracts = new com.alibaba.nacos.airegistry.contract.ArdContractSchemas();
         var errors = contracts.validateEntry("ArdManifest", manifest);
         assertTrue(errors.isEmpty(), errors.toString());
-        assertEquals(1, manifest.size());
+        assertEquals("0.9", manifest.path("specVersion").asText());
         assertEquals(1, manifest.path("entries").size());
         JsonNode entry = manifest.path("entries").get(0);
         assertEquals(ArdProtocolConstants.BASE_CONTEXT, entry.path("@context").asText());
@@ -800,10 +791,6 @@ class ArdSearchServiceImplTest {
         assertTrue(entry.path("tags").isArray());
         assertTrue(entry.path("capabilities").isArray());
         assertTrue(entry.path("version").isMissingNode());
-        assertEquals(before,
-            JacksonUtils.toObj(JacksonUtils.toJson(service.hostCatalog()), JsonNode.class));
-        assertTrue(contracts.validateLegacyCatalog(before).isEmpty());
-        assertTrue(before.path("entries").get(0).path("@context").isMissingNode());
         verifyNoInteractions(repository, resourceManager, mcpServerOperationService);
     }
     
@@ -842,7 +829,7 @@ class ArdSearchServiceImplTest {
         System.setProperty(ArdProtocolConstants.KEY_CATALOG_HOST_IDENTIFIER,
             "did:web:nacos.example.com");
         
-        ArdCatalog catalog = service().hostCatalog();
+        ArdCatalog catalog = service().catalog("public");
         
         assertEquals("did:web:nacos.example.com", catalog.getHost().getIdentifier());
         assertEquals("urn:air:n1-ZGlkOndlYjpuYWNvcy5leGFtcGxlLmNvbQ:registry:nacos",
@@ -857,7 +844,6 @@ class ArdSearchServiceImplTest {
         System.setProperty(CATALOG_TRUST_IDENTITY_TYPE_KEY, "enterprise-custom");
         ArdSearchServiceImpl service = service();
         assertThrows(IllegalStateException.class, service::hostManifest);
-        assertThrows(IllegalStateException.class, service::hostCatalog);
         assertThrows(IllegalStateException.class, () -> service.catalog("public"));
         Map<String, Object> noMatch = Map.of("type", "application/unknown");
         assertTrue(service.search(request("anything", noMatch)).getResults().isEmpty());
@@ -927,35 +913,20 @@ class ArdSearchServiceImplTest {
     }
     
     @Test
-    void unsupportedResourceIdentityDimensionsShouldFailBeforeShortCircuit() {
-        ArdSearchServiceImpl service = service();
+    void unboundPublisherIsEmptyAndInvalidLegacyInputsAreRejected() throws Exception {
+        var service = serviceWithAllResourcesCurrent();
+        when(repository.searchChunks(eq("public"), eq("api"), anyList(), eq(10001)))
+            .thenReturn(List.of(hit(100L, 1)));
+        when(repository.findEntriesByIds(anyCollection())).thenReturn(List.of(entry()));
         for (String field : List.of("publisher", "publisherId", "trustManifest.identity",
-            "trustManifest.attestations.type")) {
-            Map<String, Object> filter = Map.of("type", "application/unknown", field, List.of());
-            assertThrows(NacosException.class, () -> service.search(request("resource", filter)));
-            assertThrows(NacosException.class, () -> service.explore(exploreRequest("public",
-                filter, List.of(facet("type", 10, 1)))));
-            assertThrows(NacosException.class, () -> service.explore(exploreRequest("public",
-                Map.of("type", "application/unknown"), List.of(facet(field, 10, 1)))));
-            assertThrows(NacosException.class, () -> service.list("public",
-                "type = 'application/unknown' AND " + field + " = 'example.com'", null, 10, null));
-            ArdSearchRequest legacy = request("resource", Map.of());
-            ArdSearchFilter oldFilter = new ArdSearchFilter();
-            oldFilter.setFieldPath(field);
-            oldFilter.setValue("example.com");
-            legacy.getQuery().setFilters(List.of(oldFilter));
-            assertThrows(NacosException.class, () -> service.search(legacy));
+            "$.publisher.identifier", "metadata.resourceType", "$.tags")) {
+            assertTrue(service.search(request("api", Map.of(field, "api"))).getResults().isEmpty());
         }
-        for (String field : List.of("p", "t.identity",
-            "https://agenticresourcediscovery.org/ns#publisher")) {
-            ArdSearchRequest request = request("resource", Map.of());
-            request.getQuery().setContext(Map.of("p",
-                "https://agenticresourcediscovery.org/ns#publisher", "t",
-                "https://agenticresourcediscovery.org/ns#trustManifest"));
-            request.getQuery().setFilter(Map.of(field, "example.com"));
-            assertThrows(NacosException.class, () -> service.search(request));
+        for (String field : List.of("publisherId", "trustManifest.identity",
+            "metadata.artifactKinds")) {
+            assertThrows(NacosException.class, () -> service.search(requestWithFilters("api",
+                List.of(filter(field, "example.com")))));
         }
-        verifyNoInteractions(repository, vectorIndex, embeddingService, resourceManager);
     }
     
     @Test
@@ -979,16 +950,17 @@ class ArdSearchServiceImplTest {
     }
     
     @Test
-    void unknownRegistryTrustShouldPreserveOnlyCurrentManifestHint() throws Exception {
+    void unknownRegistryTrustShouldPreserveContributorWithoutHint() throws Exception {
         System.setProperty(REGISTRY_PUBLISHER_KEY, "example.com");
         System.setProperty(CATALOG_TRUST_IDENTITY_KEY, "did:example:opaque-subject");
         System.setProperty(CATALOG_TRUST_IDENTITY_TYPE_KEY, "enterprise-custom");
         ArdSearchServiceImpl service = service();
         var current = service.hostManifest().getEntries().get(0);
-        assertEquals("enterprise-custom", current.getTrustManifest().get("identityType"));
-        assertEquals("did:example:opaque-subject", current.getTrustManifest().get("identity"));
+        assertNull(current.getTrustManifest());
+        assertEquals(List.of(Map.of("contributor", "did:example:opaque-subject")),
+            current.getTrustManifests());
         assertEquals("urn:air:example.com:registry:nacos", current.getIdentifier());
-        var legacy = service.hostCatalog();
+        var legacy = service.catalog("public");
         assertNull(legacy.getHost().getTrustManifest().get("identityType"));
         assertEquals("did:example:opaque-subject",
             legacy.getHost().getTrustManifest().get("identity"));
@@ -1017,11 +989,11 @@ class ArdSearchServiceImplTest {
     }
     
     @Test
-    void catalogShouldIncludeRegistryTrustIdentity() {
+    void catalogShouldIncludeRegistryTrustIdentity() throws Exception {
         System.setProperty(REGISTRY_PUBLISHER_KEY, "example.com");
         System.setProperty(CATALOG_TRUST_IDENTITY_KEY, "spiffe://example.com/nacos/ard");
         System.setProperty(CATALOG_TRUST_IDENTITY_TYPE_KEY, "spiffe");
-        ArdCatalog catalog = service().hostCatalog();
+        ArdCatalog catalog = service().catalog("public");
         assertEquals("spiffe://example.com/nacos/ard",
             catalog.getHost().getTrustManifest().get("identity"));
         assertEquals("spiffe", catalog.getHost().getTrustManifest().get("identityType"));
@@ -1110,6 +1082,10 @@ class ArdSearchServiceImplTest {
         request.getQuery()
             .setFilter(new LinkedHashMap<>(Map.of("tags", List.of("a"), "t", List.of("b"))));
         assertEquals(List.of("ab"), resultNames(service.search(request)));
+        request.getQuery().setFilter(Map.of("$.tags", "a"));
+        assertTrue(service.search(request).getResults().isEmpty());
+        request.getQuery().setFilter(Map.of("$.tags[*]", "a", "$['t'].*", "b"));
+        assertEquals(List.of("ab"), resultNames(service.search(request)));
     }
     
     @Test
@@ -1120,11 +1096,11 @@ class ArdSearchServiceImplTest {
         when(repository.findEntriesByIds(anyCollection())).thenReturn(List.of(entry()));
         ArdSearchRequest plain =
             request("api", Map.of("type", ArdProtocolConstants.MEDIA_TYPE_SKILL_PACKAGE,
-                "metadata.resourceType", "skill"));
+                "$.metadata.resourceType", "skill"));
         var before = service.search(plain);
         ArdSearchRequest alias =
             request("api", Map.of("a:mediaType", ArdProtocolConstants.MEDIA_TYPE_SKILL_PACKAGE,
-                "m.resourceType", "skill"));
+                "$.m.resourceType", "skill"));
         alias.getQuery()
             .setContext(JacksonUtils.toObj("{\"a\":\"https://agenticresourcediscovery.org/ns#\","
                 + "\"m\":\"a:metadata\"}", JsonNode.class));
@@ -1152,13 +1128,18 @@ class ArdSearchServiceImplTest {
             .toObj("{\"t\":\"https://agenticresourcediscovery.org/ns#tags\"}", JsonNode.class));
         request.getQuery().setFilter(Map.of("t", "api"));
         assertEquals(List.of("two", "three"), resultNames(service.search(request)));
+        request.getQuery().setFilter(Map.of("$.tags[*]", "api"));
+        assertThrows(NacosException.class, () -> service.search(request));
+        request.getQuery().setFilter(Map.of("t", "api"));
+        entries.get(0).setResourceVersion("1.0.0+b");
+        assertThrows(NacosException.class, () -> service.search(request));
         entries.remove(0);
         assertThrows(NacosException.class, () -> service.search(request));
         request.setPageToken(null);
         assertEquals(List.of("two", "three"), resultNames(service.search(request)));
         request.setPageToken("invalid");
         request.getQuery().setFilter(Map.of("type", "application/unknown+json"));
-        assertTrue(service.search(request).getResults().isEmpty());
+        assertThrows(NacosException.class, () -> service.search(request));
     }
     
     @Test
@@ -1209,6 +1190,12 @@ class ArdSearchServiceImplTest {
             request.getQuery().setFilter(Map.of("t", List.of("absent", "api")));
             assertThrows(NacosException.class, () -> service.search(request));
             request.getQuery().setFilter(Map.of("t", List.of("api", "absent")));
+            var explore = exploreRequest("public", Map.of(), List.of(facet("tags", 10, 1)));
+            explore.getQuery().setText("api");
+            assertEquals(3,
+                service.explore(explore).getFacets().get("tags").getBuckets().get(0).getCount());
+            org.mockito.Mockito.verify(provider, org.mockito.Mockito.times(3))
+                .evaluateBatch(any(), any(), any(), anyLong());
             filter.close();
             // Changing provider configuration invalidates the old fingerprint.
             System.setProperty("nacos.ai.resource.search.relevance.model", "new-model");
@@ -1250,6 +1237,7 @@ class ArdSearchServiceImplTest {
         ArdExploreRequest request = exploreRequest("public",
             Map.of("kind", ArdProtocolConstants.MEDIA_TYPE_SKILL_PACKAGE),
             List.of(facet("tags", 1, 1), facet("t", 2, 1), facet("kind", 20, 1),
+                facet("type", 20, 1),
                 facet("__ard_type_resource", 3, 1)));
         request.getQuery().setContext(Map.of("t", "https://agenticresourcediscovery.org/ns#tags",
             "kind", "https://agenticresourcediscovery.org/ns#mediaType",
@@ -1322,7 +1310,48 @@ class ArdSearchServiceImplTest {
             service.list("public", "type = '" + ArdProtocolConstants.MEDIA_TYPE_SKILL_PACKAGE + "'",
                 "displayName asc", size, null);
         assertEquals(expectedList, listed.getItems().size());
+        assertEquals(105, listed.getTotal());
         assertNotNull(listed.getPageToken());
+    }
+    
+    @Test
+    void filtersAndBucketsReadOnlyThePublishedVersionAndPublicFields() throws Exception {
+        var service = serviceWithAllResourcesCurrent();
+        var agent = agentEntry(101L, "current", Map.of("artifactKinds", List.of("nacos-agent"),
+            "primaryArtifactKind", "nacos-agent", "projectionVersion", 1,
+            "versionCatalog", List.of(Map.of("version", "2.0.0", "type", "a2a-agent-card"))));
+        agent.setTags(JacksonUtils.toJson(List.of("tag", "tag")));
+        when(repository.searchChunks(eq("public"), eq("api"), anyList(), eq(10001)))
+            .thenReturn(List.of(hit(101L, 1)));
+        when(repository.findEntriesByIds(anyCollection())).thenReturn(List.of(agent));
+        var result = service.search(request("api", Map.of("version", "1.0.0"))).getResults().get(0);
+        assertEquals("1.0.0", result.getVersion());
+        assertEquals("sha256:current", result.getMetadata().get("contentDigest"));
+        for (String key : List.of("primaryArtifactKind", "artifactKinds", "projectionVersion",
+            "versionCatalog")) {
+            assertNull(result.getMetadata().get(key));
+        }
+        for (var condition : List.of(Map.of("version", "2.0.0"), Map.of("$.version", "1.0"),
+            Map.of("type", ArdProtocolConstants.MEDIA_TYPE_A2A_AGENT_CARD),
+            Map.of("type", ArdProtocolConstants.MEDIA_TYPE_A2A_AGENT_CARD, "$.url",
+                "https://example.com/x"),
+            Map.of("$.metadata.primaryArtifactKind", "nacos-agent"),
+            Map.of("$.metadata.versionCatalog[*].version", "2.0.0"),
+            Map.of("resourceName", "current"))) {
+            assertTrue(service.search(request("api", new LinkedHashMap<>(condition))).getResults()
+                .isEmpty());
+        }
+        var explore = exploreRequest("public", Map.of(), List.of(facet("$.tags[*]", 10, 1),
+            facet("version", 10, 1), facet("$.metadata.primaryArtifactKind", 10, 1)));
+        explore.getQuery().setText("api");
+        var facets = service.explore(explore).getFacets();
+        assertEquals(1, facets.get("$.tags[*]").getBuckets().get(0).getCount());
+        assertEquals("1.0.0", facets.get("version").getBuckets().get(0).getValue());
+        assertTrue(facets.get("$.metadata.primaryArtifactKind").getBuckets().isEmpty());
+        agent.setResourceVersion("1.0.0+a");
+        assertTrue(
+            service.search(request("api", Map.of("version", "1.0.0+b"))).getResults().isEmpty());
+        verifyNoInteractions(resourceManager, mcpServerOperationService);
     }
     
     private List<String> resultNames(ArdSearchResponse response) {

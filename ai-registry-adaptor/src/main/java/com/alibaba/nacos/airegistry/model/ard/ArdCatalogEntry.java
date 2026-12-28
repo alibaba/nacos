@@ -31,6 +31,14 @@ import java.util.Map;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class ArdCatalogEntry {
     
+    private Object data;
+    
+    private List<Map<String, Object>> trustManifests;
+    
+    private Map<String, Object> publisher;
+    
+    private String digest;
+    
     private String identifier;
     
     private String displayName;
@@ -149,5 +157,37 @@ public class ArdCatalogEntry {
     
     public void setTrustManifest(Map<String, Object> trustManifest) {
         this.trustManifest = trustManifest;
+    }
+    
+    public Object getData() {
+        return data;
+    }
+    
+    public void setData(Object data) {
+        this.data = data;
+    }
+    
+    public List<Map<String, Object>> getTrustManifests() {
+        return trustManifests;
+    }
+    
+    public void setTrustManifests(List<Map<String, Object>> trustManifests) {
+        this.trustManifests = trustManifests;
+    }
+    
+    public Map<String, Object> getPublisher() {
+        return publisher;
+    }
+    
+    public void setPublisher(Map<String, Object> publisher) {
+        this.publisher = publisher;
+    }
+    
+    public String getDigest() {
+        return digest;
+    }
+    
+    public void setDigest(String digest) {
+        this.digest = digest;
     }
 }

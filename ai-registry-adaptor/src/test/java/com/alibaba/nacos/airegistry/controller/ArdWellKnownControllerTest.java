@@ -16,7 +16,6 @@
 
 package com.alibaba.nacos.airegistry.controller;
 
-import com.alibaba.nacos.airegistry.model.ard.ArdCatalog;
 import com.alibaba.nacos.airegistry.model.ard.ArdManifest;
 import com.alibaba.nacos.airegistry.service.ard.ArdSearchService;
 import com.alibaba.nacos.api.common.ApiType;
@@ -53,15 +52,15 @@ class ArdWellKnownControllerTest {
     void manifestShouldReturnHostManifest() {
         ArdManifest manifest = new ArdManifest();
         when(ardSearchService.hostManifest()).thenReturn(manifest);
-        assertSame(manifest, controller().manifest());
+        assertSame(manifest, controller().manifest().getBody());
     }
     
     @Test
     void catalogShouldReturnHostCatalog() throws NacosException {
-        ArdCatalog catalog = new ArdCatalog();
-        when(ardSearchService.hostCatalog()).thenReturn(catalog);
+        ArdManifest catalog = new ArdManifest();
+        when(ardSearchService.hostManifest()).thenReturn(catalog);
         
-        assertSame(catalog, controller().catalog());
+        assertSame(catalog, controller().catalog().getBody());
     }
     
     @Test

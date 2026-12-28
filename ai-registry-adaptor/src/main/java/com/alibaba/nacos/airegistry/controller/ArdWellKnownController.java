@@ -19,17 +19,16 @@ package com.alibaba.nacos.airegistry.controller;
 import com.alibaba.nacos.airegistry.annotation.ArdApi;
 import com.alibaba.nacos.airegistry.config.ConditionalOnArdEnabled;
 import com.alibaba.nacos.airegistry.constant.ArdProtocolConstants;
-import com.alibaba.nacos.airegistry.model.ard.ArdCatalog;
 import com.alibaba.nacos.airegistry.model.ard.ArdManifest;
 import com.alibaba.nacos.airegistry.service.ard.ArdSearchService;
 import com.alibaba.nacos.api.annotation.Since;
 import com.alibaba.nacos.api.common.ApiType;
-import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.auth.annotation.Secured;
 import com.alibaba.nacos.core.paramcheck.ExtractorManager;
 import com.alibaba.nacos.plugin.auth.constant.ActionTypes;
 import com.alibaba.nacos.plugin.auth.constant.SignType;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -60,21 +59,23 @@ public class ArdWellKnownController {
      * @return registry discovery manifest
      */
     @Since("3.3.0")
-    @GetMapping(value = "/ard.json", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(value = "/ard.json",
+        produces = {ArdProtocolConstants.MEDIA_TYPE_AI_CATALOG, MediaType.APPLICATION_JSON_VALUE})
     @Secured(action = ActionTypes.READ, signType = SignType.AI, apiType = ApiType.OPEN_API,
         tags = {ALLOW_ANONYMOUS})
-    public ArdManifest manifest() {
-        return ardSearchService.hostManifest();
+    public ResponseEntity<ArdManifest> manifest() {
+        return ResponseEntity.ok().varyBy("Accept").body(ardSearchService.hostManifest());
     }
     
     /**
      * Return the standard ARD catalog discovery document.
      */
     @Since("3.3.0")
-    @GetMapping(value = "/ai-catalog.json", produces = MediaType.APPLICATION_JSON_VALUE)
+    @GetMapping(value = "/ai-catalog.json",
+        produces = {ArdProtocolConstants.MEDIA_TYPE_AI_CATALOG, MediaType.APPLICATION_JSON_VALUE})
     @Secured(action = ActionTypes.READ, signType = SignType.AI, apiType = ApiType.OPEN_API,
         tags = {ALLOW_ANONYMOUS})
-    public ArdCatalog catalog() throws NacosException {
-        return ardSearchService.hostCatalog();
+    public ResponseEntity<ArdManifest> catalog() {
+        return manifest();
     }
 }

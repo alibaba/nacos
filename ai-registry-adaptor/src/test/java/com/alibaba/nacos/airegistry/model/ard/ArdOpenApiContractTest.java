@@ -64,7 +64,7 @@ class ArdOpenApiContractTest {
     void shouldValidateCompleteEntriesAndEmptyManifests() {
         ObjectNode entry = completeEntry();
         assertTrue(CONTRACTS.validateEntry("ArdEntry", entry).isEmpty());
-        for (String field : List.of("identifier", "displayName", "type", "url")) {
+        for (String field : List.of("identifier", "type", "url")) {
             ObjectNode invalid = entry.deepCopy();
             invalid.remove(field);
             assertFalse(CONTRACTS.validateEntry("ArdEntry", invalid).isEmpty(), field);
@@ -104,45 +104,67 @@ class ArdOpenApiContractTest {
     }
     
     @Test
-    void shouldValidatePartialResultsAndSharedResponseIntersection() {
+    void shouldIsolateRevisionsAndRequireCompleteResults() {
         ObjectNode item = completeEntry();
-        ObjectNode response = MAPPER.createObjectNode();
-        response.putArray("items").add(item);
-        assertValidBoth("ListResponse", response);
-        item.remove(List.of("displayName", "type", "url"));
-        assertTrue(CONTRACTS.validateResponse(ArdContractSchemas.CURRENT, "ListResponse", response)
-            .isEmpty());
-        assertFalse(CONTRACTS.validateResponse(ArdContractSchemas.LEGACY, "ListResponse", response)
-            .isEmpty());
-        item.remove("identifier");
-        assertFalse(CONTRACTS.validateResponse(ArdContractSchemas.CURRENT, "ListResponse", response)
-            .isEmpty());
-        
-        item = completeEntry().put("score", 80).put("source",
-            "https://registry.example.com/v3/ai/ard");
-        response = MAPPER.createObjectNode();
-        response.putArray("results").add(item);
-        assertValidBoth("SearchResponse", response);
-        item.remove(List.of("displayName", "type", "url"));
-        assertTrue(CONTRACTS
-            .validateResponse(ArdContractSchemas.CURRENT, "SearchResponse", response).isEmpty());
-        assertFalse(CONTRACTS
-            .validateResponse(ArdContractSchemas.LEGACY, "SearchResponse", response).isEmpty());
-        for (String field : List.of("identifier", "score", "source")) {
-            ObjectNode invalid = item.deepCopy();
-            invalid.remove(field);
-            assertFalse(CONTRACTS.schema(ArdContractSchemas.CURRENT, "ard.openapi.yaml",
-                "/components/schemas/SearchResultItem").validate(invalid).isEmpty(), field);
+        item.remove("displayName");
+        for (String revision : List.of(ArdContractSchemas.V0_91, ArdContractSchemas.CURRENT,
+            ArdContractSchemas.V0_91)) {
+            assertEquals(revision.equals(ArdContractSchemas.CURRENT),
+                CONTRACTS.schema(revision, "ard-entry.schema.json", "/$defs/ArdEntry")
+                    .validate(item).isEmpty());
         }
-        for (double score : new double[] {-1, 101, 1.5}) {
-            item.put("score", score);
+        for (String response : List.of("SearchResponse", "ListResponse")) {
+            ObjectNode body = MAPPER.createObjectNode();
+            boolean search = response.equals("SearchResponse");
+            ObjectNode entry = completeEntry();
+            body.putArray(search ? "results" : "items").add(entry);
+            if (search) {
+                entry.put("score", 80).put("source", "https://registry.example.com");
+            }
+            assertValidBoth(response, body);
+            entry.remove("displayName");
+            assertTrue(
+                CONTRACTS.validateResponse(ArdContractSchemas.CURRENT, response, body).isEmpty());
+            for (String field : search ? List.of("identifier", "type", "source", "score", "url")
+                : List.of("identifier", "type", "url")) {
+                var value = entry.remove(field);
+                assertFalse(CONTRACTS.validateResponse(ArdContractSchemas.CURRENT, response, body)
+                    .isEmpty(), field);
+                entry.set(field, value);
+            }
+            entry.put("data", "inline");
             assertFalse(
-                CONTRACTS.validateResponse(ArdContractSchemas.CURRENT, "SearchResponse", response)
+                CONTRACTS.validateResponse(ArdContractSchemas.CURRENT, response, body).isEmpty());
+            entry.remove("url");
+            assertTrue(
+                CONTRACTS.validateResponse(ArdContractSchemas.CURRENT, response, body).isEmpty());
+            if (search) {
+                for (int score : new int[] {0, 50, 100}) {
+                    entry.put("score", score);
+                    assertTrue(CONTRACTS
+                        .validateResponse(ArdContractSchemas.CURRENT, response, body).isEmpty());
+                }
+                for (double score : new double[] {-1, 101, 1.5}) {
+                    entry.put("score", score);
+                    assertFalse(CONTRACTS
+                        .validateResponse(ArdContractSchemas.CURRENT, response, body).isEmpty());
+                }
+                entry.put("score", 80).put("source", "/relative");
+                assertFalse(CONTRACTS.validateResponse(ArdContractSchemas.CURRENT, response, body)
                     .isEmpty());
+            }
         }
-        item.put("score", 80).put("source", "/relative");
-        assertFalse(CONTRACTS
-            .validateResponse(ArdContractSchemas.CURRENT, "SearchResponse", response).isEmpty());
+    }
+    
+    @Test
+    void shouldRequireAttributedManifests() {
+        ObjectNode entry = completeEntry();
+        ObjectNode manifest = entry.putArray("trustManifests").addObject();
+        assertFalse(CONTRACTS.validateEntry("ArdEntry", entry).isEmpty());
+        manifest.put("contributor", "did:web:example.com");
+        assertTrue(CONTRACTS.validateEntry("ArdEntry", entry).isEmpty());
+        manifest.put("identityType", "did");
+        assertFalse(CONTRACTS.validateEntry("ArdEntry", entry).isEmpty());
     }
     
     @Test
@@ -151,8 +173,9 @@ class ArdOpenApiContractTest {
         entry.putObject("@context").put("custom", "https://example.com/custom#");
         entry.put("custom:field", "value");
         entry.putObject("trustManifest").put("customProof", "framework-owned");
-        assertTrue(CONTRACTS.validateEntry("ArdEntry", entry).isEmpty(),
-            "Unmodified upstream property is uppercase");
+        assertTrue(
+            CONTRACTS.schema(ArdContractSchemas.V0_91, "ard-entry.schema.json", "/$defs/ArdEntry")
+                .validate(entry).isEmpty());
         assertFalse(CONTRACTS.validateLowercaseTrust(entry).isEmpty());
         ((ObjectNode) entry.get("trustManifest")).put("identity", "https://example.com/workload");
         assertTrue(CONTRACTS.validateLowercaseTrust(entry).isEmpty());

@@ -52,13 +52,14 @@ class AiResourceSearchRelevanceTest {
     private AiResourceRelevanceProvider provider;
     private AiResourceSearchTypeHandlerRegistry registry;
     private Query query;
+    private List<AiResourceSearchDocument> documents;
     
     @BeforeEach
     void setup() throws Exception {
         registry = mock(AiResourceSearchTypeHandlerRegistry.class);
         when(registry.isCurrent(any())).thenReturn(true);
         AiResourceSearchRepository repository = mock(AiResourceSearchRepository.class);
-        List<AiResourceSearchDocument> documents = new ArrayList<>();
+        documents = new ArrayList<>();
         List<AiResourceSearchHit> hits = new ArrayList<>();
         for (long id = 1; id <= 6; id++) {
             AiResourceSearchDocument document = new AiResourceSearchDocument();
@@ -113,6 +114,45 @@ class AiResourceSearchRelevanceTest {
     }
     
     @Test
+    void aggregateShouldEvaluateAllWindows() throws Exception {
+        scores(0.1);
+        var result = service.aggregate(query, List.of());
+        assertEquals(0, result.getTotalMatched());
+        assertEquals("applied", result.getEnhancementStatus());
+    }
+    
+    @Test
+    void aggregateKeepsThresholdEquality() throws Exception {
+        scores(0.5);
+        assertEquals(6, service.aggregate(query, List.of()).getTotalMatched());
+    }
+    
+    @Test
+    void aggregateDiscardsScoresOnSecondWindowFailure() throws Exception {
+        when(provider.evaluateBatch(any(), any(), any(), anyLong())).thenReturn(
+            Map.of("candidate_0", 0.1, "candidate_1", 0.1, "candidate_2", 0.1))
+            .thenThrow(new IllegalStateException("second window unavailable"));
+        var fallback = service.aggregate(query, List.of());
+        assertEquals("bypassed", fallback.getEnhancementStatus());
+        assertEquals(6, fallback.getTotalMatched());
+    }
+    
+    @Test
+    void aggregateShouldRecheckEarlierWindowsAfterLastEvaluation() throws Exception {
+        AtomicBoolean revoked = new AtomicBoolean();
+        when(registry.isCurrent(any())).thenAnswer(invocation -> !revoked.get());
+        when(provider.evaluateBatch(any(), any(), any(), anyLong())).thenAnswer(invocation -> {
+            List<Map<String, String>> batch = invocation.getArgument(1);
+            Map<String, Double> scores = new java.util.LinkedHashMap<>();
+            batch.forEach(item -> scores.put(item.get("id"), 1.0));
+            revoked.set(scores.containsKey("candidate_3"));
+            return scores;
+        });
+        assertEquals(0, service.aggregate(query, List.of()).getTotalMatched());
+        assertTrue(revoked.get());
+    }
+    
+    @Test
     void emptyFilteredPageAdvancesByWindowAndTerminates() throws Exception {
         scores(0.1);
         Page first = service.search(query);
@@ -123,6 +163,15 @@ class AiResourceSearchRelevanceTest {
         Page second = service.search(query);
         assertTrue(second.getItems().isEmpty());
         assertNull(second.getNextCursor());
+    }
+    
+    @Test
+    void changedVersionInvalidatesAnEmptyPagesConsumedAnchor() throws Exception {
+        scores(0.1);
+        query.setResourceKey((namespace, type, name) -> name);
+        query.setCursor(service.search(query).getNextCursor());
+        documents.get(2).setResourceVersion("2.0");
+        assertThrows(NacosException.class, () -> service.search(query));
     }
     
     @Test

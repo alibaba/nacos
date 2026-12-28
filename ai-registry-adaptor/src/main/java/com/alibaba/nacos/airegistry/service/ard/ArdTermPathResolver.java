@@ -16,8 +16,7 @@
 
 package com.alibaba.nacos.airegistry.service.ard;
 
-import java.net.URI;
-import java.util.Set;
+import java.util.List;
 import java.util.regex.Pattern;
 
 /**
@@ -30,37 +29,41 @@ final class ArdTermPathResolver {
     private static final String NS = "https://agenticresourcediscovery.org/ns#";
     private static final String UNSUPPORTED = "urn:nacos:ard:unsupported:";
     private static final Pattern PATH = Pattern.compile("^[^.\\s]+(?:\\.[^.\\s]+)*$");
-    private static final Set<String> FIELDS = Set.of("displayName", "tags", "capabilities",
-        "representativeQueries", "version", "metadata", "trustManifest", "data",
-        "publisher", "publisherId", "source", "resourceName", "resourceType", "resourceVersion");
-    private static final Set<String> OPAQUE = Set.of("metadata", "trustManifest", "data");
     private final ArdContextResolver.ResolvedContext context;
     
     ArdTermPathResolver(ArdContextResolver.ResolvedContext context) {
         this.context = context;
     }
     
-    String resolve(String path) {
-        if (path == null || path.isBlank() || path.chars().anyMatch(Character::isWhitespace)) {
-            throw new IllegalArgumentException("Invalid ARD field path");
+    ArdFilterPath resolve(String key) {
+        if (key == null || key.isBlank()) {
+            throw new IllegalArgumentException("Invalid ARD field");
         }
-        if (context.isDefined(path)) {
-            return canonical(context.expand(path));
+        if (key.startsWith("$")) {
+            return ArdFilterPath.parse(key, context);
         }
-        for (int dot = path.indexOf('.'); dot >= 0; dot = path.indexOf('.', dot + 1)) {
-            String root = canonical(context.expand(path.substring(0, dot)));
-            if (OPAQUE.contains(root)) {
-                String suffix = path.substring(dot + 1);
-                validateLiteral(suffix);
-                return root + "." + suffix;
+        if ("publisher".equals(key)) {
+            return ArdFilterPath.term(key);
+        }
+        if (key.chars().anyMatch(Character::isWhitespace)) {
+            throw new IllegalArgumentException("Invalid ARD term");
+        }
+        return ArdFilterPath.term(canonical(context.expand(key)));
+    }
+    
+    static ArdFilterPath legacy(String key) {
+        validateLiteral(key);
+        if (key.startsWith("metadata.")) {
+            String member = key.substring("metadata.".length());
+            if (member.contains(".") || !ArdPublicFieldPolicy.METADATA.contains(member)) {
+                throw new IllegalArgumentException("Unsupported legacy ARD metadata field");
             }
+            return new ArdFilterPath("metadata", List.of(member));
         }
-        if (path.contains(":")) {
-            URI.create(path);
-        } else {
-            validateLiteral(path);
+        if (!ArdPublicFieldPolicy.TERMS.contains(key)) {
+            throw new IllegalArgumentException("Unsupported legacy ARD field");
         }
-        return canonical(context.expand(path));
+        return ArdFilterPath.term(key);
     }
     
     static void validateLiteral(String path) {
@@ -69,12 +72,14 @@ final class ArdTermPathResolver {
         }
     }
     
-    private String canonical(String iri) {
+    static String canonical(String iri) {
         if ((NS + "mediaType").equals(iri)) {
             return "type";
         }
-        if (iri != null && iri.startsWith(NS) && FIELDS.contains(iri.substring(NS.length()))) {
-            return iri.substring(NS.length());
+        if (iri != null && iri.startsWith(NS) && !(NS + "type").equals(iri)
+            && ArdPublicFieldPolicy.TERMS.contains(iri.substring(NS.length()))) {
+            String name = iri.substring(NS.length());
+            return "publisher".equals(name) ? "publisherMember" : name;
         }
         return UNSUPPORTED + iri;
     }

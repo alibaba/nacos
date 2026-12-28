@@ -14,11 +14,10 @@
   limitations under the License.
 -->
 
-# ARD 1.0 适配提案
+# ARD 1.0 适配与迁移
 
-**待评审，尚未实现。** [#16226][issue] 计划在 Nacos 3.3.2 适配 [ARD 1.0][release]。
-当前行为仍以 [ARD v0.91 规范](ard-protocol-spec.md)为准。
-本文与[测试设计][tests]一起评审，维护者在 Issue 中确认方案后再实施。
+本文说明 [#16226][issue] 面向 Nacos 3.3.2 的 [ARD 1.0][release] 改造。
+参见 [ARD 协议规范](ard-protocol-spec.md)和[测试设计][tests]。
 [English](../../en/ai/ard-v1-adaptation-spec.md)
 
 3.3.2 的范围限于 `ai-registry-adaptor` 的本地 Agent、Skill、Prompt 和 MCP 协议适配。
@@ -28,7 +27,7 @@
 
 ## 1. 直接升级与客户端迁移
 
-本提案将 ARD 0.x 视为实验阶段。升级后，两个 well-known 入口都发布 1.0 目录，
+ARD 0.x 属于实验版本。升级后，两个 well-known 入口都发布 1.0 目录，
 Search、Explore 和 List 只执行 1.0 规则。无需版本请求头、版本开关或独立的旧查询实现。
 `Accept` 仅选择发现文档的媒体类型，响应在 `Vary` 中加入 `Accept`。`@context` 仅用于解析术语。
 
@@ -158,10 +157,7 @@ Search 和 List 分别默认 10 和 20 项，非正数沿用默认值，超过 1
 参数、context 和路径错误返回 400 / `INVALID_ARGUMENT`。不可用的 Agent 精确制品返回
 404 / `NOT_FOUND`。不扩展对历史 MCP 下载生命周期的保证。
 
-实施前请在 [#16226][issue] 确认仅收录 `latest`、客户端迁移和未绑定发布方的标识映射。
-评审时单独核对嵌套路径到现有检索条件的映射，以及当前仅 Search 支持的可选 Jev 增强
-如何满足第 4 节的聚合一致性。若现有接口无法满足，先记录限制并评审，避免扩大共享检索改动范围。
-验收按[测试设计][tests]执行，分别记录离线契约、单测与真实 HTTP 结果。
+离线契约、组件单测和独立服务 HTTP 验证分别记录在[测试设计][tests]中。多版本发现仍留待 [#16226][issue] 讨论。
 
 [issue]: https://github.com/alibaba/nacos/issues/16226
 [release]: https://agenticresourcediscovery.org/updates/2026/12/17/ard-10-released/

@@ -16,17 +16,23 @@
 
 package com.alibaba.nacos.airegistry.model.ard;
 
+import com.alibaba.nacos.airegistry.constant.ArdProtocolConstants;
+
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Host discovery manifest. Legacy catalog envelope fields are intentionally absent.
+ * ARD 1.0 discovery document at both well-known locations.
  *
  * @author nacos
  */
 public class ArdManifest {
     
     private List<ArdEntry> entries = new ArrayList<>();
+    
+    public String getSpecVersion() {
+        return ArdProtocolConstants.DISCOVERY_SPEC_VERSION;
+    }
     
     public List<ArdEntry> getEntries() {
         return entries;

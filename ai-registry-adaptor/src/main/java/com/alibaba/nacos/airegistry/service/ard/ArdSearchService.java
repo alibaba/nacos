@@ -65,13 +65,6 @@ public interface ArdSearchService {
         String pageToken) throws NacosException;
     
     /**
-     * Build host-level ARD catalog manifest for standard well-known discovery.
-     *
-     * @return host-level ARD catalog manifest
-     */
-    ArdCatalog hostCatalog();
-    
-    /**
      * Build the current host-level manifest containing only this registry.
      *
      * @return host manifest

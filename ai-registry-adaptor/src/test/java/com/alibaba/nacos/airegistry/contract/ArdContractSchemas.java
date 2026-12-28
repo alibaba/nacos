@@ -42,7 +42,9 @@ import java.util.function.Function;
  */
 public final class ArdContractSchemas {
     
-    public static final String CURRENT = "f073b1ea9b01a5f068d0b0986426f2ea49fa30b2";
+    public static final String CURRENT = "26273d71ca20f8147d769b11477f3b135199ea25";
+    
+    public static final String V0_91 = "f073b1ea9b01a5f068d0b0986426f2ea49fa30b2";
     
     public static final String LEGACY = "5fa2f5aef790b478319f6a3b43adf4661b0ed0e0";
     
@@ -51,18 +53,24 @@ public final class ArdContractSchemas {
     private static final ObjectMapper MAPPER = new ObjectMapper();
     
     private static final Map<String, String> HASHES = Map.of(
+        CURRENT + "/ard-entry.schema.json",
+        "19319113894554e408e77da5d8f02441c8a42d7d0e3704796ef9145eac37f83b",
+        CURRENT + "/ard.openapi.yaml",
+        "64e983d75f7430ae4e872de798657c097635bc8674f1ca08937ee0cb2155af65",
+        CURRENT + "/ard.context.jsonld",
+        "7d773ddeb0ad823e223baa7bdd0eed07b16546a58e81e7c62266f674f60b9827",
         LEGACY + "/ai-catalog.schema.json",
         "c55238483a4738e08b250bdd6af1f4dc05a91afe882c649d224d09c19cd8fe09",
         LEGACY + "/ard.openapi.yaml",
         "60b2460da5e8289f2293d72fb2839317f15a554698309ce1e33ac55b9c55fcab",
-        CURRENT + "/ard-entry.schema.json",
+        V0_91 + "/ard-entry.schema.json",
         "3032dad432607ddae0ec088db5759fa456f36308e0e9f340165aaed504d535f4",
-        CURRENT + "/ard.openapi.yaml",
+        V0_91 + "/ard.openapi.yaml",
         "13767927d9985fb4503fffd228c371ac08297b2ac80a7e6c8a1125cd3cf1f025",
-        CURRENT + "/ard.context.jsonld",
+        V0_91 + "/ard.context.jsonld",
         "bd80a73de23c4279409a429f43edcf944e07c09511678511bc9467924067c093");
     
-    private final SchemaRegistry registry;
+    private final Map<String, SchemaRegistry> registries = new LinkedHashMap<>();
     
     /**
      * Load and verify every pinned fixture without network access.
@@ -77,7 +85,7 @@ public final class ArdContractSchemas {
      * @param resources classpath resource reader
      */
     public ArdContractSchemas(Function<String, InputStream> resources) {
-        Map<String, String> documents = new LinkedHashMap<>();
+        Map<String, Map<String, String>> revisions = new LinkedHashMap<>();
         HASHES.forEach((path, expected) -> {
             try (InputStream stream = resources.apply("/ard-spec/" + path)) {
                 if (stream == null) {
@@ -94,6 +102,8 @@ public final class ArdContractSchemas {
                     content = MAPPER.writeValueAsString(new Yaml().load(content));
                 }
                 String[] parts = path.split("/", 2);
+                Map<String, String> documents =
+                    revisions.computeIfAbsent(parts[0], key -> new LinkedHashMap<>());
                 documents.put(SOURCE + parts[0] + "/spec/schemas/" + parts[1], content);
                 // Preserve the original $id; resolve its canonical URI to the pinned bytes.
                 if (path.endsWith(".schema.json")) {
@@ -103,7 +113,11 @@ public final class ArdContractSchemas {
                 throw new IllegalStateException("Cannot load ARD fixture: " + path, e);
             }
         });
-        registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12,
+        revisions.forEach((revision, documents) -> registries.put(revision, registry(documents)));
+    }
+    
+    private SchemaRegistry registry(Map<String, String> documents) {
+        return SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12,
             builder -> builder.schemaRegistryConfig(SchemaRegistryConfig.builder()
                 .formatAssertionsEnabled(true).build())
                 .schemaLoader(loader -> loader.fetchRemoteResources(false)
@@ -127,7 +141,7 @@ public final class ArdContractSchemas {
      * @return offline schema
      */
     public Schema schema(String version, String file, String pointer) {
-        return registry.getSchema(
+        return registries.get(version).getSchema(
             SchemaLocation.of(SOURCE + version + "/spec/schemas/" + file + "#" + pointer));
     }
     
@@ -174,6 +188,8 @@ public final class ArdContractSchemas {
      */
     public List<Error> validateLowercaseTrust(JsonNode entry) {
         return entry.has("trustManifest")
-            ? validateEntry("TrustManifest", entry.get("trustManifest")) : List.of();
+            ? schema(V0_91, "ard-entry.schema.json", "/$defs/TrustManifest")
+                .validate(entry.get("trustManifest"))
+            : List.of();
     }
 }

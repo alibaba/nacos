@@ -14,12 +14,10 @@
   limitations under the License.
 -->
 
-# ARD 1.0 adaptation proposal
+# ARD 1.0 adaptation and migration
 
-**Under review. No implementation yet.** [#16226][issue] targets [ARD 1.0][release]
-in Nacos 3.3.2. The [ARD v0.91 specification](ard-protocol-spec.md)
-describes current behavior. Review this proposal and the [test design][tests]
-together and obtain maintainer agreement in the issue before implementation.
+This guide covers the [ARD 1.0][release] changes for [#16226][issue] in Nacos 3.3.2.
+See the [protocol contract](ard-protocol-spec.md) and [test design][tests].
 [简体中文](../../zh-cn/ai/ard-v1-adaptation-spec.md)
 
 Scope for 3.3.2 covers the protocol in `ai-registry-adaptor` for local Agent,
@@ -33,7 +31,7 @@ remain separate.
 
 ## 1. Direct upgrade and client migration
 
-This proposal treats ARD 0.x as experimental. After the upgrade, both well-known
+ARD 0.x was experimental. After the upgrade, both well-known
 URLs publish the 1.0 catalog. Search, Explore and List use only the 1.0 rules.
 There is no version header, switch or separate legacy query implementation.
 `Accept` selects the discovery media type. Include `Accept` in `Vary` on discovery
@@ -198,12 +196,8 @@ priority with 401 / `UNAUTHENTICATED`. Parameter, context and path errors return
 400 / `INVALID_ARGUMENT`. Unavailable exact Agent artifacts return 404 / `NOT_FOUND`.
 No additional guarantees are made for historical MCP downloads.
 
-Before implementation, confirm publication of `latest` only, client migration
-and unbound ID mapping in [#16226][issue]. Review how nested paths map to current
-predicates and how optional Jev filtering, currently limited to Search, can meet
-the aggregation requirement in section 4. Document and review any limitations
-before extending shared search. Record offline contracts, unit tests and live
-HTTP evidence separately per the [test design][tests].
+The [test design][tests] records offline contracts, unit tests and live HTTP
+evidence separately. Multi-version discovery remains deferred for [#16226][issue].
 
 [issue]: https://github.com/alibaba/nacos/issues/16226
 [release]: https://agenticresourcediscovery.org/updates/2026/12/17/ard-10-released/
