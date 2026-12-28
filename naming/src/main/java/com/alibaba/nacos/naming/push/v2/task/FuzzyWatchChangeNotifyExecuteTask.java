@@ -81,8 +81,8 @@ public class FuzzyWatchChangeNotifyExecuteTask extends AbstractExecuteTask {
         @Override
         public void onSuccess() {
             Loggers.PUSH.info(
-                "[fuzzy watch] change notify success ,clientId {}, serviceKey {] ,changedType {} ",
-                clientId, clientId, changedType);
+                "[fuzzy watch] change notify success ,clientId {}, serviceKey {} ,changedType {} ",
+                clientId, serviceKey, changedType);
             
         }
         
@@ -90,9 +90,9 @@ public class FuzzyWatchChangeNotifyExecuteTask extends AbstractExecuteTask {
         public void onFail(Throwable e) {
             
             Loggers.PUSH.warn(
-                "[fuzzy watch] change notify fail ,clientId {}, serviceKey {] ,changedType {} ",
+                "[fuzzy watch] change notify fail ,clientId {}, serviceKey {} ,changedType {} ",
                 clientId,
-                clientId, changedType, e);
+                serviceKey, changedType, e);
             
             if (!(e instanceof NoRequiredRetryException)) {
                 FuzzyWatchChangeNotifyTask fuzzyWatchChangeNotifyTask =
