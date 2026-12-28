@@ -167,8 +167,8 @@ Token authentication verifies the signature and expiration first, then checks
 that the token subject still exists and that the token fingerprint matches the
 fingerprint of the subject's current stored password hash:
 
-- A deleted user, a changed password, or a recreated user makes previously
-  issued tokens fail authentication with an authentication failure.
+- Deleting or recreating a user, or changing the password, invalidates
+  previously issued tokens that carry a fingerprint.
 - Role and permission changes do not affect tokens. They keep taking effect
   through normal authorization on every request.
 - The user lookup reuses the user cache when `caching.enabled` is `true`. The
@@ -186,16 +186,32 @@ fingerprint of the subject's current stored password hash:
 - LDAP logins issue tokens bound to the fingerprint of the `LDAP_` shadow user;
   deleting the shadow user revokes them.
 
-Tokens without a fingerprint claim, such as tokens issued by earlier Nacos
-versions, are accepted while their subject exists, so rolling upgrades and
-upgrades with active sessions do not log users out. Deleting such a user still
-revokes them. These tokens are not revoked by password changes. Accepted
-tokens without a fingerprint produce a rate-limited warning. After all servers
-are upgraded and one token lifetime (`token.expire.seconds`) has passed,
-operators should set `token.fingerprint.required=true`; then tokens without a
-fingerprint fail authentication without a user lookup. Older servers ignore the
-unknown `pwd` claim, so tokens issued by upgraded servers remain accepted by
-not-yet-upgraded servers during a rolling upgrade.
+**Temporary compatibility for rolling upgrades**
+
+`nacos.plugin.auth.nacos.token.fingerprint.required` is a temporary migration
+setting. It controls acceptance of tokens without a fingerprint. It does not
+disable validation of a fingerprint when one is present.
+
+- With `false`, an otherwise valid legacy token is accepted while its user
+  exists. Deleting the user invalidates the token, but changing the password
+  does not. Accepting a legacy token produces a rate-limited warning.
+- With `true`, authentication rejects tokens without a fingerprint before
+  looking up the user.
+
+Older servers ignore the new claim. During a rolling upgrade, keep the setting
+at `false` on upgraded servers while older servers can still issue tokens.
+After upgrading the last issuer, wait for all legacy tokens to expire, then set
+the option to `true` on every server. Allow for the longest token lifetime
+(`token.expire.seconds`) previously in use. Reducing it does not shorten the
+lifetime of an issued token.
+
+The following release targets are tentative.
+
+| Target | Migration behavior |
+| --- | --- |
+| 3.3.2 | Introduce the setting with a default of `false`. |
+| 3.4.0 | Default to `true`. An explicit `false` still permits migration. |
+| 3.5.0 or 3.6.0, no later than 4.0 | Remove the setting and always require a fingerprint. |
 
 The Console-to-server remote user service keeps its existing cache behavior:
 it does not reload a user whose cached password differs from a token, so in an

@@ -204,7 +204,8 @@ class TokenRevocationTest {
             assertDoesNotThrow(() -> authenticationManager.authenticate(tokenFromPeer));
             reloadUserCache();
         }
-        assertThrows(AccessException.class, () -> authenticationManager.authenticate(tokenFromPeer));
+        assertThrows(AccessException.class,
+            () -> authenticationManager.authenticate(tokenFromPeer));
         
         // A token issued by the other node for the new password is accepted at once.
         String newTokenFromPeer = tokenManager.createToken("bob",

@@ -144,7 +144,8 @@ public class AbstractAuthenticationManagerTest {
         when(jwtTokenManager.createToken("nacos", user.getPasswordFingerprint()))
             .thenReturn("token");
         
-        assertEquals("token", abstractAuthenticationManager.authenticate("nacos", "test").getToken());
+        assertEquals("token",
+            abstractAuthenticationManager.authenticate("nacos", "test").getToken());
         verify(jwtTokenManager).createToken("nacos",
             PasswordFingerprintUtil.fingerprint(user.getPassword()));
         verify(jwtTokenManager, never()).createToken("nacos");
@@ -162,7 +163,8 @@ public class AbstractAuthenticationManagerTest {
     
     @Test
     void testAuthenticateTokenRejectsDeletedUser() throws AccessException {
-        when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser(user.getPasswordFingerprint()));
+        when(jwtTokenManager.parseToken("token"))
+            .thenReturn(tokenUser(user.getPasswordFingerprint()));
         when(userDetailsService.loadUserByUsername("nacos"))
             .thenThrow(new UsernameNotFoundException("User nacos not found"));
         when(userDetailsService.reloadUserByUsername("nacos"))
@@ -179,9 +181,11 @@ public class AbstractAuthenticationManagerTest {
         user.setPassword(PasswordEncoderUtil.encode("rotated"));
         when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser(oldFingerprint));
         when(userDetailsService.loadUserByUsername("nacos")).thenReturn(new NacosUserDetails(user));
-        when(userDetailsService.reloadUserByUsername("nacos")).thenReturn(new NacosUserDetails(user));
+        when(userDetailsService.reloadUserByUsername("nacos"))
+            .thenReturn(new NacosUserDetails(user));
         
-        assertThrows(AccessException.class, () -> abstractAuthenticationManager.authenticate("token"));
+        assertThrows(AccessException.class,
+            () -> abstractAuthenticationManager.authenticate("token"));
     }
     
     @Test
@@ -196,7 +200,8 @@ public class AbstractAuthenticationManagerTest {
         when(userDetailsService.reloadUserByUsername("nacos"))
             .thenReturn(new NacosUserDetails(recreated));
         
-        assertThrows(AccessException.class, () -> abstractAuthenticationManager.authenticate("token"));
+        assertThrows(AccessException.class,
+            () -> abstractAuthenticationManager.authenticate("token"));
     }
     
     @Test
@@ -206,8 +211,10 @@ public class AbstractAuthenticationManagerTest {
         stale.setPassword(PasswordEncoderUtil.encode("before-change-on-another-node"));
         NacosUser tokenUser = tokenUser(user.getPasswordFingerprint());
         when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser);
-        when(userDetailsService.loadUserByUsername("nacos")).thenReturn(new NacosUserDetails(stale));
-        when(userDetailsService.reloadUserByUsername("nacos")).thenReturn(new NacosUserDetails(user));
+        when(userDetailsService.loadUserByUsername("nacos"))
+            .thenReturn(new NacosUserDetails(stale));
+        when(userDetailsService.reloadUserByUsername("nacos"))
+            .thenReturn(new NacosUserDetails(user));
         
         assertSame(tokenUser, abstractAuthenticationManager.authenticate("token"));
         verify(userDetailsService, times(1)).reloadUserByUsername("nacos");
@@ -219,7 +226,8 @@ public class AbstractAuthenticationManagerTest {
         when(jwtTokenManager.parseToken("token")).thenReturn(tokenUser);
         when(userDetailsService.loadUserByUsername("nacos"))
             .thenThrow(new UsernameNotFoundException("not in cache yet"));
-        when(userDetailsService.reloadUserByUsername("nacos")).thenReturn(new NacosUserDetails(user));
+        when(userDetailsService.reloadUserByUsername("nacos"))
+            .thenReturn(new NacosUserDetails(user));
         
         assertSame(tokenUser, abstractAuthenticationManager.authenticate("token"));
     }
@@ -245,7 +253,8 @@ public class AbstractAuthenticationManagerTest {
         when(userDetailsService.reloadUserByUsername("nacos"))
             .thenThrow(new UsernameNotFoundException("User nacos not found"));
         
-        assertThrows(AccessException.class, () -> abstractAuthenticationManager.authenticate("token"));
+        assertThrows(AccessException.class,
+            () -> abstractAuthenticationManager.authenticate("token"));
     }
     
     @Test
@@ -269,7 +278,8 @@ public class AbstractAuthenticationManagerTest {
         
         NacosUser authenticated = abstractAuthenticationManager.authenticate("token");
         verifyNoInteractions(roleService);
-        assertDoesNotThrow(() -> abstractAuthenticationManager.authorize(permission, authenticated));
+        assertDoesNotThrow(
+            () -> abstractAuthenticationManager.authorize(permission, authenticated));
         // Role revoked: the same token is still authenticated, authorization reflects the change.
         NacosUser sameToken = abstractAuthenticationManager.authenticate("token");
         assertThrows(AccessException.class,

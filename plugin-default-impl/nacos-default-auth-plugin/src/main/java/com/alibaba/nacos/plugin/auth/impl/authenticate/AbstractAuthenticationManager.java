@@ -155,7 +155,7 @@ public class AbstractAuthenticationManager implements IAuthenticationManager {
         if (!isTokenIssuedForCurrentUser(findTokenUser(username, false), tokenFingerprint,
             legacyToken)
             && !isTokenIssuedForCurrentUser(findTokenUser(username, true), tokenFingerprint,
-            legacyToken)) {
+                legacyToken)) {
             throw new AccessException(INVALID_TOKEN_MESSAGE);
         }
         if (legacyToken) {
@@ -192,7 +192,8 @@ public class AbstractAuthenticationManager implements IAuthenticationManager {
         long last = lastLegacyTokenWarnMillis.get();
         if (now - last >= LEGACY_TOKEN_WARN_INTERVAL_MILLIS
             && lastLegacyTokenWarnMillis.compareAndSet(last, now)) {
-            Loggers.AUTH.warn("[AUTH] Accepted {} token(s) without password fingerprint in the last {} "
+            Loggers.AUTH.warn(
+                "[AUTH] Accepted {} token(s) without password fingerprint in the last {} "
                     + "minutes. Such tokens are issued by previous Nacos versions and are not revoked by "
                     + "password changes. Set nacos.plugin.auth.nacos.token.fingerprint.required=true after "
                     + "all servers are upgraded and one token lifetime has passed.",

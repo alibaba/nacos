@@ -344,7 +344,8 @@ class CachedJwtTokenManagerTest {
     }
     
     @Test
-    void testCreateTokenWithFingerprintDoesNotReuseTokenWithoutFingerprint() throws AccessException {
+    void testCreateTokenWithFingerprintDoesNotReuseTokenWithoutFingerprint()
+        throws AccessException {
         when(jwtTokenManager.createToken("nacos")).thenReturn("legacy-token");
         when(jwtTokenManager.parseToken("legacy-token")).thenReturn(userWithFingerprint(null));
         when(jwtTokenManager.createToken("nacos", "fp-1")).thenReturn("token-1");

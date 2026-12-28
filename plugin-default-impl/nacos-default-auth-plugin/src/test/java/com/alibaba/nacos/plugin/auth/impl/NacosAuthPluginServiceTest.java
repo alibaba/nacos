@@ -119,7 +119,8 @@ class NacosAuthPluginServiceTest {
             AuthConstants.NACOS_CORE_AUTH_NACOS_ANONYMOUS_AI_ENABLED,
             ConfigItemEffectMode.RUNTIME, false);
         ConfigItemDefinition fingerprintRequired = definitions.get(5);
-        assertEquals(NacosAuthPluginConfig.TOKEN_FINGERPRINT_REQUIRED, fingerprintRequired.getKey());
+        assertEquals(NacosAuthPluginConfig.TOKEN_FINGERPRINT_REQUIRED,
+            fingerprintRequired.getKey());
         assertEquals(ConfigItemEffectMode.RUNTIME, fingerprintRequired.getEffectMode());
         assertEquals("false", fingerprintRequired.getDefaultValue());
         assertFalse(fingerprintRequired.isSensitive());
