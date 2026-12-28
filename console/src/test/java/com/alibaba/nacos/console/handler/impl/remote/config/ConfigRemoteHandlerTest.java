@@ -294,9 +294,9 @@ class ConfigRemoteHandlerTest extends AbstractRemoteHandlerTest {
         SameNamespaceCloneConfigBean sameNamespaceCloneConfigBean =
             new SameNamespaceCloneConfigBean();
         sameNamespaceCloneConfigBean.setCfgId(1L);
-        when(configMaintainerService.cloneConfig(eq("sourceNamespaceId"), eq("targetNamespaceId"),
-            any(), eq("srcUser"), eq(SameConfigPolicy.OVERWRITE))).thenReturn(
-                Collections.singletonMap("1", 1));
+        when(configMaintainerService.cloneConfigWithResult(eq("sourceNamespaceId"),
+            eq("targetNamespaceId"), any(), eq("srcUser"), eq(SameConfigPolicy.OVERWRITE)))
+            .thenReturn(Result.success(Collections.singletonMap("succCount", 1)));
         Result<Map<String, Object>> actual =
             configRemoteHandler.cloneConfig("srcUser", "sourceNamespaceId", "targetNamespaceId",
                 Collections.singletonList(sameNamespaceCloneConfigBean), SameConfigPolicy.OVERWRITE,
@@ -304,6 +304,25 @@ class ConfigRemoteHandlerTest extends AbstractRemoteHandlerTest {
                 "requestIpApp");
         assertEquals(0, actual.getCode());
         assertEquals(1, actual.getData().size());
+    }
+    
+    @Test
+    void cloneConfigPreservesBusinessFailure() throws NacosException {
+        SameNamespaceCloneConfigBean source = new SameNamespaceCloneConfigBean();
+        source.setCfgId(1L);
+        Result<Map<String, Object>> failure =
+            Result.failure(ErrorCode.DATA_EMPTY, Collections.singletonMap("succCount", 0));
+        when(configMaintainerService.cloneConfigWithResult(eq("sourceNamespaceId"),
+            eq("targetNamespaceId"), any(), eq("srcUser"), eq(SameConfigPolicy.ABORT)))
+            .thenReturn(failure);
+        
+        Result<Map<String, Object>> actual = configRemoteHandler.cloneConfig("srcUser",
+            "sourceNamespaceId", "targetNamespaceId", Collections.singletonList(source),
+            SameConfigPolicy.ABORT, "srcIp", "requestIpApp");
+        
+        assertEquals(failure.getCode(), actual.getCode());
+        assertEquals(failure.getMessage(), actual.getMessage());
+        assertEquals(failure.getData(), actual.getData());
     }
     
     @Test

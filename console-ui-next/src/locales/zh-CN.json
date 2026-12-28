@@ -221,6 +221,8 @@
     "noSelection": "请先选择配置",
     "startClone": "开始克隆",
     "cloneSuccess": "克隆成功",
+    "cloneFailed": "克隆失败",
+    "cloneSourceMissing": "找不到源配置，请刷新列表后重试。",
     "configCount": "配置数量",
     "uploadZip": "上传 ZIP 文件",
     "batchDeleteSuccess": "批量删除成功",

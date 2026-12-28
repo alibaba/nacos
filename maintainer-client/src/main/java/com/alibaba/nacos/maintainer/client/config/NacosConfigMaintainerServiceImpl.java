@@ -359,6 +359,14 @@ public class NacosConfigMaintainerServiceImpl extends AbstractCoreMaintainerServ
     public Map<String, Object> cloneConfig(String sourceNamespaceId, String targetNamespaceId,
         List<ConfigCloneInfo> cloneInfos, String srcUser, SameConfigPolicy policy)
         throws NacosException {
+        return cloneConfigWithResult(sourceNamespaceId, targetNamespaceId, cloneInfos, srcUser,
+            policy).getData();
+    }
+    
+    @Override
+    public Result<Map<String, Object>> cloneConfigWithResult(String sourceNamespaceId,
+        String targetNamespaceId, List<ConfigCloneInfo> cloneInfos, String srcUser,
+        SameConfigPolicy policy) throws NacosException {
         String requestSourceNamespaceId = StringUtils.isBlank(sourceNamespaceId)
             ? DEFAULT_NAMESPACE_ID : sourceNamespaceId;
         String requestTargetNamespaceId = StringUtils.isBlank(targetNamespaceId)
@@ -375,10 +383,9 @@ public class NacosConfigMaintainerServiceImpl extends AbstractCoreMaintainerServ
             .setBody(JsonUtils.toJson(cloneInfos)).build();
         HttpRestResult<String> httpRestResult =
             getClientHttpProxy().executeSyncHttpRequest(httpRequest);
-        Result<Map<String, Object>> result = JsonUtils.toObj(httpRestResult.getData(),
+        return JsonUtils.toObj(httpRestResult.getData(),
             new NacosTypeReference<Result<Map<String, Object>>>() {
             });
-        return result.getData();
     }
     
     @Override

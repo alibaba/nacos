@@ -29,6 +29,7 @@ import com.alibaba.nacos.api.config.model.SameConfigPolicy;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
 import com.alibaba.nacos.api.model.v2.ErrorCode;
+import com.alibaba.nacos.api.model.v2.Result;
 import com.alibaba.nacos.api.model.Page;
 import com.alibaba.nacos.maintainer.client.config.ConfigMaintainerService;
 import com.alibaba.nacos.test.maintainer.MaintainerSdkBaseITCase;
@@ -481,6 +482,18 @@ class ConfigMaintainerServiceMaintainerSdkITCase extends MaintainerSdkBaseITCase
                 SameConfigPolicy.ABORT);
 
         assertEquals(0, intValue(cloneResult, "succCount"));
+    }
+
+    @Test
+    void shouldPreserveCloneBusinessFailureForEmptySelection() throws Exception {
+        ConfigMaintainerService maintainerService = createConfigMaintainerService();
+        Result<Map<String, Object>> result = maintainerService.cloneConfigWithResult(
+                Constants.DEFAULT_NAMESPACE_ID, Constants.DEFAULT_NAMESPACE_ID,
+                Collections.emptyList(), "maintainer-sdk-it", SameConfigPolicy.ABORT);
+
+        assertEquals(ErrorCode.NO_SELECTED_CONFIG.getCode(), result.getCode());
+        assertEquals(ErrorCode.NO_SELECTED_CONFIG.getMsg(), result.getMessage());
+        assertEquals(0, intValue(result.getData(), "succCount"));
     }
 
     @Test

@@ -117,6 +117,11 @@ Executor 和队列边界由[任务执行规范](../design/foundation-task-execut
 - 克隆将选中的配置复制到目标 namespace，并可选择目标 group 或目标 dataId；
 - 克隆中的源配置 ID 只能在归一化后的源 namespace 内解析，克隆结果写入归一化后的目标
   namespace；缺省源 namespace 时默认等于目标 namespace，以保持同 namespace 克隆兼容；
+- 独立部署的 Console 保留 Admin 克隆响应中的业务码、消息和数据，包括 HTTP 200 中的业务失败；
+- Next Console 在两种部署模式下均展示克隆业务失败。克隆返回 `DATA_EMPTY` 时，界面使用
+  国际化文案提示找不到源配置，并建议刷新列表；
+- Maintainer SDK 的 `cloneConfigWithResult` 返回完整克隆结果；无法提供完整结果的实现返回
+  `SERVER_NOT_IMPLEMENTED`，已有返回 Map 的克隆方法保留原有语义。
 - 导入和导出必须保留配置类型、描述、应用名、group、dataId、内容和加密语义。
 - 当导出通过存储 ID 选择配置时，导出结果必须限制在请求中归一化后的 `namespaceId` 内。
 - 当前导出 API 中的 `ids` 选择器属于已废弃并待移除的兼容路径；后续导出选择应基于

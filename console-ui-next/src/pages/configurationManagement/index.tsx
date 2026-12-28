@@ -18,6 +18,7 @@ import {
   updateCloneItemField,
 } from './clone-items';
 import type { CloneItemField } from './clone-items';
+import { getConfigCloneError } from './config-clone-result';
 import { buildConfigDetailPath } from '@/lib/list-navigation';
 
 import { Button } from '@/components/ui/button';
@@ -321,7 +322,7 @@ export default function ConfigurationManagementPage() {
 
     setCloning(true);
     try {
-      await configApi.clone(
+      const result = await configApi.clone(
         {
           namespaceId: currentNamespace,
           targetNamespaceId: cloneTargetNamespace,
@@ -329,6 +330,15 @@ export default function ConfigurationManagementPage() {
         },
         cloneItemsToSubmit
       );
+      const error = getConfigCloneError(
+        result,
+        t('config.cloneSourceMissing'),
+        t('config.cloneFailed'),
+      );
+      if (error) {
+        toast.error(error);
+        return;
+      }
       toast.success(t('config.cloneSuccess'));
       setCloneDialogOpen(false);
       setCloneTargetNamespace('');
