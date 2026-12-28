@@ -183,9 +183,11 @@ public final class NacosNativeBuild {
         if (content.indexOf('\0') >= 0) {
             throw malformedOptions(file, "contains a NUL character");
         }
+        if (content.startsWith("\uFEFF")) {
+            throw malformedOptions(file, "UTF-8 BOM is not supported");
+        }
         List<String> tokens = parseAdditionalArguments(file, content);
-        for (int i = 0; i < tokens.size(); i++) {
-            String token = tokens.get(i);
+        for (String token : tokens) {
             rejectNestedArgumentFile(file, token);
             if (!token.startsWith("-")) {
                 throw unsupportedOption(file, token,
@@ -198,103 +200,43 @@ public final class NacosNativeBuild {
                 throw unsupportedOption(file, token, conflict);
             }
             warnExactReachabilityMetadata(file, option, warnings);
-            i += consumeSeparateValues(file, tokens, i, option);
         }
     }
     
     private static List<String> parseAdditionalArguments(Path file, String content) {
         List<String> tokens = new ArrayList<>();
-        StringBuilder token = new StringBuilder();
-        boolean inToken = false;
-        char quote = 0;
-        for (int i = 0; i < content.length(); i++) {
-            char current = content.charAt(i);
-            if (quote != 0) {
-                if (current == '\\' && i + 1 < content.length()) {
-                    char next = content.charAt(i + 1);
-                    if (next == quote || next == '\\') {
-                        token.append(next);
-                        i++;
-                    } else {
-                        token.append(current);
-                    }
-                    continue;
-                }
-                if (current == quote) {
-                    quote = 0;
-                } else {
-                    token.append(current);
-                }
-                inToken = true;
+        for (String rawLine : content.split("\\r\\n|\\r|\\n", -1)) {
+            String line = rawLine.trim();
+            if (line.isEmpty()) {
                 continue;
             }
-            if (current == '#' && !inToken) {
-                while (i < content.length() && content.charAt(i) != '\n') {
-                    i++;
+            if (line.startsWith("#")) {
+                if (line.startsWith("# native-image:")) {
+                    throw malformedOptions(file,
+                        "Native Image argument-file directives are not supported");
                 }
                 continue;
             }
-            if (Character.isWhitespace(current)) {
-                if (inToken) {
-                    tokens.add(token.toString());
-                    token.setLength(0);
-                    inToken = false;
+            if (line.indexOf('"') >= 0 || line.indexOf('\'') >= 0
+                || line.indexOf('\\') >= 0) {
+                throw malformedOptions(file,
+                    "quoting and escape sequences are not supported; put one unquoted option "
+                        + "per line");
+            }
+            if (line.indexOf('#') >= 0) {
+                throw malformedOptions(file,
+                    "inline comments are not supported; put comments on their own line");
+            }
+            for (int i = 0; i < line.length(); i++) {
+                if (Character.isWhitespace(line.charAt(i))) {
+                    throw malformedOptions(file,
+                        "multiple arguments or values on one line are not supported; use one "
+                            + "--option=value per line");
                 }
-                continue;
             }
-            if (current == '"' || current == '\'') {
-                quote = current;
-                inToken = true;
-                continue;
-            }
-            token.append(current);
-            inToken = true;
-        }
-        if (quote != 0) {
-            throw malformedOptions(file, "unterminated quote");
-        }
-        if (inToken) {
-            tokens.add(token.toString());
+            tokens.add(line);
         }
         return tokens;
-    }
-    
-    private static int consumeSeparateValues(Path file, List<String> tokens, int index,
-        String option) {
-        int values;
-        boolean required;
-        if ("--exclude-config".equals(option)) {
-            values = 2;
-            required = true;
-        } else if ("--initialize-at-build-time".equals(option)
-            || "--initialize-at-run-time".equals(option) || "--features".equals(option)) {
-            values = 1;
-            required = false;
-        } else if (option.startsWith("-H:") && !option.startsWith("-H:+")
-            && !option.startsWith("-H:-")) {
-            values = 1;
-            required = false;
-        } else {
-            return 0;
-        }
-        String current = tokens.get(index);
-        if (current.contains("=")) {
-            return 0;
-        }
-        if (index + values >= tokens.size()) {
-            if (required) {
-                throw malformedOptions(file,
-                    "option " + current + " requires " + values + " value(s)");
-            }
-            return 0;
-        }
-        if (!required && tokens.get(index + 1).startsWith("-")) {
-            return 0;
-        }
-        for (int offset = 1; offset <= values; offset++) {
-            rejectNestedArgumentFile(file, tokens.get(index + offset));
-        }
-        return values;
     }
     
     private static String optionName(String token) {
@@ -314,13 +256,17 @@ public final class NacosNativeBuild {
             case "--module":
             case "--add-modules":
             case "--limit-modules":
-                return "classpath and module options are managed by the Nacos build";
+            case "--exclude-config":
+                return "classpath, module and metadata exclusion options are managed by the "
+                    + "Nacos build; use nacos.native.metadata for additional metadata directories";
             case "-o":
             case "--output":
             case "-H:Name":
             case "-H:Path":
             case "--shared":
             case "-shared":
+            case "-H:+SharedLibrary":
+            case "--dry-run":
             case "--fallback":
             case "--no-fallback":
             case "--main-class":

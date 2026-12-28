@@ -19,7 +19,9 @@ package com.alibaba.nacos.nativeimage;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
@@ -42,6 +44,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Properties;
 import java.util.Map;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -295,12 +298,9 @@ class NacosNativeBuildTest {
             "-march=compatibility",
             "-J-Xmx10g",
             "--parallelism=4",
-            "--exclude-config",
-            ".*",
-            "META-INF/native-image/com.alibaba.nacos/nacos-console/.*",
-            "--initialize-at-run-time io.netty,io.grpc",
+            "--initialize-at-run-time=io.netty,io.grpc",
             "--initialize-at-build-time=com.example.Build",
-            "-H:IncludeResources config/.*",
+            "-H:IncludeResources=config/.*",
             "-H:+UnlockExperimentalVMOptions",
             "-H:ServiceLoaderFeatureExcludeServiceProviders=com.example.Provider") + "\n");
         NacosNativeBuild.AdditionalOptions loaded = NacosNativeBuild.loadAdditionalOptions(
@@ -333,23 +333,49 @@ class NacosNativeBuildTest {
         IllegalArgumentException utf8Error = assertThrows(IllegalArgumentException.class,
             () -> NacosNativeBuild.loadAdditionalOptions(invalidUtf8));
         assertTrue(utf8Error.getMessage().contains("not valid UTF-8"));
-        IllegalArgumentException quoteError = assertThrows(IllegalArgumentException.class,
-            () -> NacosNativeBuild.loadAdditionalOptions(
-                writeOptions("unterminated.args", "-march=\"compatibility\n")));
-        assertTrue(quoteError.getMessage().contains("Malformed"));
-        assertTrue(quoteError.getMessage().contains("unterminated quote"));
         IllegalArgumentException nulError = assertThrows(IllegalArgumentException.class,
             () -> NacosNativeBuild.loadAdditionalOptions(
                 writeOptions("nul.args", "-march=compatibility\0\n")));
         assertTrue(nulError.getMessage().contains("NUL"));
-        IllegalArgumentException excludeError = assertThrows(IllegalArgumentException.class,
+        IllegalArgumentException bomError = assertThrows(IllegalArgumentException.class,
             () -> NacosNativeBuild.loadAdditionalOptions(
-                writeOptions("exclude.args", "--exclude-config\n.*\n")));
-        assertTrue(excludeError.getMessage().contains("requires 2 value(s)"));
+                writeOptions("bom.args", "\uFEFF-march=compatibility\n")));
+        assertTrue(bomError.getMessage().contains("BOM"));
+    }
+    
+    static Stream<Arguments> ambiguousOptionsSyntax() {
+        return Stream.of(
+            Arguments.of("-march=\"compatibility", "quoting and escape sequences"),
+            Arguments.of("'-march=compatibility'", "quoting and escape sequences"),
+            Arguments.of("-H:IncludeResources=config/\\d+", "quoting and escape sequences"),
+            Arguments.of("\"-march=compatibility\n--shared\"",
+                "quoting and escape sequences"),
+            Arguments.of("--initialize-at-run-time io.netty,io.grpc",
+                "multiple arguments or values"),
+            Arguments.of("--exclude-config jar pattern", "multiple arguments or values"),
+            Arguments.of("-cp /tmp/classes", "multiple arguments or values"),
+            Arguments.of("-p /x", "multiple arguments or values"),
+            Arguments.of("-m java.base/x", "multiple arguments or values"),
+            Arguments.of("-o out", "multiple arguments or values"),
+            Arguments.of("-march=compatibility # inline", "inline comments"),
+            Arguments.of("# native-image: recursive-argument-files\n-march=compatibility",
+                "directives"),
+            Arguments.of("# native-image: value-continuations\n-march=compatibility",
+                "directives"));
     }
     
     @ParameterizedTest
-    @ValueSource(strings = {"@other.args", "--exclude-config\njar\n@pattern"})
+    @MethodSource("ambiguousOptionsSyntax")
+    void shouldRejectAmbiguousAdditionalOptionsSyntax(String content, String reason)
+        throws Exception {
+        Path options = writeOptions("ambiguous.args", content + "\n");
+        IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
+            () -> NacosNativeBuild.loadAdditionalOptions(options));
+        assertTrue(error.getMessage().contains(reason));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"@other.args", "-march=compatibility\n@other.args"})
     void shouldRejectNestedArgumentFiles(String content) throws Exception {
         Path options = writeOptions("nested.args", content + "\n");
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
@@ -358,12 +384,12 @@ class NacosNativeBuildTest {
     }
     
     @ParameterizedTest
-    @ValueSource(strings = {"-cp /tmp/classes", "--class-path=/x", "-p /x",
-        "--module-path=/x", "--module=java.base/x", "-m java.base/x", "-o out",
-        "--output=out", "-H:Name=nacos", "-H:Path=/tmp", "--shared", "--no-fallback",
-        "--fallback", "--main-class=com.example.Main", "-H:MainClass=com.example.Main",
-        "-H:ConfigurationFileDirectories=/tmp/meta", "-H:ReflectionConfigurationFiles=/tmp/x",
-        "com.example.Main"})
+    @ValueSource(strings = {"-cp", "--class-path=/x", "-p", "--module-path=/x",
+        "--module=java.base/x", "-m", "-o", "--output=out", "-H:Name=nacos", "-H:Path=/tmp",
+        "--shared", "-H:+SharedLibrary", "--dry-run", "--exclude-config", "--exclude-config=.*",
+        "--no-fallback", "--fallback", "--main-class=com.example.Main",
+        "-H:MainClass=com.example.Main", "-H:ConfigurationFileDirectories=/tmp/meta",
+        "-H:ReflectionConfigurationFiles=/tmp/x", "com.example.Main"})
     void shouldRejectConflictingAdditionalOptions(String content) throws Exception {
         Path options = writeOptions("conflict.args", content + "\n");
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,

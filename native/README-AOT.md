@@ -141,9 +141,12 @@ mvn -B '-Pnative,release-native,!dev' -pl distribution -am clean package \
   -Dnacos.native.options='/absolute/path/build/native-options.args'
 ```
 
-Quote paths containing spaces. The file uses GraalVM's Native Image argument syntax, which follows
-the Java launcher argument-file syntax: arguments are separated by whitespace, `#` starts a comment,
-and quotes group values containing spaces. Only one file is supported; nested `@file` references and
+Quote paths containing spaces. The file uses a restricted subset of GraalVM's Native Image
+argument-file syntax: put one option per line, use the `--option=value` or `-H:Option=value` form
+for options that take values, and put comments on their own lines beginning with `#`. Quoting,
+escape sequences, inline comments, multiple arguments or values on one line, and Native Image
+argument-file directives (`# native-image:`) are rejected so that Nacos' validation and GraalVM
+always parse the same arguments. Only one file is supported; nested `@file` references and
 positional arguments are rejected. The property is build-time input only: it is not read from
 `application.properties` and the running Nacos Server never reads it.
 
@@ -155,21 +158,22 @@ Example `native-options.args`:
 -march=compatibility
 -J-Xmx10g
 --parallelism=4
+--initialize-at-run-time=io.netty,io.grpc
 ```
 
 Precedence and restrictions:
 
 - The build sets its required classpath, main class, output name and directory, metadata directories
   and `--no-fallback` itself. Options that change or duplicate those controls are rejected explicitly:
-  classpath and module options (`-cp`, `-classpath`, `--class-path`, `-p`, `--module-path`,
-  `--module`, `-m`, `--add-modules`, `--limit-modules`), output and packaging options (`-o`,
-  `--output`, `-H:Name`, `-H:Path`, `--shared`, `--fallback`, `--no-fallback`), entry point options
+  classpath, module and metadata exclusion options (`-cp`, `-classpath`, `--class-path`, `-p`,
+  `--module-path`, `--module`, `-m`, `--add-modules`, `--limit-modules`, `--exclude-config`),
+  output and packaging options (`-o`, `--output`, `-H:Name`, `-H:Path`, `--shared`,
+  `-H:+SharedLibrary`, `--dry-run`, `--fallback`, `--no-fallback`), entry point options
   (`--main-class`, `-H:MainClass`) and reachability metadata configuration files
   (`-H:*ConfigurationFile*`). Add extra metadata directories through `nacos.native.metadata`.
 - The file is appended after the default build arguments. A repeated tuning option therefore takes
   precedence, including `-J-Xmx` (default `-J-Xmx8g`) and `--parallelism` (default
-  `--parallelism=2`). Prefer the `--option=value` form for options that take values;
-  `--exclude-config` accepts its two following arguments.
+  `--parallelism=2`).
 - `--exact-reachability-metadata` is accepted as a diagnostic option but logs a warning because it is
   not intended for release builds. `-march=compatibility` is opt-in and does not change the default
   CPU target.
