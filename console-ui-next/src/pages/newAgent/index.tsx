@@ -35,6 +35,7 @@ import { cn } from '@/lib/utils';
 import { useNamespaceStore } from '@/stores/namespace-store';
 import type {
   A2aImportProjection,
+  AcpImportProjection,
   AgentEditorMode,
   AgentEditorValues,
   DeclaredEndpointEditorValue,
@@ -44,6 +45,7 @@ import type {
   StructuredProtocolEditorValues,
 } from './agent-console-model';
 import {
+  AcpValidationError,
   buildDraftCreateData,
   buildDraftUpdateData,
   buildMetadataUpdateData,
@@ -54,12 +56,21 @@ import {
   formatProtocolLabel,
   metadataToEditorValues,
   projectA2aAgentCard,
+  projectAcpRegistryEntry,
   updateA2aAgentCardEndpoints,
+  validateAcpEditor,
+  validateAcpAgentName,
   validateAgUiRunUrl,
   validateChatUrl,
 } from './agent-console-model';
 
 type CreatePath = 'choose' | 'import' | 'new';
+
+type KnownImportProtocol = 'a2a' | 'acp';
+
+type ImportProjectionResult =
+  | { protocol: 'a2a'; value: A2aImportProjection | null; error: string }
+  | { protocol: 'acp'; value: AcpImportProjection | null; error: string };
 
 const DEFAULT_AGENT_CARD = JSON.stringify({
   name: '',
@@ -99,6 +110,10 @@ function emptyValues(
     status: 'enable',
     protocolEditorKind: 'a2a',
     agUiUrl: '',
+    acpRegistryEntry: '',
+    acpProtocolVersion: '',
+    acpRemoteUri: '',
+    acpRemoteTransport: '',
     chatUrl: '',
     chatModel: '',
     agentCard: DEFAULT_AGENT_CARD,
@@ -144,8 +159,14 @@ export default function NewAgentPage() {
     mode === 'create' ? 'choose' : 'new',
   );
   const [createStep, setCreateStep] = useState(0);
+  const [importProtocol, setImportProtocol] = useState<KnownImportProtocol>('a2a');
   const [importAgentCard, setImportAgentCard] = useState('');
   const [importVersion, setImportVersion] = useState('0.0.1');
+  const [importAcpRegistryEntry, setImportAcpRegistryEntry] = useState('');
+  const [importAcpAgentName, setImportAcpAgentName] = useState<string | null>(null);
+  const [importAcpProtocolVersion, setImportAcpProtocolVersion] = useState('');
+  const [importAcpRemoteUri, setImportAcpRemoteUri] = useState('');
+  const [importAcpRemoteTransport, setImportAcpRemoteTransport] = useState('');
   const [protocolEditors, setProtocolEditors] = useState<StructuredProtocolEditorValues[]>([
     createStructuredProtocolEditor('a2a', DEFAULT_AGENT_CARD),
   ]);
@@ -172,19 +193,60 @@ export default function NewAgentPage() {
         ? t('agent.createDraft')
         : t('agent.createAgent');
 
-  const importProjection = useMemo(() => {
-    if (mode !== 'create' || createPath !== 'import' || !importAgentCard.trim()) {
+  const importProjection = useMemo<ImportProjectionResult | null>(() => {
+    if (mode !== 'create' || createPath !== 'import') {
+      return null;
+    }
+    if (importProtocol === 'a2a') {
+      if (!importAgentCard.trim()) {
+        return null;
+      }
+      try {
+        return { protocol: 'a2a', value: projectA2aAgentCard(importAgentCard, importVersion), error: '' };
+      } catch (error) {
+        return {
+          protocol: 'a2a',
+          value: null,
+          error: error instanceof Error ? error.message : t('agent.jsonFormatError'),
+        };
+      }
+    }
+    if (!importAcpRegistryEntry.trim()) {
       return null;
     }
     try {
-      return { value: projectA2aAgentCard(importAgentCard, importVersion), error: '' };
+      return {
+        protocol: 'acp',
+        value: projectAcpRegistryEntry(importAcpRegistryEntry, {
+          agentName: importAcpAgentName,
+          protocolVersion: importAcpProtocolVersion,
+          remoteUri: importAcpRemoteUri,
+          remoteTransport: importAcpRemoteTransport,
+        }),
+        error: '',
+      };
     } catch (error) {
       return {
+        protocol: 'acp',
         value: null,
-        error: error instanceof Error ? error.message : t('agent.jsonFormatError'),
+        error: error instanceof AcpValidationError
+          ? t(`agent.${error.code}`, error.params)
+          : error instanceof Error ? error.message : t('agent.jsonFormatError'),
       };
     }
-  }, [createPath, importAgentCard, importVersion, mode, t]);
+  }, [
+    createPath,
+    importAcpAgentName,
+    importAcpProtocolVersion,
+    importAcpRegistryEntry,
+    importAcpRemoteTransport,
+    importAcpRemoteUri,
+    importAgentCard,
+    importProtocol,
+    importVersion,
+    mode,
+    t,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -287,6 +349,39 @@ export default function NewAgentPage() {
         return;
       }
       if (mode === 'create' && createPath === 'import') {
+        if (importProtocol === 'acp') {
+          const projection = projectAcpRegistryEntry(importAcpRegistryEntry, {
+            agentName: importAcpAgentName,
+            protocolVersion: importAcpProtocolVersion,
+            remoteUri: importAcpRemoteUri,
+            remoteTransport: importAcpRemoteTransport,
+          });
+          const importedValues: AgentEditorValues = {
+            ...values,
+            agentName: projection.agentName,
+            version: projection.version,
+            displayName: projection.displayName,
+            description: projection.description,
+            protocolEditorKind: 'acp',
+            acpRegistryEntry: projection.protocolEditor.acpRegistryEntry,
+            acpProtocolVersion: projection.protocolEditor.acpProtocolVersion,
+            acpRemoteUri: projection.protocolEditor.acpRemoteUri,
+            acpRemoteTransport: projection.protocolEditor.acpRemoteTransport,
+            endpointSourceMode: projection.protocolEditor.endpointSourceMode,
+            declaredEndpoints: projection.protocolEditor.declaredEndpoints,
+            changeDescription: t('agent.importAcpChangeDescription'),
+          };
+          const response = await agentApi.createDraft(buildDraftCreateData(
+            namespaceId,
+            importedValues,
+            true,
+            'direct',
+            [projection.protocolEditor],
+          ));
+          toast.success(t('agent.createDraftSuccess'));
+          goToDetail(response.data.agentName, response.data.version);
+          return;
+        }
         const projection = projectA2aAgentCard(importAgentCard, importVersion);
         const importedValues: AgentEditorValues = {
           ...values,
@@ -318,7 +413,9 @@ export default function NewAgentPage() {
       toast.success(t('agent.createDraftSuccess'));
       goToDetail(response.data.agentName, response.data.version);
     } catch (error) {
-      if (error instanceof Error && !('response' in error)) {
+      if (error instanceof AcpValidationError) {
+        toast.error(t(`agent.${error.code}`, error.params));
+      } else if (error instanceof Error && !('response' in error)) {
         toast.error(error.message);
       }
     } finally {
@@ -359,11 +456,23 @@ export default function NewAgentPage() {
 
       {mode === 'create' && createPath === 'import' && (
         <KnownProtocolImport
+          protocol={importProtocol}
           agentCard={importAgentCard}
           fallbackVersion={importVersion}
+          acpRegistryEntry={importAcpRegistryEntry}
+          acpAgentName={importAcpAgentName}
+          acpProtocolVersion={importAcpProtocolVersion}
+          acpRemoteUri={importAcpRemoteUri}
+          acpRemoteTransport={importAcpRemoteTransport}
           projection={importProjection}
+          onProtocolChange={setImportProtocol}
           onAgentCardChange={setImportAgentCard}
           onFallbackVersionChange={setImportVersion}
+          onAcpRegistryEntryChange={setImportAcpRegistryEntry}
+          onAcpAgentNameChange={setImportAcpAgentName}
+          onAcpProtocolVersionChange={setImportAcpProtocolVersion}
+          onAcpRemoteUriChange={setImportAcpRemoteUri}
+          onAcpRemoteTransportChange={setImportAcpRemoteTransport}
         />
       )}
 
@@ -392,6 +501,7 @@ export default function NewAgentPage() {
           <MultiProtocolEditor
             editors={protocolEditors}
             activeIndex={activeProtocolIndex}
+            agentVersion={values.version}
             setEditors={setProtocolEditors}
             setActiveIndex={setActiveProtocolIndex}
           />
@@ -503,77 +613,231 @@ function CreatePathSelection({ onSelect }: { onSelect: (value: CreatePath) => vo
 }
 
 function KnownProtocolImport({
+  protocol,
   agentCard,
   fallbackVersion,
+  acpRegistryEntry,
+  acpAgentName,
+  acpProtocolVersion,
+  acpRemoteUri,
+  acpRemoteTransport,
   projection,
+  onProtocolChange,
   onAgentCardChange,
   onFallbackVersionChange,
+  onAcpRegistryEntryChange,
+  onAcpAgentNameChange,
+  onAcpProtocolVersionChange,
+  onAcpRemoteUriChange,
+  onAcpRemoteTransportChange,
 }: {
+  protocol: KnownImportProtocol;
   agentCard: string;
   fallbackVersion: string;
-  projection: { value: A2aImportProjection | null; error: string } | null;
+  acpRegistryEntry: string;
+  acpAgentName: string | null;
+  acpProtocolVersion: string;
+  acpRemoteUri: string;
+  acpRemoteTransport: string;
+  projection: ImportProjectionResult | null;
+  onProtocolChange: (value: KnownImportProtocol) => void;
   onAgentCardChange: (value: string) => void;
   onFallbackVersionChange: (value: string) => void;
+  onAcpRegistryEntryChange: (value: string) => void;
+  onAcpAgentNameChange: (value: string) => void;
+  onAcpProtocolVersionChange: (value: string) => void;
+  onAcpRemoteUriChange: (value: string) => void;
+  onAcpRemoteTransportChange: (value: string) => void;
 }) {
   const { t } = useTranslation();
+  const acpValidation = protocol === 'acp'
+    ? validateAcpEditor(acpRegistryEntry, acpRemoteUri, acpRemoteTransport, acpProtocolVersion)
+    : null;
+  const acpErrorText = (error: AcpValidationError | null) => (
+    error ? t(`agent.${error.code}`, error.params) : ''
+  );
+  const acpEntryError = acpRegistryEntry.trim() && acpValidation?.entryError
+    ? acpErrorText(acpValidation.entryError)
+    : '';
+  const acpUriError = acpErrorText(acpValidation?.uriError ?? null);
+  const acpTransportError = acpErrorText(acpValidation?.transportError ?? null);
+  const acpProtocolVersionError = acpErrorText(acpValidation?.protocolVersionError ?? null);
+  const importedAgentName = acpAgentName ?? acpValidation?.summary?.id ?? '';
+  let acpAgentNameError = '';
+  if (acpAgentName !== null || acpValidation?.summary) {
+    try {
+      validateAcpAgentName(importedAgentName);
+    } catch (error) {
+      acpAgentNameError = acpErrorText(error as AcpValidationError);
+    }
+  }
+  const acpProjection = projection?.protocol === 'acp' ? projection.value : null;
+  const a2aProjection = projection?.protocol === 'a2a' ? projection : null;
+
   return (
     <EditorCard icon={<Download className="h-4 w-4" />} title={t('agent.importKnownProtocol')}>
       <div className="space-y-5">
         <SelectField
           label={t('agent.knownProtocol')}
-          value="a2a"
-          options={[{ value: 'a2a', label: 'A2A' }]}
-          onChange={() => undefined}
+          value={protocol}
+          options={[
+            { value: 'a2a', label: 'A2A' },
+            { value: 'acp', label: 'ACP' },
+          ]}
+          onChange={(value) => onProtocolChange(value as KnownImportProtocol)}
         />
-        <div className="space-y-2">
-          <Label>
-            {t('agent.initialVersion')} <span className="text-destructive">*</span>
-          </Label>
-          <Input
-            value={fallbackVersion}
-            placeholder="0.0.1"
-            onChange={(event) => onFallbackVersionChange(event.target.value)}
-          />
-          <p className="text-xs leading-5 text-muted-foreground">
-            {t('agent.importVersionHelp')}
-          </p>
-        </div>
-        <div className="space-y-2">
-          <Label>
-            {t('agent.agentCard')} <span className="text-destructive">*</span>
-          </Label>
-          <Textarea
-            value={agentCard}
-            rows={24}
-            className="font-mono text-xs"
-            placeholder={t('agent.agentCardPlaceholder')}
-            onChange={(event) => onAgentCardChange(event.target.value)}
-          />
-          <p className="text-xs leading-5 text-muted-foreground">
-            {t('agent.importAgentCardHelp')}
-          </p>
-        </div>
-        {projection?.error && (
-          <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-            {projection.error}
-          </div>
+        {protocol === 'a2a' ? (
+          <>
+            <div className="space-y-2">
+              <Label>
+                {t('agent.initialVersion')} <span className="text-destructive">*</span>
+              </Label>
+              <Input
+                value={fallbackVersion}
+                placeholder="0.0.1"
+                onChange={(event) => onFallbackVersionChange(event.target.value)}
+              />
+              <p className="text-xs leading-5 text-muted-foreground">
+                {t('agent.importVersionHelp')}
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Label>
+                {t('agent.agentCard')} <span className="text-destructive">*</span>
+              </Label>
+              <Textarea
+                value={agentCard}
+                rows={24}
+                className="font-mono text-xs"
+                placeholder={t('agent.agentCardPlaceholder')}
+                onChange={(event) => onAgentCardChange(event.target.value)}
+              />
+              <p className="text-xs leading-5 text-muted-foreground">
+                {t('agent.importAgentCardHelp')}
+              </p>
+            </div>
+            {a2aProjection?.error && (
+              <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+                {a2aProjection.error}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="space-y-2">
+              <Label>
+                {t('agent.acpRegistryEntry')} <span className="text-destructive">*</span>
+              </Label>
+              <Textarea
+                value={acpRegistryEntry}
+                rows={20}
+                className="font-mono text-xs"
+                placeholder={t('agent.acpRegistryEntryPlaceholder')}
+                onChange={(event) => onAcpRegistryEntryChange(event.target.value)}
+              />
+              {acpEntryError ? (
+                <p className="text-xs leading-5 text-destructive">{acpEntryError}</p>
+              ) : (
+                <p className="text-xs leading-5 text-muted-foreground">
+                  {t('agent.acpRegistryEntryHelp')}
+                </p>
+              )}
+            </div>
+            <div className="space-y-2">
+              <Field
+                label={t('agent.agentName')}
+                required
+                value={importedAgentName}
+                onChange={onAcpAgentNameChange}
+              />
+              <p className={cn('text-xs leading-5', acpAgentNameError ? 'text-destructive' : 'text-muted-foreground')}>
+                {acpAgentNameError || t('agent.acpAgentNameHelp')}
+              </p>
+            </div>
+            <div className="space-y-2">
+              <Field
+                label={t('agent.protocolVersion')}
+                value={acpProtocolVersion}
+                placeholder={t('agent.acpProtocolVersionPlaceholder')}
+                onChange={onAcpProtocolVersionChange}
+              />
+              <p className={cn('text-xs leading-5', acpProtocolVersionError ? 'text-destructive' : 'text-muted-foreground')}>
+                {acpProtocolVersionError || t('agent.acpProtocolVersionHelp')}
+              </p>
+            </div>
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="space-y-2">
+                  <Field
+                    label={t('agent.acpRemoteUri')}
+                    value={acpRemoteUri}
+                    placeholder={t('agent.acpRemoteUriPlaceholder')}
+                    onChange={onAcpRemoteUriChange}
+                  />
+                  {acpUriError && (
+                    <p className="text-xs leading-5 text-destructive">{acpUriError}</p>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  <Field
+                    label={t('agent.acpRemoteTransport')}
+                    value={acpRemoteTransport}
+                    placeholder={t('agent.acpRemoteTransportPlaceholder')}
+                    onChange={onAcpRemoteTransportChange}
+                  />
+                  {acpTransportError && (
+                    <p className="text-xs leading-5 text-destructive">{acpTransportError}</p>
+                  )}
+                </div>
+              </div>
+              <p className="text-xs leading-5 text-muted-foreground">
+                {t('agent.acpRemoteHelp')}
+              </p>
+            </div>
+          </>
         )}
-        {projection?.value && (
+        {a2aProjection?.value && (
           <div className="rounded-xl border bg-muted/20 p-4">
             <div className="mb-3 flex items-center gap-2">
               <Check className="h-4 w-4 text-emerald-600" />
               <h3 className="text-sm font-semibold">{t('agent.importPreview')}</h3>
             </div>
             <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
-              <PreviewField label={t('agent.agentName')} value={projection.value.agentName} />
-              <PreviewField label={t('agent.version')} value={projection.value.version} />
+              <PreviewField label={t('agent.agentName')} value={a2aProjection.value.agentName} />
+              <PreviewField label={t('agent.version')} value={a2aProjection.value.version} />
               <PreviewField label={t('agent.protocol')} value="A2A" />
               <PreviewField
                 label={t('agent.declaredEndpoints')}
                 value={String(
-                  JSON.parse(projection.value.protocolEditor.agentCard).supportedInterfaces.length,
+                  JSON.parse(a2aProjection.value.protocolEditor.agentCard).supportedInterfaces.length,
                 )}
               />
+            </div>
+          </div>
+        )}
+        {acpProjection && (
+          <div className="rounded-xl border bg-muted/20 p-4">
+            <div className="mb-3 flex items-center gap-2">
+              <Check className="h-4 w-4 text-emerald-600" />
+              <h3 className="text-sm font-semibold">{t('agent.importPreview')}</h3>
+            </div>
+            <div className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+              <PreviewField label={t('agent.agentName')} value={acpProjection.agentName} />
+              <PreviewField label={t('agent.displayName')} value={acpProjection.displayName} />
+              <PreviewField label={t('agent.version')} value={acpProjection.version} />
+              <PreviewField label={t('agent.protocol')} value="ACP" />
+              <PreviewField label={t('agent.acpRegistryId')} value={acpProjection.registryId} />
+              <PreviewField
+                label={t('agent.acpDistribution')}
+                value={acpProjection.distributionTypes.join(', ')}
+              />
+              <PreviewField
+                label={t('agent.declaredEndpoints')}
+                value={String(acpProjection.protocolEditor.declaredEndpoints.length)}
+              />
+              <div className="sm:col-span-2">
+                <PreviewField label={t('agent.description')} value={acpProjection.description} />
+              </div>
             </div>
           </div>
         )}
@@ -776,11 +1040,13 @@ function VersionEditor({
 function MultiProtocolEditor({
   editors,
   activeIndex,
+  agentVersion,
   setEditors,
   setActiveIndex,
 }: {
   editors: StructuredProtocolEditorValues[];
   activeIndex: number;
+  agentVersion: string;
   setEditors: (value: StructuredProtocolEditorValues[]) => void;
   setActiveIndex: (value: number) => void;
 }) {
@@ -883,7 +1149,11 @@ function MultiProtocolEditor({
                   </Button>
                 </div>
               </div>
-              <StructuredProtocolFields editor={selectedEditor} onChange={updateSelected} />
+              <StructuredProtocolFields
+                editor={selectedEditor}
+                agentVersion={agentVersion}
+                onChange={updateSelected}
+              />
             </TabsContent>
           )}
         </Tabs>
@@ -894,9 +1164,11 @@ function MultiProtocolEditor({
 
 function StructuredProtocolFields({
   editor,
+  agentVersion,
   onChange,
 }: {
   editor: StructuredProtocolEditorValues;
+  agentVersion: string;
   onChange: (value: StructuredProtocolEditorValues) => void;
 }) {
   const { t } = useTranslation();
@@ -944,6 +1216,23 @@ function StructuredProtocolFields({
       urlError = isChat ? t('agent.chatInvalidUrl') : t('agent.agUiInvalidUrl');
     }
   }
+  const acpValidation = editor.protocolEditorKind === 'acp'
+    ? validateAcpEditor(editor.acpRegistryEntry, editor.acpRemoteUri, editor.acpRemoteTransport, editor.acpProtocolVersion)
+    : null;
+  const acpErrorText = (error: AcpValidationError | null) => (
+    error ? t(`agent.${error.code}`, error.params) : ''
+  );
+  const acpEntryError = editor.acpRegistryEntry.trim() && acpValidation?.entryError
+    ? acpErrorText(acpValidation.entryError)
+    : '';
+  const acpUriError = acpErrorText(acpValidation?.uriError ?? null);
+  const acpTransportError = acpErrorText(acpValidation?.transportError ?? null);
+  const acpProtocolVersionError = acpErrorText(acpValidation?.protocolVersionError ?? null);
+  const acpEntryVersion = acpValidation?.summary?.version || '';
+  const acpVersionMismatch = Boolean(
+    acpEntryVersion && agentVersion.trim() && acpEntryVersion !== agentVersion.trim(),
+  );
+  const acpDeclaredEndpoints = acpValidation?.declaredEndpoints ?? [];
 
   return (
     <div className="space-y-5">
@@ -953,6 +1242,7 @@ function StructuredProtocolFields({
         options={[
           { value: 'a2a', label: 'A2A' },
           { value: 'ag-ui', label: 'AG-UI' },
+          { value: 'acp', label: 'ACP' },
           {
             value: 'openai-chat-completions',
             label: formatProtocolLabel('openai-chat-completions'),
@@ -1040,6 +1330,114 @@ function StructuredProtocolFields({
               />
             </div>
           )}
+        </div>
+      )}
+      {editor.protocolEditorKind === 'acp' && (
+        <div className="space-y-5">
+          <div className="space-y-2">
+            <Label>
+              {t('agent.acpRegistryEntry')} <span className="text-destructive">*</span>
+            </Label>
+            <Textarea
+              value={editor.acpRegistryEntry}
+              rows={18}
+              className="font-mono text-xs"
+              placeholder={t('agent.acpRegistryEntryPlaceholder')}
+              onChange={(event) => setEditorValue('acpRegistryEntry', event.target.value)}
+            />
+            {acpEntryError ? (
+              <p className="text-xs leading-5 text-destructive">{acpEntryError}</p>
+            ) : (
+              <p className="text-xs leading-5 text-muted-foreground">
+                {t('agent.acpRegistryEntryHelp')}
+              </p>
+            )}
+          </div>
+          {acpVersionMismatch && (
+            <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs leading-5 text-amber-700 dark:text-amber-400">
+              {t('agent.acpVersionMismatch', {
+                entryVersion: acpEntryVersion,
+                version: agentVersion.trim(),
+              })}
+            </p>
+          )}
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            <div className="space-y-2">
+              <Field
+                label={t('agent.protocolVersion')}
+                value={editor.acpProtocolVersion}
+                placeholder={t('agent.acpProtocolVersionPlaceholder')}
+                onChange={(value) => setEditorValue('acpProtocolVersion', value)}
+              />
+              <p className={cn('text-xs leading-5', acpProtocolVersionError ? 'text-destructive' : 'text-muted-foreground')}>
+                {acpProtocolVersionError || t('agent.acpProtocolVersionHelp')}
+              </p>
+            </div>
+            <EndpointSourceSelect
+              value={editor.endpointSourceMode}
+              onChange={(value) => setEditorValue('endpointSourceMode', value)}
+            />
+          </div>
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="space-y-2">
+                <Field
+                  label={t('agent.acpRemoteUri')}
+                  value={editor.acpRemoteUri}
+                  placeholder={t('agent.acpRemoteUriPlaceholder')}
+                  onChange={(value) => setEditorValue('acpRemoteUri', value)}
+                />
+                {acpUriError && (
+                  <p className="text-xs leading-5 text-destructive">{acpUriError}</p>
+                )}
+              </div>
+              <div className="space-y-2">
+                <Field
+                  label={t('agent.acpRemoteTransport')}
+                  value={editor.acpRemoteTransport}
+                  placeholder={t('agent.acpRemoteTransportPlaceholder')}
+                  onChange={(value) => setEditorValue('acpRemoteTransport', value)}
+                />
+                {acpTransportError && (
+                  <p className="text-xs leading-5 text-destructive">{acpTransportError}</p>
+                )}
+              </div>
+            </div>
+            <p className="text-xs leading-5 text-muted-foreground">
+              {t('agent.acpRemoteHelp')}
+            </p>
+          </div>
+          <div className="space-y-3">
+            <div>
+              <Label>{t('agent.declaredEndpoints')}</Label>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">
+                {t('agent.acpDeclaredEndpointsHelp')}
+              </p>
+            </div>
+            {acpDeclaredEndpoints.length === 0 ? (
+              <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+                {t('agent.acpStdioOnly')}
+              </div>
+            ) : acpDeclaredEndpoints.map((endpoint, index) => (
+              <div
+                key={index}
+                className="grid grid-cols-1 items-end gap-3 rounded-lg border bg-muted/10 p-3 md:grid-cols-2"
+              >
+                <Field
+                  label={t('agent.endpointUri')}
+                  value={endpoint.uri}
+                  disabled
+                  onChange={() => undefined}
+                />
+                <Field
+                  label={t('agent.transport')}
+                  value={endpoint.transport}
+                  disabled
+                  onChange={() => undefined}
+                />
+              </div>
+            ))}
+          </div>
         </div>
       )}
       {editor.protocolEditorKind === 'custom' && (

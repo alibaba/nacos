@@ -31,7 +31,7 @@ export type AgentEditorMode = 'create' | 'metadata' | 'draft-create' | 'draft-ed
 
 export type DraftContentMode = 'direct' | 'copy';
 
-export type ProtocolEditorKind = 'a2a' | 'ag-ui' | 'openai-chat-completions' | 'custom' | 'raw';
+export type ProtocolEditorKind = 'a2a' | 'ag-ui' | 'openai-chat-completions' | 'acp' | 'custom' | 'raw';
 
 export type StructuredProtocolEditorKind = Exclude<ProtocolEditorKind, 'raw'>;
 
@@ -52,6 +52,10 @@ export interface StructuredProtocolEditorValues extends ChatEditorFields {
   originalCustomInterface?: AgentCallInterface;
   protocolEditorKind: StructuredProtocolEditorKind;
   agUiUrl: string;
+  acpRegistryEntry: string;
+  acpProtocolVersion: string;
+  acpRemoteUri: string;
+  acpRemoteTransport: string;
   agentCard: string;
   customProtocol: string;
   customProtocolVersion: string;
@@ -70,6 +74,69 @@ export interface A2aImportProjection {
   providerUrl: string;
   tags: string;
   protocolEditor: StructuredProtocolEditorValues;
+}
+
+export interface AcpImportProjection {
+  agentName: string;
+  version: string;
+  displayName: string;
+  description: string;
+  registryId: string;
+  distributionTypes: string[];
+  protocolEditor: StructuredProtocolEditorValues;
+}
+
+export interface AcpRegistryEntrySummary {
+  entry: Record<string, unknown>;
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  distributionTypes: string[];
+}
+
+export interface AcpProtocolOptions {
+  agentName?: string | null;
+  protocolVersion?: string;
+  remoteUri?: string;
+  remoteTransport?: string;
+}
+
+export type AcpValidationErrorCode =
+  | 'acpRegistryRequired'
+  | 'acpRegistryInvalidJson'
+  | 'acpRegistrySingleEntry'
+  | 'acpRegistryMissingFields'
+  | 'acpRegistryInvalidVersion'
+  | 'acpRegistryDisplayNameTooLong'
+  | 'acpRegistryUnsupportedDistribution'
+  | 'acpRegistryInvalidBinaryTarget'
+  | 'acpAgentNameInvalid'
+  | 'acpProtocolVersionInvalid'
+  | 'acpRemotePairRequired'
+  | 'acpRemoteInvalidUri'
+  | 'acpRemoteInvalidTransport';
+
+export class AcpValidationError extends Error {
+  readonly code: AcpValidationErrorCode;
+  readonly params: Record<string, string>;
+
+  constructor(code: AcpValidationErrorCode, message: string, params: Record<string, string> = {}) {
+    super(message);
+    this.name = 'AcpValidationError';
+    this.code = code;
+    this.params = params;
+  }
+}
+
+export interface AcpEditorValidation {
+  summary: AcpRegistryEntrySummary | null;
+  entryError: AcpValidationError | null;
+  uriError: AcpValidationError | null;
+  transportError: AcpValidationError | null;
+  protocolVersionError: AcpValidationError | null;
+  remote: { uri: string; transport: string } | null;
+  declaredEndpoints: DeclaredEndpointEditorValue[];
 }
 
 export type AgentVersionAction =
@@ -96,6 +163,10 @@ export interface AgentEditorValues extends ChatEditorFields {
   status: 'enable' | 'disable';
   protocolEditorKind: ProtocolEditorKind;
   agUiUrl: string;
+  acpRegistryEntry: string;
+  acpProtocolVersion: string;
+  acpRemoteUri: string;
+  acpRemoteTransport: string;
   agentCard: string;
   customProtocol: string;
   customProtocolVersion: string;
@@ -150,6 +221,7 @@ function validateTransport(value: string): string {
 }
 
 const MAX_ENDPOINT_URI_LENGTH = 2048;
+const MAX_ACP_DISPLAY_NAME_CODE_POINTS = 128;
 
 function isIpv4Candidate(host: string): boolean {
   let dots = 0;
@@ -444,6 +516,316 @@ export function validateChatUrl(value: string): string {
   return uri;
 }
 
+function isValidAgentVersion(value: string): boolean {
+  if (!value || value.length > 64) {
+    return false;
+  }
+  const separator = value.indexOf('-');
+  const core = separator < 0 ? value : value.slice(0, separator);
+  const prerelease = separator < 0 ? '' : value.slice(separator + 1);
+  const coreParts = core.split('.');
+  if (coreParts.length !== 3
+      || coreParts.some((part) => !/^(?:0|[1-9][0-9]*)$/.test(part))) {
+    return false;
+  }
+  if (separator < 0) {
+    return true;
+  }
+  if (!prerelease) {
+    return false;
+  }
+  return prerelease.split('.').every((part) => {
+    if (!/^[0-9A-Za-z-]+$/.test(part)) {
+      return false;
+    }
+    return !(/^[0-9]+$/.test(part) && part.length > 1 && part.startsWith('0'));
+  });
+}
+
+function acpDistributionTypes(distribution: Record<string, unknown>): string[] {
+  const types: string[] = [];
+  if (isObject(distribution.binary) && Object.keys(distribution.binary).length > 0) {
+    for (const [platform, target] of Object.entries(distribution.binary)) {
+      for (const field of ['archive', 'cmd'] as const) {
+        const value = isObject(target) ? target[field] : undefined;
+        const text = typeof value === 'string' ? value : '';
+        let valid = Boolean(text.trim());
+        if (valid && field === 'archive') {
+          try {
+            valid = /^[A-Za-z][A-Za-z0-9+.-]*:\S+$/.test(text);
+            new URL(text);
+          } catch {
+            valid = false;
+          }
+        }
+        if (!valid) {
+          throw new AcpValidationError(
+            'acpRegistryInvalidBinaryTarget',
+            `ACP binary target ${platform} requires a valid ${field}`,
+            { platform, field },
+          );
+        }
+      }
+    }
+    types.push('binary');
+  }
+  for (const type of ['npx', 'uvx'] as const) {
+    const value = distribution[type];
+    if (isObject(value) && optionalString(value.package)) {
+      types.push(type);
+    }
+  }
+  return types;
+}
+
+function acpRegistrySingleEntryError(): AcpValidationError {
+  return new AcpValidationError(
+    'acpRegistrySingleEntry',
+    'Paste a single ACP registry agent entry, not the registry index or an array',
+  );
+}
+
+function validateAcpRegistryEntry(parsed: unknown): AcpRegistryEntrySummary {
+  if (Array.isArray(parsed)) {
+    throw acpRegistrySingleEntryError();
+  }
+  if (!isObject(parsed)) {
+    throw new AcpValidationError(
+      'acpRegistryInvalidJson',
+      'ACP registry entry must be a JSON object',
+    );
+  }
+  if (Array.isArray(parsed.agents)) {
+    throw acpRegistrySingleEntryError();
+  }
+  const missing: string[] = [];
+  for (const field of ['id', 'name', 'version'] as const) {
+    const value = parsed[field];
+    if (typeof value !== 'string' || !value.trim()) {
+      missing.push(field);
+    }
+  }
+  if (parsed.distribution === undefined || parsed.distribution === null) {
+    missing.push('distribution');
+  }
+  if (missing.length > 0) {
+    const fields = missing.join(', ');
+    throw new AcpValidationError(
+      'acpRegistryMissingFields',
+      `ACP registry entry is missing required fields: ${fields}`,
+      { fields },
+    );
+  }
+  const id = (parsed.id as string).trim();
+  const name = (parsed.name as string).trim();
+  const version = parsed.version as string;
+  if (version !== version.trim() || !isValidAgentVersion(version)) {
+    throw new AcpValidationError(
+      'acpRegistryInvalidVersion',
+      `ACP registry entry version must be a valid semantic version: ${version}`,
+      { version },
+    );
+  }
+  if (!isObject(parsed.distribution)) {
+    throw new AcpValidationError(
+      'acpRegistryUnsupportedDistribution',
+      'ACP registry entry must contain a supported distribution: binary, npx, or uvx',
+    );
+  }
+  const distributionTypes = acpDistributionTypes(parsed.distribution);
+  if (distributionTypes.length === 0) {
+    throw new AcpValidationError(
+      'acpRegistryUnsupportedDistribution',
+      'ACP registry entry must contain a supported distribution: binary, npx, or uvx',
+    );
+  }
+  if ([...name].length > MAX_ACP_DISPLAY_NAME_CODE_POINTS) {
+    throw new AcpValidationError(
+      'acpRegistryDisplayNameTooLong',
+      `ACP registry entry name must be at most ${MAX_ACP_DISPLAY_NAME_CODE_POINTS} Unicode code points`,
+      { max: String(MAX_ACP_DISPLAY_NAME_CODE_POINTS) },
+    );
+  }
+  return {
+    entry: parsed,
+    id,
+    name,
+    version,
+    description: optionalString(parsed.description) || '',
+    distributionTypes,
+  };
+}
+
+export function parseAcpRegistryEntry(text: string): AcpRegistryEntrySummary {
+  if (!text.trim()) {
+    throw new AcpValidationError('acpRegistryRequired', 'ACP registry entry is required');
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new AcpValidationError(
+      'acpRegistryInvalidJson',
+      'ACP registry entry must be valid JSON',
+    );
+  }
+  return validateAcpRegistryEntry(parsed);
+}
+
+export function validateAcpAgentName(value: string): string {
+  const agentName = value.trim();
+  if (!/^[\x20-\x7E]{1,64}$/.test(agentName)) {
+    throw new AcpValidationError(
+      'acpAgentNameInvalid',
+      'Agent name must contain 1 to 64 printable ASCII characters and not be blank',
+    );
+  }
+  return agentName;
+}
+
+function validateAcpProtocolVersion(value: string): string | undefined {
+  const protocolVersion = value.trim();
+  if (!protocolVersion) {
+    return undefined;
+  }
+  if (!/^[\x21-\x7E]{1,64}$/.test(protocolVersion)) {
+    throw new AcpValidationError(
+      'acpProtocolVersionInvalid',
+      'ACP protocol version must contain 1 to 64 printable ASCII characters',
+    );
+  }
+  return protocolVersion;
+}
+
+export function validateAcpRemoteUri(value: string): string {
+  const uri = value.trim();
+  if (!uri) {
+    throw new AcpValidationError('acpRemoteInvalidUri', 'ACP remote URI is required');
+  }
+  try {
+    parseEndpointUri(uri);
+  } catch {
+    throw new AcpValidationError(
+      'acpRemoteInvalidUri',
+      `Invalid ACP remote URI: ${uri}`,
+      { uri },
+    );
+  }
+  return uri;
+}
+
+export function validateAcpRemoteTransport(value: string): string {
+  const transport = value.trim();
+  if (!transport) {
+    throw new AcpValidationError('acpRemoteInvalidTransport', 'ACP remote transport is required');
+  }
+  try {
+    return validateTransport(transport);
+  } catch {
+    throw new AcpValidationError(
+      'acpRemoteInvalidTransport',
+      'ACP remote transport must contain 1 to 64 letters, digits, +, or -',
+      { transport },
+    );
+  }
+}
+
+function validateAcpRemoteConfig(
+  remoteUri: string,
+  remoteTransport: string,
+): { uri: string; transport: string } | undefined {
+  const hasUri = Boolean(remoteUri.trim());
+  const hasTransport = Boolean(remoteTransport.trim());
+  if (!hasUri && !hasTransport) {
+    return undefined;
+  }
+  if (!hasUri || !hasTransport) {
+    throw new AcpValidationError(
+      'acpRemotePairRequired',
+      'ACP remote URI and transport must be provided together, or both left empty',
+    );
+  }
+  return {
+    uri: validateAcpRemoteUri(remoteUri),
+    transport: validateAcpRemoteTransport(remoteTransport),
+  };
+}
+
+function toAcpValidationError(error: unknown): AcpValidationError {
+  if (error instanceof AcpValidationError) {
+    return error;
+  }
+  return new AcpValidationError(
+    'acpRegistryInvalidJson',
+    error instanceof Error ? error.message : 'Invalid ACP registry entry',
+  );
+}
+
+export function validateAcpEditor(
+  registryEntryText: string,
+  remoteUri: string,
+  remoteTransport: string,
+  protocolVersion = '',
+): AcpEditorValidation {
+  let summary: AcpRegistryEntrySummary | null = null;
+  let entryError: AcpValidationError | null = null;
+  try {
+    summary = parseAcpRegistryEntry(registryEntryText);
+  } catch (error) {
+    entryError = toAcpValidationError(error);
+  }
+
+  let uriError: AcpValidationError | null = null;
+  let transportError: AcpValidationError | null = null;
+  const hasUri = Boolean(remoteUri.trim());
+  const hasTransport = Boolean(remoteTransport.trim());
+  if (hasUri && !hasTransport) {
+    transportError = new AcpValidationError(
+      'acpRemotePairRequired',
+      'ACP remote URI and transport must be provided together, or both left empty',
+    );
+  } else if (!hasUri && hasTransport) {
+    uriError = new AcpValidationError(
+      'acpRemotePairRequired',
+      'ACP remote URI and transport must be provided together, or both left empty',
+    );
+  }
+  let validUri = '';
+  let validTransport = '';
+  if (hasUri) {
+    try {
+      validUri = validateAcpRemoteUri(remoteUri);
+    } catch (error) {
+      uriError ??= toAcpValidationError(error);
+    }
+  }
+  if (hasTransport) {
+    try {
+      validTransport = validateAcpRemoteTransport(remoteTransport);
+    } catch (error) {
+      transportError ??= toAcpValidationError(error);
+    }
+  }
+  let protocolVersionError: AcpValidationError | null = null;
+  try {
+    validateAcpProtocolVersion(protocolVersion);
+  } catch (error) {
+    protocolVersionError = toAcpValidationError(error);
+  }
+  const remote = validUri && validTransport
+    ? { uri: validUri, transport: validTransport }
+    : null;
+  return {
+    summary,
+    entryError,
+    uriError,
+    transportError,
+    protocolVersionError,
+    remote,
+    declaredEndpoints: remote ? [{ uri: remote.uri, transport: remote.transport }] : [],
+  };
+}
+
 function endpointSourceOrder(mode: EndpointSourceMode): AgentCallInterface['endpointSourceOrder'] {
   switch (mode) {
     case 'declared-runtime':
@@ -498,7 +880,10 @@ export function formatProtocolLabel(protocol: string): string {
   if (normalized === 'a2a') {
     return 'A2A';
   }
-  return normalized === 'ag-ui' ? 'AG-UI' : protocol;
+  if (normalized === 'ag-ui') {
+    return 'AG-UI';
+  }
+  return normalized === 'acp' || normalized === 'agent-client-protocol' ? 'ACP' : protocol;
 }
 
 function normalizeA2aInterface(
@@ -673,6 +1058,10 @@ function editorFromValues(values: AgentEditorValues): StructuredProtocolEditorVa
     protocolEditorKind: values.protocolEditorKind,
     originalCustomInterface: values.originalCustomInterface,
     agUiUrl: values.agUiUrl,
+    acpRegistryEntry: values.acpRegistryEntry,
+    acpProtocolVersion: values.acpProtocolVersion,
+    acpRemoteUri: values.acpRemoteUri,
+    acpRemoteTransport: values.acpRemoteTransport,
     chatUrl: values.chatUrl,
     chatModel: values.chatModel,
     chatStreaming: values.chatStreaming,
@@ -714,6 +1103,21 @@ function buildStructuredCallInterface(
         : { url: uri },
       endpointSourceOrder: endpointSourceOrder(editor.endpointSourceMode),
       endpointSets: [{ source: 'DECLARED', endpoints: [{ uri, transport }] }],
+    };
+  }
+  if (editor.protocolEditorKind === 'acp') {
+    const { entry } = parseAcpRegistryEntry(editor.acpRegistryEntry);
+    const remote = validateAcpRemoteConfig(editor.acpRemoteUri, editor.acpRemoteTransport);
+    return {
+      protocol: 'agent-client-protocol',
+      protocolVersion: validateAcpProtocolVersion(editor.acpProtocolVersion),
+      descriptorMediaType: 'application/json',
+      nativeDescriptor: remote ? { registry: entry, remote } : { registry: entry },
+      endpointSourceOrder: endpointSourceOrder(editor.endpointSourceMode),
+      endpointSets: remote ? [{
+        source: 'DECLARED',
+        endpoints: [{ uri: remote.uri, transport: remote.transport }],
+      }] : undefined,
     };
   }
   if (editor.originalCustomInterface) {
@@ -870,7 +1274,7 @@ export function createStructuredProtocolEditor(
   kind: StructuredProtocolEditorKind = 'a2a',
   agentCard = '{}',
 ): StructuredProtocolEditorValues {
-  let declaredEndpoints: DeclaredEndpointEditorValue[] = [{
+  let declaredEndpoints: DeclaredEndpointEditorValue[] = kind === 'acp' ? [] : [{
     uri: '',
     transport: kind === 'ag-ui' ? 'HTTP+SSE' : 'HTTP',
   }];
@@ -884,6 +1288,10 @@ export function createStructuredProtocolEditor(
   return {
     protocolEditorKind: kind,
     agUiUrl: '',
+    acpRegistryEntry: '',
+    acpProtocolVersion: '',
+    acpRemoteUri: '',
+    acpRemoteTransport: '',
     chatUrl: '',
     chatModel: '',
     agentCard,
@@ -939,6 +1347,35 @@ export function projectA2aAgentCard(
       'a2a',
       JSON.stringify(normalized.card, null, 2),
     ),
+  };
+}
+
+export function projectAcpRegistryEntry(
+  text: string,
+  options: AcpProtocolOptions = {},
+): AcpImportProjection {
+  const summary = parseAcpRegistryEntry(text);
+  const agentName = validateAcpAgentName(options.agentName ?? summary.id);
+  const editor: StructuredProtocolEditorValues = {
+    ...createStructuredProtocolEditor('acp'),
+    acpRegistryEntry: JSON.stringify(summary.entry, null, 2),
+    acpProtocolVersion: (options.protocolVersion || '').trim(),
+    acpRemoteUri: (options.remoteUri || '').trim(),
+    acpRemoteTransport: (options.remoteTransport || '').trim(),
+  };
+  const callInterface = buildStructuredCallInterface(agentName, summary.version, editor);
+  editor.declaredEndpoints = declaredEndpointsOf(callInterface).map((endpoint) => ({
+    uri: endpoint.uri,
+    transport: endpoint.transport,
+  }));
+  return {
+    agentName,
+    version: summary.version,
+    displayName: summary.name,
+    description: summary.description,
+    registryId: summary.id,
+    distributionTypes: summary.distributionTypes,
+    protocolEditor: editor,
   };
 }
 
@@ -998,6 +1435,10 @@ export function metadataToEditorValues(agent: AgentSummary): AgentEditorValues {
     status: agent.status,
     protocolEditorKind: 'a2a',
     agUiUrl: '',
+    acpRegistryEntry: '',
+    acpProtocolVersion: '',
+    acpRemoteUri: '',
+    acpRemoteTransport: '',
     chatUrl: '',
     chatModel: '',
     agentCard: '',
@@ -1016,6 +1457,24 @@ export function metadataToEditorValues(agent: AgentSummary): AgentEditorValues {
 
 export function callInterfacesToText(callInterfaces: AgentCallInterface[]): string {
   return JSON.stringify(callInterfaces, null, 2);
+}
+
+function matchesCanonicalEndpointUri(endpointUri: string, descriptorUri: string): boolean {
+  if (endpointUri === descriptorUri) {
+    return true;
+  }
+  try {
+    const parsedEndpoint = parseEndpointUri(endpointUri);
+    const parsedDescriptor = parseEndpointUri(descriptorUri);
+    if (parsedEndpoint.rawHost !== parsedDescriptor.rawHost
+        && (isAmbiguousNumericHost(parsedEndpoint.rawHost)
+          || isAmbiguousNumericHost(parsedDescriptor.rawHost))) {
+      return false;
+    }
+    return parsedEndpoint.canonicalUri === parsedDescriptor.canonicalUri;
+  } catch {
+    return false;
+  }
 }
 
 function matchesPresetEndpoint(
@@ -1054,21 +1513,7 @@ function matchesPresetEndpoint(
   if (endpoint.bindings && endpoint.bindings.length > 0) {
     return false;
   }
-  if (endpoint.uri === validDescriptorUrl) {
-    return true;
-  }
-  try {
-    const parsedEndpoint = parseEndpointUri(endpoint.uri);
-    const parsedDescriptor = parseEndpointUri(validDescriptorUrl);
-    if (parsedEndpoint.rawHost !== parsedDescriptor.rawHost
-        && (isAmbiguousNumericHost(parsedEndpoint.rawHost)
-          || isAmbiguousNumericHost(parsedDescriptor.rawHost))) {
-      return false;
-    }
-    return parsedEndpoint.canonicalUri === parsedDescriptor.canonicalUri;
-  } catch {
-    return false;
-  }
+  return matchesCanonicalEndpointUri(endpoint.uri, validDescriptorUrl);
 }
 
 type ProtocolEditorFields = Partial<StructuredProtocolEditorValues> & {
@@ -1109,6 +1554,123 @@ function presetFields(callInterface: AgentCallInterface): ProtocolEditorFields |
     : { protocolEditorKind: protocol, agUiUrl: url };
 }
 
+function canRoundTripAcpPreset(callInterface: AgentCallInterface): boolean {
+  if (callInterface.protocol !== 'agent-client-protocol') {
+    return false;
+  }
+  if (callInterface.descriptorMediaType !== 'application/json') {
+    return false;
+  }
+  if (!isObject(callInterface.nativeDescriptor)) {
+    return false;
+  }
+  const descriptor = callInterface.nativeDescriptor;
+  const descriptorKeys = Object.keys(descriptor);
+  if (!descriptorKeys.includes('registry')
+      || descriptorKeys.some((key) => key !== 'registry' && key !== 'remote')) {
+    return false;
+  }
+  try {
+    validateAcpRegistryEntry(descriptor.registry);
+  } catch {
+    return false;
+  }
+  const protocolVersion = callInterface.protocolVersion;
+  if (protocolVersion !== undefined && protocolVersion !== null && protocolVersion !== '') {
+    try {
+      if (typeof protocolVersion !== 'string'
+          || validateAcpProtocolVersion(protocolVersion) !== protocolVersion) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  try {
+    endpointSourceMode(callInterface.endpointSourceOrder);
+  } catch {
+    return false;
+  }
+  const endpointSets = callInterface.endpointSets;
+  if (!descriptorKeys.includes('remote')) {
+    return endpointSets === undefined || endpointSets === null;
+  }
+  const rawRemote = descriptor.remote;
+  if (!isObject(rawRemote)) {
+    return false;
+  }
+  const remoteKeys = Object.keys(rawRemote);
+  if (remoteKeys.length !== 2
+      || !remoteKeys.includes('uri') || !remoteKeys.includes('transport')
+      || typeof rawRemote.uri !== 'string' || typeof rawRemote.transport !== 'string') {
+    return false;
+  }
+  let remoteUri: string;
+  let remoteTransport: string;
+  try {
+    remoteUri = validateAcpRemoteUri(rawRemote.uri);
+    remoteTransport = validateAcpRemoteTransport(rawRemote.transport);
+  } catch {
+    return false;
+  }
+  if (remoteUri !== rawRemote.uri || remoteTransport !== rawRemote.transport) {
+    return false;
+  }
+  if (!Array.isArray(endpointSets) || endpointSets.length !== 1) {
+    return false;
+  }
+  const declaredSet = endpointSets[0];
+  if (!declaredSet || declaredSet.source !== 'DECLARED' || !Array.isArray(declaredSet.endpoints)
+      || declaredSet.endpoints.length !== 1) {
+    return false;
+  }
+  const endpoint = declaredSet.endpoints[0];
+  if (!endpoint || endpoint.transport !== remoteTransport) {
+    return false;
+  }
+  if (endpoint.priority !== undefined && endpoint.priority !== 0) {
+    return false;
+  }
+  if (endpoint.weight !== undefined && endpoint.weight !== 1) {
+    return false;
+  }
+  if (endpoint.healthy !== undefined && endpoint.healthy !== true) {
+    return false;
+  }
+  if (endpoint.enabled !== undefined && endpoint.enabled !== true) {
+    return false;
+  }
+  if (endpoint.metadata && Object.keys(endpoint.metadata).length > 0) {
+    return false;
+  }
+  if (endpoint.bindings && endpoint.bindings.length > 0) {
+    return false;
+  }
+  return matchesCanonicalEndpointUri(endpoint.uri, remoteUri);
+}
+
+function acpRemoteOf(
+  callInterface: AgentCallInterface,
+): { uri: string; transport: string } | null {
+  if (!isObject(callInterface.nativeDescriptor)
+      || !isObject(callInterface.nativeDescriptor.remote)) {
+    return null;
+  }
+  const remote = callInterface.nativeDescriptor.remote;
+  if (typeof remote.uri !== 'string' || typeof remote.transport !== 'string') {
+    return null;
+  }
+  return { uri: remote.uri, transport: remote.transport };
+}
+
+function acpRegistryEntryOf(callInterface: AgentCallInterface): Record<string, unknown> {
+  if (!isObject(callInterface.nativeDescriptor)
+      || !isObject(callInterface.nativeDescriptor.registry)) {
+    return {};
+  }
+  return callInterface.nativeDescriptor.registry;
+}
+
 function protocolEditorFields(callInterface: AgentCallInterface): ProtocolEditorFields {
   const common = {
     endpointSourceMode: endpointSourceMode(callInterface.endpointSourceOrder),
@@ -1132,6 +1694,17 @@ function protocolEditorFields(callInterface: AgentCallInterface): ProtocolEditor
   const preset = presetFields(callInterface);
   if (preset) {
     return { ...common, ...preset };
+  }
+  if (canRoundTripAcpPreset(callInterface)) {
+    const remote = acpRemoteOf(callInterface);
+    return {
+      ...common,
+      protocolEditorKind: 'acp',
+      acpRegistryEntry: JSON.stringify(acpRegistryEntryOf(callInterface), null, 2),
+      acpProtocolVersion: callInterface.protocolVersion || '',
+      acpRemoteUri: remote?.uri || '',
+      acpRemoteTransport: remote?.transport || '',
+    };
   }
   return {
     ...common,

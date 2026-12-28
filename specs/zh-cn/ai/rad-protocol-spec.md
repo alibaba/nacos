@@ -901,6 +901,100 @@ if (streaming === true) {
 }
 ```
 
+### 13.7 ACP Registry 描述符与声明 Endpoint
+
+Console 的 ACP 预设使用 `protocol=agent-client-protocol`。消费者可以在
+Discover 过滤条件中使用 `{ "protocols": ["agent-client-protocol"] }` 选择该接口。
+纯 stdio 导入的 Registry 条目没有可调用声明 Endpoint：分发元数据保留在
+`nativeDescriptor.registry` 内，Discover 返回空的 `DECLARED` set，不会将归档地址或
+包地址转换 Endpoint。
+
+```json
+{
+  "protocol": "agent-client-protocol",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "registry": {
+      "id": "acme.research",
+      "name": "Acme Research",
+      "version": "1.2.3",
+      "distribution": {
+        "npx": {
+          "package": "@acme/research@1.2.3",
+          "args": ["acp"]
+        }
+      }
+    }
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"]
+}
+```
+
+当发布者显式配置远程 ACP 传输时，描述符添加 `remote`，Adapter 从该组合派生恰好一个
+声明 Endpoint。`protocolVersion` 是可选的 ACP 线协议版本，与 Registry 条目的 `version`
+（Agent 发布版本）相互独立。
+
+```json
+{
+  "protocol": "agent-client-protocol",
+  "protocolVersion": "0.1.0",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "registry": {
+      "id": "acme.research",
+      "name": "Acme Research",
+      "version": "1.2.3",
+      "distribution": {
+        "npx": {
+          "package": "@acme/research@1.2.3",
+          "args": ["acp"]
+        }
+      }
+    },
+    "remote": {
+      "uri": "https://agents.example.com/acp/v1",
+      "transport": "HTTP+JSON"
+    }
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"],
+  "endpointSets": [{
+    "source": "DECLARED",
+    "endpoints": [{
+      "uri": "https://agents.example.com/acp/v1",
+      "transport": "HTTP+JSON"
+    }]
+  }]
+}
+```
+
+远程配置必须显式填写：`uri` 和 `transport` 需同时提供，不设默认 transport，只有提供的
+远程 URI 才成为声明 Endpoint。`distribution` 中的归档 URL 和包名永不成为可调用 Endpoint。
+消费者按 protocol 过滤后，可以使用发现到的声明 Endpoint，或基于
+`nativeDescriptor.registry` 在本地启动分发：
+
+```ts
+const callInterface = result.callInterfaces.find(
+  (item) => item.protocol === "agent-client-protocol",
+);
+if (!callInterface) {
+  throw new Error("No ACP Agent Call Interface discovered");
+}
+const declaredEndpoint = callInterface.endpointSets
+  ?.find((set) => set.source === "DECLARED")
+  ?.endpoints[0];
+if (declaredEndpoint) {
+  // 通过显式配置的远程传输连接。
+  console.log(declaredEndpoint.uri, declaredEndpoint.transport);
+} else {
+  // 纯 stdio：基于 Registry 分发信息在本地启动 Agent。
+  console.log(callInterface.nativeDescriptor.registry.distribution);
+}
+```
+
+凭据值和请求头属于客户端配置，不得保存到 Registry 条目、`remote` 或 Endpoint metadata。
+参见 [ACP Registry 格式](https://github.com/agentclientprotocol/registry/blob/main/FORMAT.md)和
+[ACP 传输](https://agentclientprotocol.com/protocol/transports)。
+
 Java 绑定的统一 Agent/RAD 包、抽象字段基类和具体模型边界遵循
 [Agent API 规范 — Java 模型绑定](./agent-api-spec.md#java-模型绑定)。
 该组织方式不重命名协议/schema 概念，不改变存储或发现语义。
