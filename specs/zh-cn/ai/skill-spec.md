@@ -107,6 +107,11 @@ Skill 定义为“一个目录，至少包含一个 `SKILL.md` 文件”。Nacos
   仍是包内容的事实来源。
 - 标准包根目录可以包含可选的 `scripts/`、`references/` 与 `assets/` 目录。
   Nacos 将这些文件作为 Skill resource 存储和分发。
+- 通过 `skillCard` 创建或更新草稿时，必须像 ZIP 上传一样保留原始文件字节。
+  未标记编码的资源内容按 UTF-8 文本处理，即使其内容恰好符合 Base64 格式。
+  将标记为 `metadata.encoding=base64` 的输入解码为字节，所有资源统一按 ZIP 上传规则编码。
+  写入任何文件前必须拒绝非法 Base64，以及解码后不是有效 UTF-8 的文本资源。
+  根据归一化后的内容计算版本摘要，确保同一份字节的不同 Base64 表示产生相同摘要。
 - 普通资源文件允许零字节或仅含空白。存储、读取和下载必须保留文件及原内容，不得将空内容视为文件缺失。
 - 上传解析必须忽略平台生成的 ZIP 元数据文件，例如 macOS 的 `.DS_Store`、
   `._*` AppleDouble 文件和 `__MACOSX/` 目录；这些文件不得作为 Skill resource
@@ -139,6 +144,15 @@ AI 存储保存。默认存储为 `nacos_config`，但它只是实现后端。
 每个版本必须在 `ai_resource_version` 的存储描述中持久化存储 provider。读取和删除必须
 按该版本已持久化的 provider 路由。有效 AI Resource 存储 provider 配置只控制新写入，不得重定向已有
 版本。缺少 `provider` 的历史存储描述归属于 `nacos_config`。
+
+新写入的 Skill 版本存储描述必须始终包含顶层对象 `resourceMetadata`。仅记录元数据
+非空的资源，以 `files` 中除 `SKILL.md` 之外的相对路径为键，保存归一化后的编码及
+自定义元数据。所有资源都没有元数据时，写入 `"resourceMetadata": {}`。
+
+读取时，仅对缺少该顶层字段的历史版本按文件名推断编码。若该字段存在，其值和每个
+已有条目的值都必须是 JSON 对象，其他类型（包括 `null`）均报存储错误。路径缺失或
+对应值为 `{}` 时，视为该资源无元数据（`null`），即使按文件名会推断出 Base64 编码，
+也不补充编码标记。
 
 更新或覆盖 draft 时，必须替换完整的 Skill 包内容。写入替换文件后，旧存储描述符中已引用、
 但替换包中未包含的文件必须在持久化新描述符前，通过该版本已持久化的 provider 删除。清理
@@ -234,6 +248,18 @@ Skill 遵循共享的 [AI 资源生命周期规范](ai-resource-lifecycle-spec.m
 
 运行时客户端不应获得 upload、publish、delete 或无限制列表等宽管理能力。
 
+运行时客户端可以通过必填参数 `skillName`、可选 `version` 和可选 `label` 调用
+`GET /v3/client/ai/skills/info` 查询单个 Skill 的元数据，不传输任何包内容。`skillName`
+按精确名称匹配：缺失或空白将被拒绝，接口不会回退到列表查询或模糊匹配；额外的 `name` 或
+`skillCard` 参数不能改变目标 Skill。ZIP 下载接口保留原有 `name` 参数。版本路由与
+下载一致：优先明确 `version`，其次 `label`，最后服务端维护的 `latest`。响应包含解析后的
+在线版本令牌、`name`、`description`、`enable`、label 到版本的映射、`updateTime` 以及
+§4.1 定义的受限展示 `frontMatter` 投影。解析出的版本必须存在于客户端 index manifest，
+因此该接口返回的版本令牌一定可以通过 ZIP 接口下载。元数据查询路径不得读取版本存储或包
+文件；仅当解析版本等于展示版本时返回 `frontMatter`，否则为 null。Java SDK 以
+`SkillService#getSkillInfo`、`SkillService#getSkillInfoByVersion` 和
+`SkillService#getSkillInfoByLabel` 暴露同一契约。
+
 运行时客户端可以通过 `name`、可选 `version`、可选 `label` 和可选 md5 查询
 Skill。如果 md5 与当前命中版本的内容 md5 一致，服务端可以返回 not-modified 错误，
 响应不携带 ZIP 主体。客户端不传 md5 时，服务端必须按当前内容返回 ZIP 与对应 md5。
@@ -277,6 +303,11 @@ Nacos 不为 Skill 提供推送通道，客户端 SDK 通过周期性条件查�
   端发起轮询请求。
 - **首次事件元数据**：初次订阅查询返回 ZIP 时，首个 `NacosSkillEvent` 必须携带该查询返回的
   ZIP、发布内容 md5 和实际解析版本。`subscribeSkill` 的返回值仍为 ZIP 字节。
+- **元数据新鲜度检查**：只判断当前版本是否变化的消费方可以改用
+  `GET /v3/client/ai/skills/info`，无需执行条件 ZIP 下载。响应的 `version` 与
+  `X-Nacos-Skill-Resolved-Version` 为同一解析令牌。Skill 已发布版本不可变，因此令牌不变
+  即表示本地缓存包仍为当前版本。该元数据查询与 md5 条件下载互补，均不能替代上述监听推送
+  语义。
 
 ## 7. 待对齐问题
 

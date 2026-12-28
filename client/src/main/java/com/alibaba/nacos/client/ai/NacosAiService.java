@@ -50,6 +50,7 @@ import com.alibaba.nacos.api.ai.model.mcp.McpServerBasicInfo;
 import com.alibaba.nacos.api.ai.model.mcp.McpServerDetailInfo;
 import com.alibaba.nacos.api.ai.model.mcp.McpToolSpecification;
 import com.alibaba.nacos.api.ai.model.prompt.Prompt;
+import com.alibaba.nacos.api.ai.model.skills.SkillInfo;
 import com.alibaba.nacos.api.ai.model.agent.AgentSummary;
 import com.alibaba.nacos.api.ai.model.agent.AgentDiscoveryFilter;
 import com.alibaba.nacos.api.ai.model.agent.AgentDiscoveryRequest;
@@ -447,6 +448,8 @@ public class NacosAiService implements AiService {
     
     private final class McpServiceDelegate implements McpService {
         
+        private final Object subscriptionLock = new Object();
+        
         @Override
         public McpServerDetailInfo getMcpServer(String mcpName, String version)
             throws NacosException {
@@ -546,7 +549,9 @@ public class NacosAiService implements AiService {
             }
             McpServerListenerInvoker listenerInvoker =
                 new McpServerListenerInvoker(mcpServerListener);
-            aiChangeNotifier.registerListener(mcpName, version, listenerInvoker);
+            synchronized (subscriptionLock) {
+                aiChangeNotifier.registerListener(mcpName, version, listenerInvoker);
+            }
             McpServerDetailInfo result = mcpServerCacheHolder.getMcpServer(mcpName, version);
             if (result == null) {
                 try {
@@ -557,7 +562,12 @@ public class NacosAiService implements AiService {
                         throw e;
                     }
                 }
-                mcpServerCacheHolder.addMcpServerUpdateTask(mcpName, version);
+            }
+            synchronized (subscriptionLock) {
+                // The last listener may have unsubscribed while the query was in progress.
+                if (aiChangeNotifier.isMcpServerSubscribed(mcpName, version)) {
+                    mcpServerCacheHolder.addMcpServerUpdateTask(mcpName, version);
+                }
             }
             if (null != result && !listenerInvoker.isInvoked()) {
                 listenerInvoker.invoke(new NacosMcpServerEvent(result));
@@ -579,14 +589,48 @@ public class NacosAiService implements AiService {
             }
             McpServerListenerInvoker listenerInvoker =
                 new McpServerListenerInvoker(mcpServerListener);
-            aiChangeNotifier.deregisterListener(mcpName, version, listenerInvoker);
-            if (!aiChangeNotifier.isMcpServerSubscribed(mcpName, version)) {
-                mcpServerCacheHolder.removeMcpServerUpdateTask(mcpName, version);
+            synchronized (subscriptionLock) {
+                aiChangeNotifier.deregisterListener(mcpName, version, listenerInvoker);
+                if (!aiChangeNotifier.isMcpServerSubscribed(mcpName, version)) {
+                    mcpServerCacheHolder.removeMcpServerUpdateTask(mcpName, version);
+                }
             }
         }
     }
     
     private final class SkillServiceDelegate implements SkillService {
+        
+        @Override
+        public SkillInfo getSkillInfo(String skillName) throws NacosException {
+            return getSkillInfoByVersion(skillName, null);
+        }
+        
+        @Override
+        public SkillInfo getSkillInfoByVersion(String skillName, String version)
+            throws NacosException {
+            if (StringUtils.isBlank(skillName)) {
+                throw new NacosApiException(NacosException.INVALID_PARAM,
+                    ErrorCode.PARAMETER_MISSING,
+                    "Required parameter `skillName` not present");
+            }
+            return httpProxy.getSkillInfo(skillName, version, null);
+        }
+        
+        @Override
+        public SkillInfo getSkillInfoByLabel(String skillName, String label)
+            throws NacosException {
+            if (StringUtils.isBlank(skillName)) {
+                throw new NacosApiException(NacosException.INVALID_PARAM,
+                    ErrorCode.PARAMETER_MISSING,
+                    "Required parameter `skillName` not present");
+            }
+            if (StringUtils.isBlank(label)) {
+                throw new NacosApiException(NacosException.INVALID_PARAM,
+                    ErrorCode.PARAMETER_MISSING,
+                    "Required parameter `label` not present");
+            }
+            return httpProxy.getSkillInfo(skillName, null, label);
+        }
         
         @Override
         public byte[] downloadSkillZip(String skillName) throws NacosException {

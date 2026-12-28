@@ -193,6 +193,7 @@ public class ConfigOperationService {
         throws NacosException {
         configForm
             .setNamespaceId(NamespaceUtil.processNamespaceParameter(configForm.getNamespaceId()));
+        ParamUtils.checkGrayNameV2(configForm.getGrayName());
         
         Map<String, Object> configAdvanceInfo = getConfigAdvanceInfo(configForm);
         ParamUtils.checkParam(configAdvanceInfo);

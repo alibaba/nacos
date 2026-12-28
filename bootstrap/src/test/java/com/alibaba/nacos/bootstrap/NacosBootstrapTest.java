@@ -31,7 +31,6 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
-import org.springframework.aot.AotDetector;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
@@ -98,7 +97,6 @@ class NacosBootstrapTest {
         List<String> phases = new ArrayList<>();
         try (MockedStatic<EnvUtil> env = mockStatic(EnvUtil.class);
             MockedStatic<NacosStartUpManager> startup = mockStatic(NacosStartUpManager.class);
-            MockedStatic<AotDetector> detector = mockStatic(AotDetector.class);
             MockedConstruction<SpringApplicationBuilder> builders = mockConstruction(
                 SpringApplicationBuilder.class, withSettings().defaultAnswer(RETURNS_SELF),
                 (builder, context) -> {

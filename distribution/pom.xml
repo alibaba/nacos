@@ -45,6 +45,17 @@
     
     <profiles>
         <profile>
+            <id>native</id>
+            <dependencies>
+                <dependency>
+                    <groupId>${project.groupId}</groupId>
+                    <artifactId>nacos-native</artifactId>
+                    <version>${project.version}</version>
+                    <scope>runtime</scope>
+                </dependency>
+            </dependencies>
+        </profile>
+        <profile>
             <id>release-address</id>
             <build>
                 <finalName>nacos-address</finalName>
@@ -155,11 +166,11 @@
                                                 <equals arg1="${skipNativeBuild}" arg2="true"/>
                                             </or></condition>
                                         </fail>
-                                        <loadproperties srcFile="${project.basedir}/../bootstrap/target/native/build.properties"/>
+                                        <loadproperties srcFile="${project.basedir}/../native/target/native/build.properties"/>
                                         <condition property="nacos.native.executable.exists">
                                             <or>
-                                                <available file="${project.basedir}/../bootstrap/target/native/nacos-server"/>
-                                                <available file="${project.basedir}/../bootstrap/target/native/nacos-server.exe"/>
+                                                <available file="${project.basedir}/../native/target/native/nacos-server"/>
+                                                <available file="${project.basedir}/../native/target/native/nacos-server.exe"/>
                                             </or>
                                         </condition>
                                         <fail unless="nacos.native.executable.exists" message="Native executable is missing; compile with -Pnative before packaging"/>

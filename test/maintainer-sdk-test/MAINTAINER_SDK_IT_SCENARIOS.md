@@ -53,7 +53,7 @@ The destructive restart case is orchestrated by
 | `ConfigHistoryMaintainerService` | Config history list/detail/previous lookup across publish/update/delete lifecycle. | Covered | Covers history list/detail/previous lookup after publish and update. Delete-history is not currently exposed by the maintainer SDK. |
 | `ConfigOpsMaintainerService` | Config listener/client/search diagnostics with stable setup and empty-result behavior. | Covered | Covers config listener diagnostics by dataId/group/namespace, IP listener diagnostics, local-cache dump command, and config log-level command. |
 | `NamingMaintainerService` and sub-services | Service/instance/cluster/client/health/ops admin workflows, defaulting, validation, idempotency, and cleanup. | Covered | Covers persistent service create/get/update/list/detail-list/remove lifecycle, missing service controlled exception, invalid service parameter validation, persistent instance register/list/detail/update/partial-update/batch-metadata-update/batch-metadata-delete/deregister lifecycle, invalid instance parameter validation, selector type and health-checker queries, cluster health-checker metadata update, manual persistent instance health status update, naming client list/detail/publisher/subscriber diagnostics, subscriber diagnostics, naming metrics/log operations, full auth-on execution, focused read-write/read-only/no-permission boundaries, denied-write side effects, and cleanup. |
-| `AiMaintainerService` and existing delegate services | MCP compatibility API, A2A, Prompt, Skill, AgentSpec, Pipeline, and Agent delegate exposure; existing AI admin workflows, version behavior, validation, upload boundaries, controlled pipeline query failures, and cleanup. | Covered | Covers AI maintainer factory delegate creation, including both the new `agent()` delegate and retained `a2a()` compatibility delegate; empty-result list queries; Pipeline Result-wrapper list query and missing-detail controlled 404 when the deprecated fallback API is gone; MCP compatibility create/get/list/search/update/delete behavior and invalid local/remote spec validation; A2A agent register/get/list/search/new-version update/delete lifecycle plus immutable same-Version conflict, standard security POJO round-trip, synchronized legacy security, and explicit-empty requirement precedence; Prompt draft/update/force-publish/label/description/biz-tag/online-status/list/delete lifecycle; Skill draft/update/force-publish/label/biz-tag/scope/online-status/list/delete lifecycle; authenticated Skill ZIP upload with target version and commit message; authenticated Skill batch ZIP upload; authenticated AgentSpec ZIP upload and version-meta query; AgentSpec lifecycle; Skill/AgentSpec submit direct-publish behavior when no review Pipeline plugin is enabled; invalid-credential fail-closed behavior on anonymous-enabled Skill list; null factory property validation; full auth-on execution with both adapters; and cleanup of business resources. MCP detail and direct-online create/update are deprecated since 3.3.0 for removal in 4.0.0, but remain intentionally exercised during the compatibility window. MCP list/search/delete remain non-deprecated until equivalent typed lifecycle replacements exist. Real review-Pipeline plugin approval is intentionally excluded from standalone maintainer SDK IT, Skill/AgentSpec/Prompt download endpoints plus AI import/adaptor paths are not currently exposed by the Maintainer SDK, and the AI facade has no public shutdown method. |
+| `AiMaintainerService` and existing delegate services | MCP compatibility API, A2A, Prompt, Skill, AgentSpec, Pipeline, and Agent delegate exposure; existing AI admin workflows, version behavior, validation, upload boundaries, controlled pipeline query failures, and cleanup. | Covered | Covers AI maintainer factory delegate creation, including both the new `agent()` delegate and retained `a2a()` compatibility delegate; empty-result list queries; Pipeline Result-wrapper list query and missing-detail controlled 404 when the deprecated fallback API is gone; MCP compatibility create/get/list/search/update/delete behavior and invalid local/remote spec validation; A2A agent register/get/list/search/new-version update/delete lifecycle plus immutable same-Version conflict, standard security POJO round-trip, synchronized legacy security, and explicit-empty requirement precedence; Prompt draft/update/force-publish/label/description/biz-tag/online-status/list/delete lifecycle with owner identity checks in governance detail and list, including a non-owner read of a PUBLIC Prompt; Skill draft/update/force-publish/label/biz-tag/scope/online-status/list/delete lifecycle; authenticated Skill ZIP upload with target version and commit message; authenticated Skill batch ZIP upload; authenticated AgentSpec ZIP upload and version-meta query; AgentSpec lifecycle; Skill/AgentSpec submit direct-publish behavior when no review Pipeline plugin is enabled; invalid-credential fail-closed behavior on anonymous-enabled Skill list; null factory property validation; full auth-on execution with both adapters; and cleanup of business resources. MCP detail and direct-online create/update are deprecated since 3.3.0 for removal in 4.0.0, but remain intentionally exercised during the compatibility window. MCP list/search/delete remain non-deprecated until equivalent typed lifecycle replacements exist. Real review-Pipeline plugin approval is intentionally excluded from standalone maintainer SDK IT, Skill/AgentSpec/Prompt download endpoints plus AI import/adaptor paths are not currently exposed by the Maintainer SDK, and the AI facade has no public shutdown method. |
 | `McpMaintainerService` typed lifecycle API | Name-only draft and Version management in default and explicit namespaces; bounded reads; lifecycle actions; Resource enablement and scope; labels; optional content and endpoint compatibility; validation/error mapping; deprecation boundary; and cleanup. | Covered | Covers default-public and explicit-namespace draft creation, exact and status-filtered bounded Version reads, complete draft replacement, no-Pipeline submit, force-publish, offline/online, Resource enable/disable and public/private scope, custom labels while preserving `latest`, draft deletion, full cleanup, controlled not-found and invalid publish-state errors, STDIO Tools/Resources, and a Direct Streamable endpoint projected through the deprecated compatibility detail API after lifecycle publication. Typed lifecycle detail is asserted writable and not to expose internal `mcpId`; unit tests enforce that only legacy methods with semantics-equivalent lifecycle migration paths carry `@Deprecated`. Successful reviewed-state `publish` and `redraft` require an MCP review Pipeline plugin and remain intentionally excluded; REF endpoint semantics remain covered by component and compatibility tests because this surface adds transport rather than a new endpoint model. |
 | `AgentMaintainerService` | Unified first/subsequent draft creation, default-public and explicit-namespace Agent management, bounded overview/list/version reads, writable metadata replacement, draft update/delete, lifecycle actions, labels, Runtime Endpoint snapshot, validation, error mapping, compatibility delegate retention, and cleanup. | Partial | Covers first-draft creation of missing Agent metadata and its server-derived enable/owner/default-scope values; Request/Command models without namespace; convenience overloads fixed to `public`; explicit method namespace as the sole custom-namespace source; get/update/delete with update preserving owner/scope; fuzzy name, one business-tag, scope, and owner list filters; Version list/detail; direct and copied later drafts; draft replacement/deletion; force-publish; no-Pipeline submit; offline/online; custom labels while preserving server-managed `latest`; empty Runtime Endpoint snapshots; not-found, invalid identity/protocol, and invalid publish/redraft state mapping; and continued availability of the legacy `a2a()` delegate. Successful reviewed-state `publish` and `redraft` remain intentionally excluded because standalone Maintainer SDK IT does not enable an Agent review Pipeline plugin; a populated Runtime Endpoint snapshot awaits the Client/RAD publication binding. Scope coverage includes PUBLIC creation, both updateScope overloads, lowercase input, private first-draft retry, and invalid-scope exception mapping. |
 
@@ -69,6 +69,14 @@ Current in-scope maintained surfaces: 11.
 
 - Strict coverage: 9 / 11 = 81.8%
 - Effective coverage: (9 + 2 * 0.5) / 11 = 90.9%
+
+## Config publish metadata
+
+The configuration publish suite checks ordinary and CAS updates with omitted,
+explicitly empty, and non-empty tags and descriptions, including clearing either
+field while preserving the other and combining an empty field with a non-empty
+update. A stale CAS request with explicitly empty metadata must preserve the
+stored content, tags, description, and history.
 
 ## Config detail schema (#15853)
 
@@ -128,6 +136,29 @@ responses may omit frontmatter and the truncation flag or return null; API model
 round-trip unit tests cover that boundary.
 
 
+## Native CAS Config publish bridge
+
+The full-metadata `publishConfig` overload has eleven arguments, ending in
+`type`, `changeMessage`, and `casMd5`. Existing overloads retain ordinary
+create-or-update publish without CAS, and Beta retains its existing surface.
+
+| Scenario | Required behavior | Test/status |
+| --- | --- | --- |
+| CAS success and stale md5 | A current md5 updates content; a stale md5 exposes `RESOURCE_CONFLICT` and leaves content/md5/history message unchanged. | `shouldPublishAndOverwriteBeforeCasWithMetadataAndMessage`; Pass with default and Jackson 3 adapters, 2026-12-03. |
+| Metadata, history message, and ordinary publish | Ordinary creation/overwrite and CAS publish carry full metadata/message; successful publishes record their messages; old overloads retain create-or-update behavior. | Same test; Pass with both adapters, 2026-12-03. |
+| Beta and transport compatibility | Beta retains its existing overload and request shape; request capture preserves CAS headers, metadata/message, old overload/no-CAS behavior, and existing typed exception mapping. | `shouldManageBetaConfig` and `NacosConfigMaintainerServiceImplTest`; Pass, 2026-12-03. |
+| Oversized CAS message | Local `INVALID_PARAM` occurs before HTTP write and the config remains absent. | `shouldRejectOversizedCasMessageBeforeWrite`; Pass with both adapters, 2026-12-03. |
+
+On 2026-12-03, the complete Config SDK class passed 15/15 with the default
+adapter and 15/15 with Jackson 3, no skips, against a freshly rebuilt isolated
+auth-disabled standalone server. This includes the narrowed bridge and existing
+Beta lifecycle. The focused 480-case unit run, compilation, and
+RAT/Checkstyle/SpotBugs/Spotless gates passed. These results do not upgrade
+aggregate coverage classifications or surface counts. Auth-on, independent-console
+integration, and existing-document CAS concurrency remain separate validation
+boundaries. First publish uses ordinary create-or-update; no concurrent-first-publish
+non-overwrite guarantee is asserted.
+
 ## Config operation messages (#10978)
 
 The application ConfigService public methods are unchanged. Old application SDK publishes remain valid. ConfigHistoryDetailInfo exposes optional changeMessage; history-list models do not. Maintainer formal publish overloads carry the optional text, including when the API creates a config. Beta publish has no message overload. RPC transport accepts the optional addition parameter without changing ConfigService signatures.
@@ -145,3 +176,12 @@ validation remain separate from this external-client suite.
 | A2A Maintainer / `AiMaintainerServiceMaintainerSdkITCase.shouldManageA2aAgentLifecycle` | Register/get and new-Version update/get | Covered | Standard Skill requirements survive independently of Card requirements; clearing Card requirements retains Skill declarations. Existing lifecycle cleanup/conflict assertions remain. No legacy Skill conversion or storage rewrite. |
 
 Status follows the existing Covered/Partial/Pending legend; existing surface counts do not change.
+
+## Multipart Skill drafts (#16161)
+
+`AiMaintainerServiceMaintainerSdkITCase#shouldRoundTripMultipartSkillDraft`
+
+Call the existing `createDraft` and `updateDraft` methods with a Skill card
+containing 300,000 Chinese characters. The card fits in 2 MiB but its
+URL-encoded form exceeds that limit. Read the same version after each
+write and compare Unicode, punctuation and line breaks.

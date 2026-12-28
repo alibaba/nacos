@@ -317,10 +317,10 @@ public interface ConfigInfoPersistService {
     int configInfoCount();
     
     /**
-     * Returns the number of configuration items.
+     * Counts configuration items whose namespace ID matches the given ID exactly.
      *
-     * @param tenant tenant
-     * @return number of configuration items.
+     * @param tenant namespace ID
+     * @return number of configuration items in the namespace
      */
     int configInfoCount(String tenant);
     

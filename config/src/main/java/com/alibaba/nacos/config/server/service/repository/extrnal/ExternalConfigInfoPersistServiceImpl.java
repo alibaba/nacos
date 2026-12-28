@@ -1035,11 +1035,8 @@ public class ExternalConfigInfoPersistServiceImpl implements ConfigInfoPersistSe
         ConfigInfoMapper configInfoMapper =
             mapperManager.findMapper(dataSourceService.getDataSourceType(),
                 TableConstant.CONFIG_INFO);
-        MapperContext context = new MapperContext();
-        context.putWhereParameter(FieldConstant.TENANT_ID, tenant);
-        MapperResult mapperResult = configInfoMapper.configInfoLikeTenantCount(context);
-        Integer result = jt.queryForObject(mapperResult.getSql(),
-            mapperResult.getParamList().toArray(), Integer.class);
+        String sql = configInfoMapper.count(Collections.singletonList("tenant_id"));
+        Integer result = jt.queryForObject(sql, new Object[] {tenant}, Integer.class);
         if (result == null) {
             throw new IllegalArgumentException("configInfoCount error");
         }

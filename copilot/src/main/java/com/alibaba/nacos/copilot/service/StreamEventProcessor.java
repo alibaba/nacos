@@ -17,6 +17,7 @@
 package com.alibaba.nacos.copilot.service;
 
 import com.alibaba.nacos.copilot.adapter.StreamResponseCallback;
+import com.alibaba.nacos.copilot.connection.CopilotFailureSummary;
 import com.alibaba.nacos.copilot.model.StreamResponseType;
 import io.agentscope.core.event.AgentEvent;
 import io.agentscope.core.event.TextBlockDeltaEvent;
@@ -138,7 +139,8 @@ public class StreamEventProcessor {
             
             @Override
             public void onError(Throwable t) {
-                LOGGER.error("Error in AgentScope stream response", t);
+                LOGGER.debug("AgentScope stream response failed: {}",
+                    CopilotFailureSummary.describe(t));
                 callback.onError(t);
             }
             

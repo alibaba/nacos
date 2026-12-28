@@ -131,6 +131,13 @@ Standard-compatible Skill packages follow these rules:
 - Standard package roots may include optional `scripts/`, `references/`, and
   `assets/` directories. Nacos stores and distributes these files as Skill
   resources.
+- Draft creation and updates through `skillCard` must preserve the same file
+  bytes as ZIP uploads. Resource content without an encoding marker is UTF-8
+  text, even when it looks like Base64. Decode inputs marked with
+  `metadata.encoding=base64` to bytes and apply the ZIP upload encoding rules
+  to every resource. Reject malformed Base64 and invalid UTF-8 in decoded text
+  resources before writing any files. Compute the version digest from the
+  normalized content so equivalent Base64 inputs have the same digest.
 - Ordinary resource files may be zero-byte or whitespace-only. Storage, reads,
   and downloads must preserve the files and their content instead of treating
   empty content as a missing file.
@@ -179,6 +186,17 @@ storage descriptor. Reads and deletes must route through that persisted
 provider. The effective AI Resource storage provider controls new writes only and
 must not redirect existing versions. A legacy descriptor without `provider`
 belongs to `nacos_config`.
+
+New Skill version descriptors must always include a top-level `resourceMetadata`
+object. Store only resources with non-empty metadata, keyed by their relative
+paths in `files` (excluding `SKILL.md`). Preserve the normalized encoding and
+any custom metadata. If no resource has metadata, write `"resourceMetadata": {}`.
+
+On read, only legacy descriptors without the top-level field may infer encoding
+from file names. When the field is present, it and every entry value must be
+JSON objects. Report a storage error for any other type, including `null`.
+A missing path or an empty object `{}` means the resource has no metadata
+(`null`), even if its file name would otherwise imply Base64 encoding.
 
 Updating or overwriting a draft replaces the complete Skill package content.
 After the replacement files are written, files referenced by the previous
@@ -314,6 +332,24 @@ where supported.
 Runtime clients should not receive broad management operations such as upload,
 publish, delete, or unrestricted listing.
 
+Runtime clients may query one Skill's metadata by the required `skillName`
+parameter, optional `version`, and optional `label` through
+`GET /v3/client/ai/skills/info` without downloading any package content.
+`skillName` is matched exactly: a missing or blank `skillName` is rejected, and
+the endpoint never falls back to listing or fuzzy matching. Extra `name` or
+`skillCard` parameters cannot override the Skill being queried. The ZIP download
+endpoint keeps its existing `name` parameter. Routing follows the same priority
+as download: explicit `version`, then `label`, then the server-managed `latest`.
+The response carries the resolved online version token, `name`, `description`,
+`enable`, the label-to-version mapping, `updateTime`, and the bounded display
+`frontMatter` projection from §4.1. The resolved version must exist in the client
+index manifest, so a token returned by this endpoint is always downloadable
+through the ZIP endpoint. The metadata path must not read version storage or
+package files; `frontMatter` is returned only when the resolved version equals
+the display version, and is null otherwise. The Java SDK exposes the same
+contract as `SkillService#getSkillInfo`, `SkillService#getSkillInfoByVersion`,
+and `SkillService#getSkillInfoByLabel`.
+
 Runtime clients may query Skill by `name`, optional `version`, optional
 `label`, and optional md5. If md5 equals the content md5 of the currently
 resolved version, the server may return a not-modified error and must not
@@ -381,6 +417,13 @@ any SDK implementing this contract must respect:
 - **Initial callback metadata**: When the initial subscription query returns a ZIP,
   the first `NacosSkillEvent` must carry the ZIP, published md5, and resolved
   version returned by that query. The `subscribeSkill` return value remains the ZIP bytes.
+- **Metadata freshness check**: Consumers that only need to detect whether the
+  current version changed may call `GET /v3/client/ai/skills/info` instead of the
+  conditional ZIP download. The `version` field is the same resolved token used by
+  `X-Nacos-Skill-Resolved-Version`. Published versions are immutable, so an
+  unchanged token means the locally cached package is still current. This
+  metadata check and the md5 conditional download are complementary; neither
+  replaces the listener push semantics above.
 
 ## 7. Pending Alignment Issues
 

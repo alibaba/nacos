@@ -173,7 +173,7 @@
              filters on, so only 1.1.x finds the configurations of the repository. -->
         <native-maven-plugin.version>1.1.18</native-maven-plugin.version>
         <!-- Release of the GraalVM reachability metadata repository that the native profile always
-             adds to the build, see bootstrap/README-AOT.md. -->
+             adds to the build, see native/README-AOT.md. -->
         <graalvm-reachability-metadata.version>1.0.22</graalvm-reachability-metadata.version>
     </properties>
     <!-- == -->
@@ -541,6 +541,9 @@
     <profiles>
         <profile>
             <id>native</id>
+            <modules>
+                <module>native</module>
+            </modules>
             <properties>
                 <nacos.native.enabled>true</nacos.native.enabled>
             </properties>
@@ -809,6 +812,11 @@
             <dependency>
                 <groupId>${project.groupId}</groupId>
                 <artifactId>nacos-bootstrap</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>${project.groupId}</groupId>
+                <artifactId>nacos-native</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

@@ -19,6 +19,8 @@ package com.alibaba.nacos.config.server.enums;
 import com.alibaba.nacos.common.http.param.MediaType;
 import com.alibaba.nacos.common.utils.StringUtils;
 
+import java.util.Locale;
+
 /**
  * Config file type enum.
  *
@@ -108,7 +110,7 @@ public enum FileTypeEnum {
      */
     public static FileTypeEnum getFileTypeEnumByFileExtensionOrFileType(String extOrFileType) {
         if (StringUtils.isNotBlank(extOrFileType)) {
-            String upperExtName = extOrFileType.trim().toUpperCase();
+            String upperExtName = extOrFileType.trim().toUpperCase(Locale.ROOT);
             for (FileTypeEnum value : VALUES) {
                 if (value.name().equals(upperExtName)) {
                     return value;

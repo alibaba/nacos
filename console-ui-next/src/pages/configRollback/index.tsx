@@ -7,7 +7,8 @@ import { ArrowLeft, AlertTriangle } from 'lucide-react';
 import { useHistoryStore } from '@/stores/history-store';
 import { configApi } from '@/api/config';
 import { MonacoEditor } from '@/components/config/MonacoEditor';
-import type { ConfigHistoryDetail, ConfigType } from '@/types/config';
+import type { ConfigHistoryDetail } from '@/types/config';
+import { buildRollbackPayload } from './rollback-payload';
 
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -89,27 +90,7 @@ export default function ConfigRollbackPage() {
         });
       } else {
         // Rollback update/delete = publish with history content
-        // Extract extra info from extInfo if available
-        let type: ConfigType = currentHistory.type || 'text';
-        let desc = '';
-        let configTags = '';
-        try {
-          const extInfo = JSON.parse(currentHistory.extInfo || '{}');
-          if (extInfo.type) type = extInfo.type;
-          if (extInfo.config_tags) configTags = extInfo.config_tags;
-          if (extInfo.c_desc) desc = extInfo.c_desc;
-        } catch { /* ignore */ }
-
-        await configApi.publish({
-          dataId: currentHistory.dataId,
-          groupName: currentHistory.groupName,
-          content: currentHistory.content,
-          namespaceId: namespace,
-          type,
-          appName: currentHistory.appName,
-          desc: desc || undefined,
-          configTags: configTags || undefined,
-        });
+        await configApi.publish(buildRollbackPayload(currentHistory, namespace));
       }
 
       toast.success(t('history.rollbackSuccess'));

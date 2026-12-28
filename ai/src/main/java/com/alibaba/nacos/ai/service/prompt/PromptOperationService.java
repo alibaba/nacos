@@ -178,6 +178,16 @@ public interface PromptOperationService {
         throws NacosException;
     
     /**
+     * Update prompt visibility scope.
+     *
+     * @param namespaceId namespace ID
+     * @param promptKey   prompt key
+     * @param scope       new visibility scope, such as PUBLIC or PRIVATE
+     * @throws NacosException if the prompt is not found or the caller has no write permission
+     */
+    void updateScope(String namespaceId, String promptKey, String scope) throws NacosException;
+    
+    /**
      * Delete an entire prompt and all its versions (DB + storage).
      *
      * @param namespaceId namespace ID

@@ -19,9 +19,11 @@ package com.alibaba.nacos.persistence.repository.embedded.operate;
 import com.alibaba.nacos.persistence.exception.NJdbcException;
 import com.alibaba.nacos.persistence.repository.embedded.EmbeddedStorageContextHolder;
 import com.alibaba.nacos.persistence.repository.embedded.sql.ModifyRequest;
+import org.apache.derby.jdbc.EmbeddedDriver;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -29,23 +31,32 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.jdbc.CannotGetJdbcConnectionException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.IllegalTransactionStateException;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.transaction.support.TransactionCallback;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.nio.file.Path;
+import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -130,18 +141,58 @@ class BaseDatabaseOperateTest {
     }
     
     @Test
-    void testUpdateWithConsumerAndBadSqlException() {
+    void testUpdateWithConsumerAndDataIntegrityViolationException() {
         List<ModifyRequest> requests = mockRequest(false);
         when(transactionTemplate.execute(any(TransactionCallback.class))).then(invocationOnMock -> {
             TransactionCallback callback =
                 invocationOnMock.getArgument(0, TransactionCallback.class);
             return callback.doInTransaction(new SimpleTransactionStatus());
         });
-        when(jdbcTemplate.update(TEST_SQL, ARGS)).thenThrow(
-            new BadSqlGrammarException("test", TEST_SQL, new SQLException("test")));
+        when(jdbcTemplate.update(TEST_SQL, ARGS))
+            .thenThrow(new DataIntegrityViolationException("test"));
         assertFalse(
             baseDatabaseOperate.update(transactionTemplate, jdbcTemplate, requests, consumer));
-        verify(consumer).accept(eq(Boolean.FALSE), any(BadSqlGrammarException.class));
+        verify(consumer).accept(eq(Boolean.FALSE), any(DataIntegrityViolationException.class));
+    }
+    
+    @Test
+    void testDerbyBatchRollsBackBeforeFailureCallback(@TempDir Path directory) {
+        new EmbeddedDriver();
+        String url = "jdbc:derby:" + directory.resolve("database").toAbsolutePath();
+        DriverManagerDataSource dataSource = new DriverManagerDataSource(url + ";create=true");
+        JdbcTemplate derby = new JdbcTemplate(dataSource);
+        TransactionTemplate transaction = new TransactionTemplate(
+            new DataSourceTransactionManager(dataSource));
+        derby.execute("CREATE TABLE config_state (content VARCHAR(32))");
+        try {
+            derby.execute("CREATE TABLE config_history (source_ip VARCHAR(8))");
+            derby.update("INSERT INTO config_state (content) VALUES ('original')");
+            String selectContent = "SELECT content FROM config_state";
+            List<ModifyRequest> requests = List.of(
+                request("UPDATE config_state SET content = 'updated'"),
+                request("INSERT INTO config_history (source_ip) VALUES ('192.0.2.10')"));
+            AtomicBoolean callbackInTransaction = new AtomicBoolean();
+            doAnswer(invocation -> {
+                callbackInTransaction
+                    .set(TransactionSynchronizationManager.isActualTransactionActive());
+                return null;
+            }).when(consumer).accept(eq(Boolean.FALSE), any(DataIntegrityViolationException.class));
+            
+            assertFalse(baseDatabaseOperate.update(transaction, derby, requests, consumer));
+            
+            verify(consumer).accept(eq(Boolean.FALSE), any(DataIntegrityViolationException.class));
+            verifyNoMoreInteractions(consumer);
+            assertEquals("original", derby.queryForObject(selectContent, String.class));
+            assertFalse(callbackInTransaction.get());
+            assertEquals(0,
+                derby.queryForObject("SELECT COUNT(*) FROM config_history", Integer.class));
+            assertTrue(baseDatabaseOperate.update(transaction, derby, List.of(requests.get(0))));
+            assertEquals("updated", derby.queryForObject(selectContent, String.class));
+        } finally {
+            SQLException shutdown = assertThrows(SQLException.class,
+                () -> DriverManager.getConnection(url + ";shutdown=true"));
+            assertEquals("08006", shutdown.getSQLState());
+        }
     }
     
     @Test
@@ -220,5 +271,12 @@ class BaseDatabaseOperateTest {
         List<ModifyRequest> modifyRequests = new ArrayList<>();
         modifyRequests.add(modifyRequest1);
         return modifyRequests;
+    }
+    
+    private ModifyRequest request(String sql) {
+        ModifyRequest request = new ModifyRequest();
+        request.setSql(sql);
+        request.setArgs(new Object[0]);
+        return request;
     }
 }

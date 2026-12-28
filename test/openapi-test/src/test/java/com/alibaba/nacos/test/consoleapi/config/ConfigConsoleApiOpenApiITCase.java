@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Scenario coverage:
  * <ul>
  *     <li>Expected capability: inherited optional source user and app name bind and persist; publish creates a config, republish updates content, query returns the console detail
- *     model, and delete removes the config.</li>
+ *     model, and delete removes the config. Namespace list and detail count configs by exact namespace ID.</li>
  *     <li>Boundary/validation: omitted namespaceId is stored as public, invalid config type is normalized to text,
  *     {@code dataId}, {@code groupName}, and {@code content} are required, embedded dots remain valid in Config names,
  *     directory control segments are rejected, and legacy {@code group} does not replace {@code groupName} for the v3
@@ -45,6 +45,41 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @author xiweng.yy
  */
 public class ConfigConsoleApiOpenApiITCase extends ConfigConsoleApiBaseITCase {
+
+    @Test
+    public void testNamespaceConfigCountWithUnderscore() throws Exception {
+        String prefix = randomNamespaceId("count");
+        String underscore = prefix + "_b";
+        String hyphen = prefix + "-b";
+        createNamespace(underscore);
+        addCleanup(() -> deleteNamespaceQuietly(underscore));
+        createNamespace(hyphen);
+        addCleanup(() -> deleteNamespaceQuietly(hyphen));
+
+        String dataId = randomDataId("count");
+        String group = randomGroupName("count");
+        publishConfig(dataId, group, hyphen, "value=hyphen");
+        addCleanup(() -> deleteConfigQuietly(dataId, group, hyphen));
+        assertNamespaceConfigCount(underscore, 0);
+
+        publishConfig(dataId, group, underscore, "value=underscore");
+        addCleanup(() -> deleteConfigQuietly(dataId, group, underscore));
+        assertNamespaceConfigCount(underscore, 1);
+        assertNamespaceConfigCount(hyphen, 1);
+
+        deleteConfig(dataId, group, underscore);
+        assertNamespaceConfigCount(underscore, 0);
+        assertNamespaceConfigCount(hyphen, 1);
+    }
+
+    private void assertNamespaceConfigCount(String namespaceId, int expected) throws Exception {
+        JsonNode list = getJsonOk(CONSOLE_NAMESPACE_PATH + "/list", Query.newInstance()).get("data");
+        JsonNode listed = findByTextField(list, "namespace", namespaceId);
+        assertEquals(expected, listed.path("configCount").asInt(-1), listed.toString());
+        JsonNode detail = getJsonOk(CONSOLE_NAMESPACE_PATH,
+                Query.newInstance().addParam("namespaceId", namespaceId)).get("data");
+        assertEquals(expected, detail.path("configCount").asInt(-1), detail.toString());
+    }
 
     @Test
     public void testPublishConfigWithInheritedOptionalFields() throws Exception {

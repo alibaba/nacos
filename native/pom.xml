@@ -1,0 +1,277 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  ~ Copyright 1999-2026 Alibaba Group Holding Ltd.
+  ~
+  ~ Licensed under the Apache License, Version 2.0 (the "License");
+  ~ you may not use this file except in compliance with the License.
+  ~ You may obtain a copy of the License at
+  ~
+  ~      http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing, software
+  ~ distributed under the License is distributed on an "AS IS" BASIS,
+  ~ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  ~ See the License for the specific language governing permissions and
+  ~ limitations under the License.
+  -->
+
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>com.alibaba.nacos</groupId>
+        <artifactId>nacos-all</artifactId>
+        <version>${revision}</version>
+        <relativePath>../pom.xml</relativePath>
+    </parent>
+    
+    <artifactId>nacos-native</artifactId>
+    <name>nacos-native ${project.version}</name>
+    
+    <dependencies>
+        <dependency>
+            <groupId>com.alibaba.nacos</groupId>
+            <artifactId>nacos-console</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.alibaba.nacos</groupId>
+            <artifactId>nacos-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.alibaba.nacos</groupId>
+            <artifactId>nacos-server</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.alibaba.nacos</groupId>
+            <artifactId>nacos-ai-registry-adaptor</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.alibaba.nacos</groupId>
+            <artifactId>nacos-datasource-plugin-base</artifactId>
+            <version>${revision}</version>
+        </dependency>
+        <!-- Keeps the reactor order bootstrap -> nacos-native. Its classes are added to the
+             Native build classpath as a directory, because release-nacos repackages the
+             nacos-bootstrap artifact. -->
+        <dependency>
+            <groupId>com.alibaba.nacos</groupId>
+            <artifactId>nacos-bootstrap</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.derby</groupId>
+            <artifactId>derby</artifactId>
+            <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.derby</groupId>
+            <artifactId>derbytools</artifactId>
+            <scope>provided</scope>
+        </dependency>
+    </dependencies>
+    
+    <profiles>
+        <profile>
+            <id>native</id>
+            <properties>
+                <nacos.native.config>${project.basedir}/../distribution/conf/application.properties</nacos.native.config>
+                <nacos.native.plugins>${project.build.directory}/native-plugins</nacos.native.plugins>
+                <nacos.native.metadata>${project.build.directory}/native-metadata</nacos.native.metadata>
+                <!-- The GraalVM reachability metadata repository is always part of the Native classpath. -->
+                <nacos.native.repository.directory>${project.build.directory}/native-reachability</nacos.native.repository.directory>
+                <nacos.native.deployment>merged</nacos.native.deployment>
+                <nacos.native.standalone>false</nacos.native.standalone>
+                <nacos.native.embedded-storage>false</nacos.native.embedded-storage>
+                <nacos.native.derby.experimental>false</nacos.native.derby.experimental>
+                <nacos.native.build.heap>8g</nacos.native.build.heap>
+                <nacos.native.build.parallelism>2</nacos.native.build.parallelism>
+            </properties>
+            <dependencies>
+                <!-- The plugins of the Native build are selected one by one, so that nacos-default-plugin-all
+                     (LDAP and OIDC auth, the Oracle dialect and Derby) is not on the Native classpath. The
+                     default SPI implementations and drivers must participate in AOT and compilation. Embedded
+                     Derby needs its own plugin and drivers in nacos.native.plugins, with the experimental opt-in. -->
+                <dependency>
+                    <groupId>com.alibaba.nacos</groupId>
+                    <artifactId>nacos-datasource-plugin-mysql</artifactId>
+                    <version>${project.version}</version>
+                    <scope>runtime</scope>
+                </dependency>
+                <dependency>
+                    <groupId>com.mysql</groupId>
+                    <artifactId>mysql-connector-j</artifactId>
+                    <scope>runtime</scope>
+                </dependency>
+                <dependency>
+                    <groupId>com.alibaba.nacos</groupId>
+                    <artifactId>nacos-datasource-plugin-postgresql</artifactId>
+                    <version>${project.version}</version>
+                    <scope>runtime</scope>
+                </dependency>
+                <dependency>
+                    <groupId>org.postgresql</groupId>
+                    <artifactId>postgresql</artifactId>
+                    <scope>runtime</scope>
+                </dependency>
+                <!-- H2 is the embedded storage of standalone servers. Its dialect plugin and driver are part of
+                     every Native build, so a standalone Native Server can select H2 without a plugin route. -->
+                <dependency>
+                    <groupId>com.alibaba.nacos</groupId>
+                    <artifactId>nacos-datasource-plugin-h2</artifactId>
+                    <version>${project.version}</version>
+                    <scope>runtime</scope>
+                </dependency>
+                <dependency>
+                    <groupId>com.h2database</groupId>
+                    <artifactId>h2</artifactId>
+                    <scope>runtime</scope>
+                </dependency>
+                <dependency>
+                    <groupId>com.alibaba.nacos</groupId>
+                    <artifactId>default-auth-plugin</artifactId>
+                    <version>${project.version}</version>
+                    <scope>runtime</scope>
+                </dependency>
+                <dependency>
+                    <groupId>com.alibaba.nacos</groupId>
+                    <artifactId>default-control-plugin</artifactId>
+                    <version>${project.version}</version>
+                    <scope>runtime</scope>
+                </dependency>
+            </dependencies>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-antrun-plugin</artifactId>
+                        <version>3.1.0</version>
+                        <executions>
+                            <execution>
+                                <id>clear-native-reachability</id>
+                                <phase>generate-resources</phase>
+                                <goals><goal>run</goal></goals>
+                                <configuration>
+                                    <target>
+                                        <!-- This plugin is declared before the native plugin, so the
+                                             directory is cleared before add-reachability-metadata runs. -->
+                                        <delete dir="${nacos.native.repository.directory}"/>
+                                    </target>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>prepare-multi-context-native</id>
+                                <phase>prepare-package</phase>
+                                <goals><goal>run</goal></goals>
+                                <configuration>
+                                    <exportAntProperties>true</exportAntProperties>
+                                    <target>
+                                        <!-- Build tools are isolated from both application and test output. -->
+                                        <delete file="${project.build.directory}/native/nacos-server"/>
+                                        <delete file="${project.build.directory}/native/nacos-server.exe"/>
+                                        <delete dir="${project.build.directory}/native/aot"/>
+                                        <delete dir="${project.build.directory}/native/classes"/>
+                                        <delete dir="${project.build.directory}/native/tool-classes"/>
+                                        <mkdir dir="${project.build.directory}/native/tool-classes"/>
+                                        <mkdir dir="${project.build.directory}/native/classes"/>
+                                        <mkdir dir="${project.build.directory}/native/home/conf"/>
+                                        <mkdir dir="${nacos.native.plugins}"/>
+                                        <mkdir dir="${nacos.native.metadata}"/>
+                                        <mkdir dir="${nacos.native.repository.directory}"/>
+                                        <copy file="${nacos.native.config}"
+                                              tofile="${project.build.directory}/native/home/conf/application.properties" overwrite="true"/>
+                                        <!-- Expose the Native module classes, Spring Boot extension files,
+                                             bundled metadata and build tools to the forked AOT JVM. -->
+                                        <copy todir="${project.build.directory}/native/classes">
+                                            <fileset dir="${project.build.outputDirectory}"/>
+                                        </copy>
+                                        <path id="nacos.native.runtime.path">
+                                            <pathelement location="${project.build.directory}/native/classes"/>
+                                            <pathelement location="${project.basedir}/../bootstrap/target/classes"/>
+                                            <pathelement location="${nacos.native.repository.directory}"/>
+                                            <path refid="maven.runtime.classpath"/>
+                                            <fileset dir="${nacos.native.plugins}" includes="**/*.jar"/>
+                                        </path>
+                                        <pathconvert property="nacos.native.classpath" refid="nacos.native.runtime.path"/>
+                                        <javac srcdir="${project.basedir}/src/test/java"
+                                               destdir="${project.build.directory}/native/tool-classes"
+                                               includes="**/NacosApplicationAotProcessor.java,**/NacosNativeBuild.java"
+                                               includeantruntime="false" release="17" encoding="UTF-8">
+                                            <classpath refid="nacos.native.runtime.path"/>
+                                        </javac>
+                                        <java classname="com.alibaba.nacos.nativeimage.NacosNativeBuild"
+                                              fork="true" failonerror="true">
+                                            <classpath>
+                                                <pathelement location="${project.build.directory}/native/tool-classes"/>
+                                                <path refid="nacos.native.runtime.path"/>
+                                            </classpath>
+                                            <sysproperty key="nacos.native.classpath" value="${nacos.native.classpath}"/>
+                                            <sysproperty key="nacos.home" value="${project.build.directory}/native/home"/>
+                                            <sysproperty key="spring.config.additional-location"
+                                                         value="file:${project.build.directory}/native/home/conf/"/>
+                                            <sysproperty key="nacos.deployment.type" value="${nacos.native.deployment}"/>
+                                            <sysproperty key="nacos.standalone" value="${nacos.native.standalone}"/>
+                                            <sysproperty key="embeddedStorage" value="${nacos.native.embedded-storage}"/>
+                                            <sysproperty key="nacos.native.derby.experimental" value="${nacos.native.derby.experimental}"/>
+                                            <arg value="${project.build.directory}/native"/>
+                                            <arg value="${project.build.outputDirectory}"/>
+                                            <arg value="${project.basedir}/src/test/resources/aot/derby-experimental.args"/>
+                                        </java>
+                                    </target>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.graalvm.buildtools</groupId>
+                        <artifactId>native-maven-plugin</artifactId>
+                        <version>${native-maven-plugin.version}</version>
+                        <executions>
+                            <!-- The plugin adds the metadata of the repository only when it builds the classpath
+                                 of the image itself. This build passes the exact classpath in classpath.args, so
+                                 the goal copies the metadata of the artifacts of this module into a directory that
+                                 the classpath of the image contains. The directory is not target/classes: the files
+                                 of an artifact must not meet the bundled ones, which have the same names.
+                                 clear-native-reachability deletes the directory before this goal runs. -->
+                            <execution>
+                                <id>add-reachability-metadata</id>
+                                <phase>generate-resources</phase>
+                                <goals><goal>add-reachability-metadata</goal></goals>
+                                <configuration>
+                                    <outputDirectory>${nacos.native.repository.directory}</outputDirectory>
+                                    <metadataRepository>
+                                        <enabled>true</enabled>
+                                        <version>${graalvm-reachability-metadata.version}</version>
+                                    </metadataRepository>
+                                </configuration>
+                            </execution>
+                            <execution>
+                                <id>build-native</id>
+                                <phase>package</phase>
+                                <goals><goal>compile-no-fork</goal></goals>
+                            </execution>
+                        </executions>
+                        <configuration>
+                            <mainClass>com.alibaba.nacos.bootstrap.NacosBootstrap</mainClass>
+                            <imageName>nacos-server</imageName>
+                            <outputDirectory>${project.build.directory}/native</outputDirectory>
+                            <!-- The exact runtime classpath is supplied by classpath.args below. -->
+                            <classpath><entry>${project.build.directory}/native/classes</entry></classpath>
+                            <!-- Native Image does not expand nested argument files. -->
+                            <useArgFile>false</useArgFile>
+                            <buildArgs>
+                                <buildArg>@${project.basedir}/src/test/resources/aot/native-image.args</buildArg>
+                                <buildArg>@${project.build.directory}/native/options.args</buildArg>
+                                <buildArg>@${project.build.directory}/native/classpath.args</buildArg>
+                                <buildArg>-H:ConfigurationFileDirectories=${nacos.native.metadata}</buildArg>
+                                <buildArg>--no-fallback</buildArg>
+                                <buildArg>-J-Xmx${nacos.native.build.heap}</buildArg>
+                                <buildArg>--parallelism=${nacos.native.build.parallelism}</buildArg>
+                            </buildArgs>
+                        </configuration>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+    </profiles>
+</project>

@@ -41,9 +41,9 @@ public class CopilotConnectionInfo {
     
     private boolean enabled;
     
-    private boolean available;
+    private boolean configValid;
     
-    private String unavailableReason;
+    private String invalidReason;
     
     private boolean apiKeyConfigured;
     
@@ -63,8 +63,8 @@ public class CopilotConnectionInfo {
         info.setModel(connection.getModel());
         info.setSource(connection.getSource());
         info.setEnabled(connection.isEnabled());
-        info.setAvailable(connection.isAvailable());
-        info.setUnavailableReason(connection.getUnavailableReason());
+        info.setConfigValid(connection.isConfigValid());
+        info.setInvalidReason(connection.getInvalidReason());
         info.setApiKeyConfigured(StringUtils.isNotBlank(connection.getApiKey()));
         info.setActualSource(connection.getCredentialSource());
         return info;
@@ -118,20 +118,20 @@ public class CopilotConnectionInfo {
         this.enabled = enabled;
     }
     
-    public boolean isAvailable() {
-        return available;
+    public boolean isConfigValid() {
+        return configValid;
     }
     
-    public void setAvailable(boolean available) {
-        this.available = available;
+    public void setConfigValid(boolean configValid) {
+        this.configValid = configValid;
     }
     
-    public String getUnavailableReason() {
-        return unavailableReason;
+    public String getInvalidReason() {
+        return invalidReason;
     }
     
-    public void setUnavailableReason(String unavailableReason) {
-        this.unavailableReason = unavailableReason;
+    public void setInvalidReason(String invalidReason) {
+        this.invalidReason = invalidReason;
     }
     
     public boolean isApiKeyConfigured() {

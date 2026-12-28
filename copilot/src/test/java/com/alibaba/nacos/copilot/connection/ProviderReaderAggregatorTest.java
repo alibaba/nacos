@@ -22,6 +22,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.env.MockEnvironment;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -45,7 +46,7 @@ import static org.mockito.Mockito.when;
 class ProviderReaderAggregatorTest {
     
     private static final ProviderReadContext CONTEXT =
-        new ProviderReadContext(new CopilotProperties());
+        new ProviderReadContext(new MockEnvironment(), new CopilotProperties(), false, null);
     
     @Mock
     private CopilotConnectionValidator connectionValidator;
@@ -69,6 +70,21 @@ class ProviderReaderAggregatorTest {
         
         assertEquals(1, table.size());
         assertEquals("qwen-max", table.get("PROD-QWEN").getModel());
+    }
+    
+    @Test
+    void testUnderscoreAndDashSpellingsShareCanonicalIdentityAcrossReaders() {
+        ProviderReaderAggregator aggregator = aggregator(
+            reader(100, Collections.singletonList(
+                buildConnection("Prod_Qwen", "legacy-model", true, 100))),
+            reader(10, Collections.singletonList(
+                buildConnection("PROD-QWEN", "deployment-model", true, 10))));
+        
+        ConnectionTable table = aggregator.readAll(CONTEXT);
+        
+        assertEquals(1, table.size());
+        assertEquals("prodqwen", table.get("prod_qwen").getName());
+        assertEquals("deployment-model", table.get("prod_qwen").getModel());
     }
     
     @Test
@@ -151,8 +167,8 @@ class ProviderReaderAggregatorTest {
         
         ConnectionTable table = aggregator.readAll(CONTEXT);
         
-        assertEquals("prod-qwen", table.getAll().iterator().next().getName());
-        assertEquals("prod-qwen", table.getDefault().getName());
+        assertEquals("prodqwen", table.getAll().iterator().next().getName());
+        assertEquals("prodqwen", table.getDefault().getName());
     }
     
     @Test
@@ -169,21 +185,21 @@ class ProviderReaderAggregatorTest {
     
     @Test
     void testEveryConnectionIsValidated() {
-        CopilotModelConnection unavailable = buildConnection("prod-qwen", "qwen-max", true, 10)
-            .withAvailability(false, "no provider");
-        when(connectionValidator.validate(any())).thenReturn(unavailable);
+        CopilotModelConnection invalid = buildConnection("prod-qwen", "qwen-max", true, 10)
+            .withConfigValidity(false, "no provider");
+        when(connectionValidator.validate(any())).thenReturn(invalid);
         ProviderReaderAggregator aggregator = aggregator(
             reader(10, Collections.singletonList(
                 buildConnection("prod-qwen", "qwen-max", true, 10))));
         
         ConnectionTable table = aggregator.readAll(CONTEXT);
         
-        assertFalse(table.get("prod-qwen").isAvailable());
-        assertEquals("no provider", table.get("prod-qwen").getUnavailableReason());
+        assertFalse(table.get("prod-qwen").isConfigValid());
+        assertEquals("no provider", table.get("prod-qwen").getInvalidReason());
     }
     
     @Test
-    void testValidationFailureMarksOnlyThatConnectionUnavailable() {
+    void testValidationFailureMarksOnlyThatConnectionInvalid() {
         when(connectionValidator.validate(any())).thenAnswer(invocation -> {
             CopilotModelConnection connection = invocation.getArgument(0);
             if ("broken".equals(connection.getName())) {
@@ -197,9 +213,9 @@ class ProviderReaderAggregatorTest {
         
         ConnectionTable table = aggregator.readAll(CONTEXT);
         
-        assertFalse(table.get("broken").isAvailable());
-        assertEquals("probe failed", table.get("broken").getUnavailableReason());
-        assertTrue(table.get("prod-qwen").isAvailable());
+        assertFalse(table.get("broken").isConfigValid());
+        assertEquals("probe failed", table.get("broken").getInvalidReason());
+        assertTrue(table.get("prod-qwen").isConfigValid());
     }
     
     @Test

@@ -26,6 +26,8 @@ import com.alibaba.nacos.common.notify.Event;
 import com.alibaba.nacos.common.notify.listener.SmartSubscriber;
 import com.alibaba.nacos.common.utils.CollectionUtils;
 import com.alibaba.nacos.common.utils.ConcurrentHashSet;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.LinkedList;
 import java.util.List;
@@ -39,6 +41,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * @author xiweng.yy
  */
 public class AiChangeNotifier extends SmartSubscriber {
+    
+    private static final Logger LOGGER = LoggerFactory.getLogger(AiChangeNotifier.class);
     
     private final Map<String, Set<McpServerListenerInvoker>> mcpServerListenerInvokers;
     
@@ -76,12 +80,19 @@ public class AiChangeNotifier extends SmartSubscriber {
     private void handleMcpServerChangedEvent(McpServerChangedEvent event) {
         String mcpServerKey =
             CacheKeyUtils.buildMcpServerKey(event.getMcpName(), event.getVersion());
-        if (!isSubscribed(mcpServerKey, mcpServerListenerInvokers)) {
+        Set<McpServerListenerInvoker> listeners = mcpServerListenerInvokers.get(mcpServerKey);
+        if (CollectionUtils.isEmpty(listeners)) {
             return;
         }
         NacosMcpServerEvent notifiedEvent = new NacosMcpServerEvent(event.getMcpServer());
-        for (McpServerListenerInvoker each : mcpServerListenerInvokers.get(mcpServerKey)) {
-            each.invoke(notifiedEvent);
+        for (McpServerListenerInvoker listener : listeners) {
+            try {
+                listener.invoke(notifiedEvent);
+            } catch (RuntimeException e) {
+                LOGGER.warn(
+                    "Failed to notify MCP server listener for namespace {} and subscription {}",
+                    notifiedEvent.getNamespaceId(), mcpServerKey, e);
+            }
         }
     }
     

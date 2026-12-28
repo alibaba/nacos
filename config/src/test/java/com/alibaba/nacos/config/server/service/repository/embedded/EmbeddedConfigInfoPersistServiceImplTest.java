@@ -1123,24 +1123,14 @@ class EmbeddedConfigInfoPersistServiceImplTest {
     
     @Test
     void testConfigInfoCountByTenant() {
+        String tenant = "a_b";
+        String sql = "SELECT COUNT(*) FROM config_info WHERE tenant_id = ?";
+        when(databaseOperate.queryOne(eq(sql), eq(new Object[] {tenant}), eq(Integer.class)))
+            .thenReturn(2).thenReturn(null);
         
-        String tenant = "tenant124";
-        //mock total count
-        when(databaseOperate.queryOne(anyString(), eq(new Object[] {tenant}), eq(Integer.class)))
-            .thenReturn(
-                new Integer(90));
-        int count = embeddedConfigInfoPersistService.configInfoCount(tenant);
-        assertEquals(90, count);
-        
-        when(databaseOperate.queryOne(anyString(), eq(new Object[] {tenant}), eq(Integer.class)))
-            .thenReturn(null);
-        try {
-            embeddedConfigInfoPersistService.configInfoCount(tenant);
-            assertTrue(false);
-        } catch (Exception e) {
-            assertTrue(e instanceof IllegalArgumentException);
-        }
-        
+        assertEquals(2, embeddedConfigInfoPersistService.configInfoCount(tenant));
+        assertThrows(IllegalArgumentException.class,
+            () -> embeddedConfigInfoPersistService.configInfoCount(tenant));
     }
     
     @Test

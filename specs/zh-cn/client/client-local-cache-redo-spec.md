@@ -58,6 +58,7 @@ switch 类初始化时每个 JVM 只读取一次该属性，因此之后在同�
 
 Config listener 发送 listener check 前必须检查本地 failover 文件。当 failover 文件出现、变化
 或消失时，必须更新 listener state，并可按 `CacheData` MD5 规则触发 listener callback。
+检测到 failover 文件删除的监听同步轮次，必须将该配置项纳入服务端检查。
 
 ## 3. Config Listener 与 Fuzzy Watch 恢复
 
@@ -135,6 +136,9 @@ Naming redo 覆盖：
 - 批量临时实例注册；
 - 服务订阅；
 - fuzzy watch 一致性状态。
+
+SDK 在单个或批量注册临时实例时发送并缓存实例及其元数据的快照。注册后，调用方对实例、
+元数据或批量列表的修改不会影响重连时重放的注册数据。
 
 持久 Naming service 状态由服务端持有，除非领域明确把某操作视为运行时意图，否则不应由客户端
 redo 恢复。

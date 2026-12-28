@@ -44,8 +44,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *     and positive pagination validation follows the controller forms;
  *     draft forking and draft deletion are covered explicitly.</li>
  *     <li>Exception/error handling: absent skills and versions return controlled RESOURCE_NOT_FOUND bodies, direct
- *     publish from draft and redraft from online return validation errors instead of HTTP 500, and invalid search
- *     or scope parameters return HTTP 400.</li>
+ *     publish or version-level online/offline from draft and redraft from online return validation errors instead of
+ *     HTTP 500, and invalid search or scope parameters return HTTP 400.</li>
  * </ul>
  *
  * @author xiweng.yy
@@ -72,6 +72,11 @@ public class SkillConsoleApiOpenApiITCase extends AiConsoleApiBaseITCase {
 
         assertError(postRaw(CONSOLE_SKILL_PATH + "/publish", queryFrom(skillPublishForm(skillName, "1.0.0"))),
                 400, ErrorCode.PARAMETER_VALIDATE_ERROR, "Only reviewing version can be published");
+        assertError(postRaw(CONSOLE_SKILL_PATH + "/online", queryFrom(skillOnlineForm(skillName, "1.0.0", null))),
+                400, ErrorCode.PARAMETER_VALIDATE_ERROR, "Only offline version can be switched to online");
+        assertError(postRaw(CONSOLE_SKILL_PATH + "/offline", queryFrom(skillOnlineForm(skillName, "1.0.0", null))),
+                400, ErrorCode.PARAMETER_VALIDATE_ERROR, "Only online version can be switched to offline");
+        assertSkillVersionStatus(skillName, "1.0.0", "draft");
         JsonNode published = postFormOk(CONSOLE_SKILL_PATH + "/force-publish",
                 withUpdateLatestLabel(skillPublishForm(skillName, "1.0.0")));
         assertEquals("ok", published.get("data").asText(), published.toString());
@@ -154,6 +159,51 @@ public class SkillConsoleApiOpenApiITCase extends AiConsoleApiBaseITCase {
         assertEquals("ok", delete.get("data").asText(), delete.toString());
         assertError(getRaw(CONSOLE_SKILL_PATH, skillQuery(skillName)), 404,
                 ErrorCode.RESOURCE_NOT_FOUND, "Skill not found");
+    }
+
+    @Test
+    public void testSkillCardResourceDownloadAfterCreateAndUpdate() throws Exception {
+        String name = randomAiName("skill");
+        String version = "1.0.0";
+        Map<String, String> form = skillQueryForm(name);
+        form.put("targetVersion", version);
+        form.put("skillCard", snippetCard(name, "# test", Map.of()));
+        postFormOk(CONSOLE_SKILL_PATH + "/draft", form);
+        addCleanup(() -> deleteSkillQuietly(name));
+        assertSnippetDownload(name, version, "# test");
+
+        form.remove("targetVersion");
+        form.put("skillCard", snippetCard(name, "test", Map.of()));
+        putFormOk(CONSOLE_SKILL_PATH + "/draft", form);
+        assertSnippetDownload(name, version, "test");
+
+        Map<String, String> metadata = Map.of("encoding", "base64", "source", "editor");
+        form.put("skillCard", snippetCard(name, "YQ", metadata));
+        putFormOk(CONSOLE_SKILL_PATH + "/draft", form);
+        JsonNode detail = getJsonOk(CONSOLE_SKILL_VERSION_PATH, skillVersionQuery(name, version)).get("data");
+        JsonNode resource = findSkillResource(detail.get("resource"), "assets", "config.snippet");
+        assertEquals("YQ==", resource.path("content").asText());
+        assertEquals("base64", resource.path("metadata").path("encoding").asText());
+        assertEquals("editor", resource.path("metadata").path("source").asText());
+        assertSnippetDownload(name, version, "a");
+
+        form.put("skillCard", snippetCard(name, "# test", metadata));
+        assertError(putRaw(CONSOLE_SKILL_PATH + "/draft", queryFrom(form)), 400,
+                ErrorCode.PARAMETER_VALIDATE_ERROR, "config.snippet");
+        assertSnippetDownload(name, version, "a");
+    }
+
+    private String snippetCard(String name, String content, Map<String, String> metadata) {
+        return JacksonUtils.toJson(Map.of("name", name, "description", "snippet test",
+                "skillMd", "---\nname: " + name + "\ndescription: snippet test\n---\nRead the snippet.\n",
+                "resource", Map.of("assets::config.snippet",
+                        Map.of("type", "assets", "name", "config.snippet", "content", content, "metadata", metadata))));
+    }
+
+    private void assertSnippetDownload(String name, String version, String expected) throws Exception {
+        ByteResponse zip = getRawBytes(CONSOLE_SKILL_VERSION_DOWNLOAD_PATH, skillVersionQuery(name, version));
+        assertEquals(200, zip.code());
+        assertEquals(expected, unzipTextEntries(zip.body()).get(name + "/assets/config.snippet"));
     }
 
     @Test

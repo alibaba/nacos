@@ -178,6 +178,40 @@ class AiHttpResourceParserTest {
     
     @Test
     @Secured(signType = "ai")
+    void testParseWithSkillInfoPathUsesSkillName() throws NoSuchMethodException {
+        Secured secured = getMethodSecure();
+        when(request.getParameter(eq(Constants.NAMESPACE_ID))).thenReturn("testNs");
+        when(request.getRequestURI()).thenReturn("/v3/client/ai/skills/info");
+        when(request.getParameter(eq("skillName"))).thenReturn("my-skill");
+        when(request.getParameterMap()).thenReturn(new HashMap<>());
+        
+        Resource actual = resourceParser.parse(request, secured);
+        
+        assertEquals("testNs", actual.getNamespaceId());
+        assertEquals("my-skill", actual.getName());
+        assertEquals(com.alibaba.nacos.plugin.auth.constant.Constants.Resource.AI_TYPE_SKILL,
+            actual.getProperties().getProperty(
+                com.alibaba.nacos.plugin.auth.constant.Constants.Resource.AI_TYPE));
+    }
+    
+    @Test
+    @Secured(signType = "ai")
+    void testParseWithSkillInfoPathIgnoresLegacyName() throws NoSuchMethodException {
+        Secured secured = getMethodSecure();
+        Map<String, String[]> paramMap = new HashMap<>();
+        paramMap.put("name", new String[] {"legacy-skill"});
+        when(request.getParameter(eq(Constants.NAMESPACE_ID))).thenReturn("testNs");
+        when(request.getRequestURI()).thenReturn("/v3/client/ai/skills/info");
+        when(request.getParameter(eq("name"))).thenReturn("legacy-skill");
+        when(request.getParameterMap()).thenReturn(paramMap);
+        
+        Resource actual = resourceParser.parse(request, secured);
+        
+        assertEquals(StringUtils.EMPTY, actual.getName());
+    }
+    
+    @Test
+    @Secured(signType = "ai")
     void testParseWithSkillPath() throws NoSuchMethodException {
         Secured secured = getMethodSecure();
         when(request.getParameter(eq(Constants.NAMESPACE_ID))).thenReturn("testNs");

@@ -17,6 +17,10 @@
 package com.alibaba.nacos.config.server.enums;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
+
+import java.util.Locale;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -39,6 +43,23 @@ class FileTypeEnumTest {
             FileTypeEnum.getFileTypeEnumByFileExtensionOrFileType("htm"));
         assertEquals(FileTypeEnum.YML,
             FileTypeEnum.getFileTypeEnumByFileExtensionOrFileType("yml"));
+    }
+    
+    @Test
+    @ResourceLock(Resources.LOCALE)
+    void testPropertiesExtensionWithTurkishLocale() {
+        Locale original = Locale.getDefault();
+        Locale display = Locale.getDefault(Locale.Category.DISPLAY);
+        Locale format = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            assertEquals(FileTypeEnum.PROPERTIES,
+                FileTypeEnum.getFileTypeEnumByFileExtensionOrFileType("properties"));
+        } finally {
+            Locale.setDefault(original);
+            Locale.setDefault(Locale.Category.DISPLAY, display);
+            Locale.setDefault(Locale.Category.FORMAT, format);
+        }
     }
     
     @Test

@@ -44,7 +44,7 @@ import {
   parseSkillFromContent,
   filterSkillMdFromResources,
 } from '@/lib/sse-utils';
-import { hasNonFrontmatterMarkdownBody } from '@/lib/markdown-utils';
+import { FRONTMATTER_RE, hasNonFrontmatterMarkdownBody } from '@/lib/markdown-utils';
 import type { SSEStreamHandle } from '@/lib/sse-utils';
 import type {
   SelectedMcpTool,
@@ -53,7 +53,6 @@ import type {
   SkillGenerationResponse,
 } from '@/types/skill-ai';
 
-const FRONTMATTER_REGEX = /^---\r?\n([\s\S]*?)\r?\n---(\r?\n|$)/;
 const SKILL_NAME_PATTERN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
 const SKILL_NAME_MAX_LENGTH = 64;
 
@@ -63,7 +62,7 @@ function toYamlQuotedValue(value: string): string {
 
 function syncSkillMdFrontmatter(skillMd: string, name: string, description: string): string {
   const content = skillMd || '';
-  const match = content.match(FRONTMATTER_REGEX);
+  const match = content.match(FRONTMATTER_RE);
   const normalizedName = name.trim();
   const normalizedDescription = description.trim();
   const descriptionLine = `description: ${toYamlQuotedValue(normalizedDescription)}`;
@@ -73,10 +72,10 @@ function syncSkillMdFrontmatter(skillMd: string, name: string, description: stri
     return `---\nname: ${normalizedName}\n${descriptionLine}\n---${body}`;
   }
 
-  const frontmatterLines = match[1]
+  const frontmatterLines = (match[1] || '')
     .split(/\r?\n/)
     .filter((line) => !/^\s*(name|description)\s*:/.test(line));
-  const body = content.slice(match[0].length);
+  const body = content.slice(match[0].length).replace(/^\r?\n/, '');
   const rebuiltFrontmatter = [
     '---',
     `name: ${normalizedName}`,

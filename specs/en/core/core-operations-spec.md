@@ -68,6 +68,8 @@ Rules:
   domain data unless the owning domain defines such behavior explicitly;
 - namespace existence validation used by request filters is a read-side guard
   and must not create or mutate namespace metadata;
+- in namespace list and detail responses, `configCount` includes only configurations
+  with the exact namespace ID. An underscore in the ID is literal.
 - namespace detail injection may enrich the returned namespace view, but must
   not change canonical namespace identity.
 

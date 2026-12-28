@@ -33,16 +33,19 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.beans.factory.ObjectProvider;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -148,6 +151,97 @@ class SkillIndexManifestServiceTest {
         
         assertNotNull(result.getLabels());
         assertNotNull(result.getVersions());
+    }
+    
+    @Test
+    void testModelAndRuntimeQueryExtensionsDeserializeAndResolveCustomManifest() {
+        SkillModelExtension modelExtension = new SkillModelExtension() {
+            
+            @Override
+            public Class<? extends SkillIndexManifest> manifestClass() {
+                return CustomSkillIndexManifest.class;
+            }
+            
+            @Override
+            public SkillIndexManifest createManifest() {
+                return new CustomSkillIndexManifest();
+            }
+        };
+        SkillRuntimeQueryExtension runtimeExtension = new SkillRuntimeQueryExtension() {
+            
+            @Override
+            public String resolveManifestVersion(SkillIndexManifest manifest, String version,
+                String label) {
+                if ("custom".equalsIgnoreCase(label)
+                    && manifest instanceof CustomSkillIndexManifest
+                    && ((CustomSkillIndexManifest) manifest).getChannel() != null) {
+                    return "CUSTOM";
+                }
+                return null;
+            }
+        };
+        SkillIndexManifestService extendedService = new SkillIndexManifestService(
+            configQueryChainService, configOperationService, syncEffectService, modelExtension,
+            runtimeExtension);
+        ConfigQueryChainResponse response = new ConfigQueryChainResponse();
+        response.setStatus(ConfigQueryChainResponse.ConfigQueryStatus.CONFIG_FOUND_FORMAL);
+        response.setContent("{\"labels\":{},\"versions\":{},\"channel\":\"canary\"}");
+        when(configQueryChainService.handle(any(ConfigQueryChainRequest.class)))
+            .thenReturn(response);
+        
+        SkillIndexManifest manifest = extendedService.query(NAMESPACE_ID, SKILL_NAME);
+        assertTrue(manifest instanceof CustomSkillIndexManifest);
+        assertEquals("canary", ((CustomSkillIndexManifest) manifest).getChannel());
+        assertEquals("CUSTOM",
+            extendedService.resolveVersionFromManifest(manifest, null, "custom"));
+        assertNull(extendedService.resolveVersionFromManifest(manifest, null, "other"));
+        assertNull(extendedService.resolveVersionFromManifest(null, null, "custom"));
+        assertNull(extendedService.resolveVersionFromManifest(manifest, "CUSTOM", null));
+    }
+    
+    @Test
+    @SuppressWarnings("unchecked")
+    void testConstructorsAndNullContentQuery() {
+        SkillIndexManifestService nullExtService = new SkillIndexManifestService(
+            configQueryChainService, configOperationService, syncEffectService,
+            (SkillModelExtension) null, (SkillRuntimeQueryExtension) null);
+        assertNull(nullExtService.resolveVersionFromManifest(null, null, null));
+        
+        SkillIndexManifestService nullProviderService = new SkillIndexManifestService(
+            configQueryChainService, configOperationService, syncEffectService,
+            (ObjectProvider<SkillModelExtension>) null,
+            (ObjectProvider<SkillRuntimeQueryExtension>) null);
+        assertNull(nullProviderService.resolveVersionFromManifest(null, null, null));
+        
+        ObjectProvider<SkillModelExtension> modelProvider = mock(ObjectProvider.class);
+        ObjectProvider<SkillRuntimeQueryExtension> runtimeProvider = mock(ObjectProvider.class);
+        when(modelProvider.getIfAvailable(any(Supplier.class)))
+            .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(0)).get());
+        when(runtimeProvider.getIfAvailable(any(Supplier.class)))
+            .thenAnswer(inv -> ((Supplier<?>) inv.getArgument(0)).get());
+        SkillIndexManifestService providerService = new SkillIndexManifestService(
+            configQueryChainService, configOperationService, syncEffectService,
+            modelProvider, runtimeProvider);
+        
+        ConfigQueryChainResponse nullContent = new ConfigQueryChainResponse();
+        nullContent.setStatus(ConfigQueryChainResponse.ConfigQueryStatus.CONFIG_FOUND_FORMAL);
+        nullContent.setContent(null);
+        when(configQueryChainService.handle(any(ConfigQueryChainRequest.class)))
+            .thenReturn(nullContent);
+        assertNull(providerService.query(NAMESPACE_ID, SKILL_NAME));
+    }
+    
+    static class CustomSkillIndexManifest extends SkillIndexManifest {
+        
+        private String channel;
+        
+        public String getChannel() {
+            return channel;
+        }
+        
+        public void setChannel(String channel) {
+            this.channel = channel;
+        }
     }
     
     @Test

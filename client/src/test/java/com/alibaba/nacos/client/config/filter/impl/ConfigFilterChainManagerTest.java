@@ -23,13 +23,16 @@ import com.alibaba.nacos.api.config.filter.IConfigRequest;
 import com.alibaba.nacos.api.config.filter.IConfigResponse;
 import com.alibaba.nacos.api.exception.NacosException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.CountDownLatch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class ConfigFilterChainManagerTest {
     
@@ -80,6 +83,119 @@ class ConfigFilterChainManagerTest {
         IConfigContext configContext = configRequest.getConfigContext();
         
         assertEquals(2, configContext.getParameter("filterCount"));
+    }
+    
+    @Test
+    void testAddDuplicateFilterWithLargerOrder() throws NacosException {
+        final ConfigFilterChainManager configFilterChainManager =
+            new ConfigFilterChainManager(new Properties());
+        MyIConfigFilter filter1 = new MyIConfigFilter("filter1", 1);
+        MyIConfigFilter filter2 = new MyIConfigFilter("filter2", 2);
+        MyIConfigFilter repeatFilter = new MyIConfigFilter("filter1", 5);
+        
+        configFilterChainManager.addFilter(filter1);
+        configFilterChainManager.addFilter(filter2);
+        configFilterChainManager.addFilter(repeatFilter);
+        
+        ConfigRequest configRequest = new ConfigRequest();
+        configFilterChainManager.doFilter(configRequest, new ConfigResponse());
+        
+        IConfigContext configContext = configRequest.getConfigContext();
+        
+        assertEquals(2, configContext.getParameter("filterCount"));
+        assertEquals(Arrays.asList(1, 2), configContext.getParameter("orders"));
+    }
+    
+    @Test
+    void testAddDuplicateFilterWithSmallerOrder() throws NacosException {
+        final ConfigFilterChainManager configFilterChainManager =
+            new ConfigFilterChainManager(new Properties());
+        MyIConfigFilter filter1 = new MyIConfigFilter("filter1", 1);
+        MyIConfigFilter filter2 = new MyIConfigFilter("filter2", 2);
+        MyIConfigFilter filter3 = new MyIConfigFilter("filter3", 3);
+        MyIConfigFilter repeatFilter = new MyIConfigFilter("filter3", 1);
+        
+        configFilterChainManager.addFilter(filter1);
+        configFilterChainManager.addFilter(filter2);
+        configFilterChainManager.addFilter(filter3);
+        configFilterChainManager.addFilter(repeatFilter);
+        
+        ConfigRequest configRequest = new ConfigRequest();
+        configFilterChainManager.doFilter(configRequest, new ConfigResponse());
+        
+        IConfigContext configContext = configRequest.getConfigContext();
+        
+        assertEquals(3, configContext.getParameter("filterCount"));
+        assertEquals(Arrays.asList(1, 2, 3), configContext.getParameter("orders"));
+    }
+    
+    @Test
+    @Timeout(10)
+    void testConcurrentAddAndDoFilter() throws Exception {
+        final ConfigFilterChainManager manager = new ConfigFilterChainManager(new Properties());
+        final CountDownLatch inInitialFilter = new CountDownLatch(1);
+        final CountDownLatch filterAdded = new CountDownLatch(1);
+        
+        manager.addFilter(new IConfigFilter() {
+            
+            @Override
+            public void init(Properties properties) {
+            }
+            
+            @Override
+            public void doFilter(IConfigRequest request, IConfigResponse response,
+                IConfigFilterChain filterChain) throws NacosException {
+                IConfigContext ctx = request.getConfigContext();
+                Integer count = (Integer) ctx.getParameter("execCount");
+                int current = (count == null ? 1 : count + 1);
+                ctx.setParameter("execCount", current);
+                
+                if (current == 1) {
+                    inInitialFilter.countDown();
+                    try {
+                        filterAdded.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                filterChain.doFilter(request, response);
+            }
+            
+            @Override
+            public int getOrder() {
+                return 1000;
+            }
+            
+            @Override
+            public String getFilterName() {
+                return "initial-filter";
+            }
+        });
+        
+        Thread writer = new Thread(() -> {
+            try {
+                inInitialFilter.await();
+                manager.addFilter(new MyIConfigFilter("head-filter", 1));
+                filterAdded.countDown();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        writer.start();
+        
+        ConfigRequest request = new ConfigRequest();
+        manager.doFilter(request, new ConfigResponse());
+        writer.join();
+        
+        // the in-flight chain ran on its snapshot: initial filter once, new head filter not at all
+        assertEquals(1, request.getConfigContext().getParameter("execCount"));
+        assertNull(request.getConfigContext().getParameter("head-filter"));
+        
+        // the next chain sees the newly added filter
+        ConfigRequest nextRequest = new ConfigRequest();
+        manager.doFilter(nextRequest, new ConfigResponse());
+        assertEquals(1, nextRequest.getConfigContext().getParameter("execCount"));
+        assertEquals(1, nextRequest.getConfigContext().getParameter("head-filter"));
     }
     
     private static class MyIConfigFilter implements IConfigFilter {

@@ -41,6 +41,8 @@ public class AiResourceVisibilityOpenApiITCase extends AiAdminApiBaseITCase {
 
     private static final String MCP_CLIENT_PATH = nacosPath("/v3/client/ai/mcp");
 
+    private static final String PROMPT_CLIENT_PATH = nacosPath("/v3/client/ai/prompt");
+
     private static final String GRANT_PATH = nacosPath("/v3/auth/visibility");
 
     @Test
@@ -113,6 +115,83 @@ public class AiResourceVisibilityOpenApiITCase extends AiAdminApiBaseITCase {
         putFormOk(ADMIN_MCP_PATH + "/scope", scopeQuery("mcpName", name, "PUBLIC"));
         assertEquals(name, getJsonOk(MCP_CLIENT_PATH, identity, AuthIdentity.CLIENT_READ_ONLY)
                 .get("data").get("name").asText());
+    }
+
+    @Test
+    public void testPromptPrivateScopeGrantRevokeAndScopeAuthorization() throws Exception {
+        assumeTrue(AUTH_ENABLED, "Visibility isolation requires auth");
+        String name = randomPromptKey("prompt-visibility");
+        postFormOk(ADMIN_PROMPT_PATH + "/draft",
+                promptDraftForm(name, "1.0.0", "Visibility {{name}} template", "scope",
+                        "visibility"));
+        addCleanup(() -> deletePromptQuietly(name));
+        postFormOk(ADMIN_PROMPT_PATH + "/force-publish",
+                withUpdateLatestLabel(promptPublishForm(name, "1.0.0")));
+        Query identity = promptVersionQuery(name, "1.0.0");
+
+        assertEquals("PRIVATE", promptScope(name, AuthIdentity.ADMIN));
+        assertEquals(404, getRaw(PROMPT_CLIENT_PATH, identity,
+                AuthIdentity.CLIENT_READ_ONLY).code());
+
+        putFormOk(ADMIN_PROMPT_PATH + "/scope", promptScopeForm(name, "PUBLIC"));
+        assertEquals("PUBLIC", promptScope(name, AuthIdentity.ADMIN));
+        assertEquals(name, getJsonOk(PROMPT_CLIENT_PATH, identity,
+                AuthIdentity.CLIENT_READ_ONLY).get("data").get("promptKey").asText());
+
+        Query privateScope = queryFrom(promptScopeForm(name, "PRIVATE"));
+        assertEquals(403, putRaw(ADMIN_PROMPT_PATH + "/scope", privateScope,
+                AuthIdentity.CLIENT_READ_ONLY).code());
+        assertEquals("PUBLIC", promptScope(name, AuthIdentity.ADMIN));
+
+        grantPrompt(name, AuthIdentity.CLIENT_READ_ONLY, "r");
+        putFormOk(ADMIN_PROMPT_PATH + "/scope", privateScope);
+        awaitPromptRead(name, identity, 200);
+        revokePrompt(name, AuthIdentity.CLIENT_READ_ONLY, "r");
+        awaitPromptRead(name, identity, 404);
+
+        Query publicScope = queryFrom(promptScopeForm(name, "PUBLIC"));
+        grantPrompt(name, AuthIdentity.CLIENT_READ_WRITE, "r");
+        assertEquals(403, putRaw(ADMIN_PROMPT_PATH + "/scope", publicScope,
+                AuthIdentity.CLIENT_READ_WRITE).code());
+        assertEquals("PRIVATE", promptScope(name, AuthIdentity.ADMIN));
+        revokePrompt(name, AuthIdentity.CLIENT_READ_WRITE, "r");
+
+        grantPrompt(name, AuthIdentity.CLIENT_READ_WRITE, "rw");
+        assertEquals(200, putRaw(ADMIN_PROMPT_PATH + "/scope", publicScope,
+                AuthIdentity.CLIENT_READ_WRITE).code());
+        assertEquals("PUBLIC", promptScope(name, AuthIdentity.ADMIN));
+    }
+
+    private String promptScope(String name, AuthIdentity identity) throws Exception {
+        return getJsonOk(ADMIN_PROMPT_GOVERNANCE_PATH, promptQuery(name), identity)
+                .get("data").get("scope").asText();
+    }
+
+    private void awaitPromptRead(String name, Query identity, int expected) throws Exception {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+        while (getRaw(PROMPT_CLIENT_PATH, identity, AuthIdentity.CLIENT_READ_ONLY).code()
+                != expected && System.nanoTime() < deadline) {
+            Thread.sleep(100);
+        }
+        assertEquals(expected, getRaw(PROMPT_CLIENT_PATH, identity,
+                AuthIdentity.CLIENT_READ_ONLY).code());
+    }
+
+    private void grantPrompt(String name, AuthIdentity grantee, String action) throws Exception {
+        Query grant = promptGrant(name, grantee, action);
+        assertEquals(200, postRaw(GRANT_PATH, grant, AuthIdentity.ADMIN).code());
+        addCleanup(() -> deleteRaw(GRANT_PATH, grant, AuthIdentity.ADMIN));
+    }
+
+    private void revokePrompt(String name, AuthIdentity grantee, String action) throws Exception {
+        assertEquals(200, deleteRaw(GRANT_PATH, promptGrant(name, grantee, action),
+                AuthIdentity.ADMIN).code());
+    }
+
+    private Query promptGrant(String name, AuthIdentity grantee, String action) {
+        return Query.newInstance().addParam("namespaceId", DEFAULT_NAMESPACE)
+                .addParam("resourceType", "prompt").addParam("resourceName", name)
+                .addParam("username", identityUsername(grantee)).addParam("action", action);
     }
 
     private void assertAgentSearchCount(String name, int expected) throws Exception {

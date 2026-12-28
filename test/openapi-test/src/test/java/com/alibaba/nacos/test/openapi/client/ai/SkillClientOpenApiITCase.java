@@ -33,20 +33,25 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Integration tests for the AI skill client Open API {@code GET /nacos/v3/client/ai/skills}.
+ * Integration tests for the AI skill client Open API
+ * {@code GET /nacos/v3/client/ai/skills} and {@code GET /nacos/v3/client/ai/skills/info}.
  *
  * <p>Scenario coverage:
  * <ul>
  *     <li>Expected capability: an online skill can be downloaded as a ZIP by latest, explicit version, and label; the
- *     ZIP contains {@code SKILL.md}, normalized version front matter, and resource files.</li>
+ *     ZIP contains {@code SKILL.md}, normalized version front matter, and resource files. The info API returns the
+ *     resolved online version token and metadata without the ZIP body.</li>
  *     <li>Boundary/validation: omitted namespaceId uses public; explicit version has priority over label; missing
- *     name and malformed name are rejected with HTTP 400; unknown version and unknown label are not resolved.</li>
+ *     name and malformed name are rejected with HTTP 400; unknown version and unknown label are not resolved. The
+ *     info API requires the canonical {@code skillName} parameter, rejects missing/blank/invalid names, and ignores
+ *     conflicting {@code name}/{@code skillCard} parameters so they cannot change the queried Skill.</li>
  *     <li>Exception/error handling: absent skill and unresolved version/label return controlled not-found JSON
- *     responses instead of HTTP 500, while successful responses keep the binary ZIP contract.</li>
+ *     responses instead of HTTP 500, while successful responses keep the binary ZIP contract. The info API also
+ *     succeeds for a caller whose read permission is scoped to the requested Skill.</li>
  * </ul>
  *
  * <p>Draft, update-draft, force-publish, label, and delete calls to {@code /nacos/v3/admin/ai/skills} are helper calls
- * only; this class keeps its assertions focused on the runtime client download contract.
+ * only; this class keeps its assertions focused on the runtime client contract.
  *
  * @author xiweng.yy
  */
@@ -105,6 +110,116 @@ public class SkillClientOpenApiITCase extends AiOpenApiBaseITCase {
         assertError(getRaw(SKILL_CLIENT_PATH,
                 Query.newInstance().addParam("name", skillName).addParam("label", "missing")),
                 404, ErrorCode.RESOURCE_NOT_FOUND, "Skill version not found");
+    }
+    
+    @Test
+    public void testGetSkillInfoByLatestVersionAndLabel() throws Exception {
+        String skillName = randomSkillName("info");
+        addCleanup(() -> deleteSkill(skillName));
+        publishSkill(skillName, "1.0.0", null, "Use the v1 skill body.", "guide v1");
+        publishSkill(skillName, "2.0.0", "1.0.0", "Use the v2 skill body.", "guide v2");
+        updateLabels(skillName, "{\"stable\":\"1.0.0\"}");
+        
+        JsonNode latest = getJsonOk(SKILL_CLIENT_PATH + "/info",
+                Query.newInstance().addParam("skillName", skillName));
+        assertSkillInfo(latest.get("data"), skillName, "2.0.0", true);
+        assertEquals("1.0.0", latest.get("data").get("labels").get("stable").asText());
+        
+        JsonNode byVersion = getJsonOk(SKILL_CLIENT_PATH + "/info",
+                Query.newInstance().addParam("skillName", skillName).addParam("version", "1.0.0"));
+        assertSkillInfo(byVersion.get("data"), skillName, "1.0.0", false);
+        
+        JsonNode byLabel = getJsonOk(SKILL_CLIENT_PATH + "/info",
+                Query.newInstance().addParam("skillName", skillName).addParam("label", "stable"));
+        assertSkillInfo(byLabel.get("data"), skillName, "1.0.0", false);
+        
+        JsonNode versionBeforeLabel = getJsonOk(SKILL_CLIENT_PATH + "/info",
+                Query.newInstance().addParam("skillName", skillName).addParam("version", "2.0.0")
+                        .addParam("label", "stable"));
+        assertSkillInfo(versionBeforeLabel.get("data"), skillName, "2.0.0", true);
+    }
+    
+    @Test
+    public void testGetSkillInfoWithScopedReadPermission() throws Exception {
+        String skillName = randomSkillName("info-permission");
+        addCleanup(() -> deleteSkill(skillName));
+        // publishSkill grants Client read visibility scoped to this exact Skill resource.
+        publishSkill(skillName, "1.0.0", null, "Use the v1 skill body.", "guide v1");
+        
+        JsonNode info = getJsonOk(SKILL_CLIENT_PATH + "/info",
+                Query.newInstance().addParam("skillName", skillName));
+        
+        assertSkillInfo(info.get("data"), skillName, "1.0.0", true);
+    }
+    
+    @Test
+    public void testGetSkillInfoMissingOrInvalidNameReturnsBadRequest() throws Exception {
+        assertError(getRaw(SKILL_CLIENT_PATH + "/info?namespaceId=" + DEFAULT_NAMESPACE), 400,
+                ErrorCode.PARAMETER_MISSING, "Skill name is required");
+        assertError(getRaw(SKILL_CLIENT_PATH + "/info?namespaceId=" + DEFAULT_NAMESPACE
+                + "&skillName="), 400, ErrorCode.PARAMETER_MISSING, "Skill name is required");
+        assertError(getRaw(SKILL_CLIENT_PATH + "/info",
+                Query.newInstance().addParam("skillName", "invalid_name")), 400,
+                ErrorCode.PARAMETER_VALIDATE_ERROR,
+                "Skill name may only contain lowercase letters, numbers, and hyphens");
+    }
+    
+    @Test
+    public void testGetSkillInfoIgnoresConflictingLegacyParameters() throws Exception {
+        String skillName = randomSkillName("info-legacy");
+        String otherSkillName = randomSkillName("info-legacy-other");
+        addCleanup(() -> deleteSkill(skillName));
+        publishSkill(skillName, "1.0.0", null, "Use the v1 skill body.", "guide v1");
+        
+        JsonNode withLegacyName = getJsonOk(SKILL_CLIENT_PATH + "/info",
+                Query.newInstance().addParam("skillName", skillName)
+                        .addParam("name", otherSkillName));
+        assertSkillInfo(withLegacyName.get("data"), skillName, "1.0.0", true);
+        
+        JsonNode withSkillCard = getJsonOk(SKILL_CLIENT_PATH + "/info",
+                Query.newInstance().addParam("skillName", skillName)
+                        .addParam("skillCard", buildSkillCard(otherSkillName,
+                                "Use the other skill body.", "other guide")));
+        assertSkillInfo(withSkillCard.get("data"), skillName, "1.0.0", true);
+        
+        assertError(getRaw(SKILL_CLIENT_PATH + "/info",
+                Query.newInstance().addParam("name", skillName)), 400,
+                ErrorCode.PARAMETER_MISSING, "Skill name is required");
+    }
+    
+    @Test
+    public void testGetSkillInfoUnknownResourceAndVersionReturnNotFound() throws Exception {
+        assertError(getRaw(SKILL_CLIENT_PATH + "/info",
+                Query.newInstance().addParam("skillName", randomSkillName("absent-info"))), 404,
+                ErrorCode.RESOURCE_NOT_FOUND, "Skill not found");
+        
+        String skillName = randomSkillName("missing-info");
+        addCleanup(() -> deleteSkill(skillName));
+        publishSkill(skillName, "1.0.0", null, "Only one online skill body.", "guide");
+        assertError(getRaw(SKILL_CLIENT_PATH + "/info",
+                Query.newInstance().addParam("skillName", skillName).addParam("version", "9.9.9")),
+                404, ErrorCode.RESOURCE_NOT_FOUND, "Skill version not found");
+        assertError(getRaw(SKILL_CLIENT_PATH + "/info",
+                Query.newInstance().addParam("skillName", skillName).addParam("label", "missing")),
+                404, ErrorCode.RESOURCE_NOT_FOUND, "Skill version not found");
+    }
+    
+    private void assertSkillInfo(JsonNode data, String skillName, String version,
+            boolean expectDisplayFrontMatter) {
+        assertEquals(skillName, data.get("name").asText(), data.toString());
+        assertEquals(version, data.get("version").asText(), data.toString());
+        assertEquals("skill client openapi integration test", data.get("description").asText(),
+                data.toString());
+        assertTrue(data.get("enable").asBoolean(), data.toString());
+        assertNotNull(data.get("labels"), data.toString());
+        if (expectDisplayFrontMatter) {
+            assertNotNull(data.get("frontMatter"), data.toString());
+            assertEquals(version, data.get("frontMatter").get("version").asText(),
+                    data.toString());
+        } else {
+            assertTrue(data.get("frontMatter") == null || data.get("frontMatter").isNull(),
+                    data.toString());
+        }
     }
     
     private void publishSkill(String skillName, String version, String basedOnVersion, String body,

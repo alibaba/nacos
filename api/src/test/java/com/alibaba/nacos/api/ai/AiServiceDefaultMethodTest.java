@@ -29,6 +29,7 @@ import com.alibaba.nacos.api.ai.model.a2a.AgentCardDetailInfo;
 import com.alibaba.nacos.api.ai.model.a2a.AgentEndpoint;
 import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpec;
 import com.alibaba.nacos.api.ai.model.prompt.Prompt;
+import com.alibaba.nacos.api.ai.model.skills.SkillInfo;
 import com.alibaba.nacos.api.ai.model.mcp.McpEndpointSpec;
 import com.alibaba.nacos.api.ai.model.agent.client.AgentPublishRequest;
 import com.alibaba.nacos.api.ai.model.mcp.McpResourceSpecification;
@@ -437,6 +438,28 @@ class AiServiceDefaultMethodTest {
         
         verify(prompt).unsubscribePrompt("prompt", "1.0.0", "stable", listener);
         verifyNoInteractions(mcp, agent, skill, spec);
+    }
+    
+    @Test
+    void skillInfoDelegatesPreserveResolvedMetadata() throws Exception {
+        SkillInfo latest = new SkillInfo();
+        latest.setVersion("2.0.0");
+        SkillInfo version = new SkillInfo();
+        version.setVersion("1.0.0");
+        SkillInfo label = new SkillInfo();
+        label.setVersion("1.0.0");
+        when(skill.getSkillInfo("skill")).thenReturn(latest);
+        when(skill.getSkillInfoByVersion("skill", "1.0.0")).thenReturn(version);
+        when(skill.getSkillInfoByLabel("skill", "stable")).thenReturn(label);
+        
+        assertSame(latest, facade.getSkillInfo("skill"));
+        assertSame(version, facade.getSkillInfoByVersion("skill", "1.0.0"));
+        assertSame(label, facade.getSkillInfoByLabel("skill", "stable"));
+        
+        verify(skill).getSkillInfo("skill");
+        verify(skill).getSkillInfoByVersion("skill", "1.0.0");
+        verify(skill).getSkillInfoByLabel("skill", "stable");
+        verifyNoInteractions(mcp, agent, spec, prompt);
     }
     
     @Test

@@ -68,6 +68,8 @@ Config listeners must check local failover files before sending listener checks.
 When a failover file appears, changes, or disappears, the listener state must be
 updated and listener callbacks may be triggered according to `CacheData` MD5
 rules.
+The listener sync cycle that detects removal of a failover file must include
+that entry in the server check.
 
 ## 3. Config Listener And Fuzzy Watch Recovery
 
@@ -164,6 +166,10 @@ Naming redo covers:
 - batch ephemeral instance registration;
 - service subscription;
 - fuzzy watch consistency state.
+
+For single and batch ephemeral registration, the SDK sends and caches a snapshot
+of the instances and their metadata. Changes to caller-owned instances, metadata,
+or the batch list after registration do not change what the SDK replays.
 
 Persistent Naming service state is server-owned and should not be restored by
 client redo unless the domain explicitly treats the operation as runtime intent.

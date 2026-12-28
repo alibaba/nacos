@@ -255,6 +255,28 @@ class AiMaintainerServiceMaintainerSdkITCase extends MaintainerSdkBaseITCase {
         assertEquals("Maintainer SDK IT prompt template updated", draftDetail.getTemplate());
         
         maintainerService.prompt().forcePublish(NAMESPACE_ID, promptKey, VERSION, true);
+        assertTrue(maintainerService.prompt().updateScope(NAMESPACE_ID, promptKey, "PUBLIC"));
+        PromptMetaInfo publicGovernance =
+                maintainerService.prompt().getPromptGovernanceDetail(NAMESPACE_ID, promptKey);
+        assertEquals("PUBLIC", publicGovernance.getScope());
+        assertEquals(expectedOwner(), publicGovernance.getOwner());
+        assertContainsPageItem(maintainerService.prompt().listPrompts(NAMESPACE_ID, promptKey,
+                "accurate", null, 1, 10),
+                each -> "PUBLIC".equals(each.getScope())
+                        && expectedOwner().equals(each.getOwner()));
+        if (AUTH_ENABLED) {
+            AiMaintainerService reader = createAiMaintainerService(AuthIdentity.CLIENT_READ_WRITE);
+            PromptMetaInfo shared = reader.prompt()
+                    .getPromptGovernanceDetail(NAMESPACE_ID, promptKey);
+            assertEquals(expectedOwner(), shared.getOwner(), shared.toString());
+            assertContainsPageItem(reader.prompt().listPrompts(NAMESPACE_ID, promptKey,
+                    "accurate", null, 1, 10),
+                    each -> promptKey.equals(each.getPromptKey())
+                            && expectedOwner().equals(each.getOwner()));
+        }
+        assertTrue(maintainerService.prompt().updateScope(NAMESPACE_ID, promptKey, "PRIVATE"));
+        assertEquals("PRIVATE", maintainerService.prompt()
+                .getPromptGovernanceDetail(NAMESPACE_ID, promptKey).getScope());
         maintainerService.prompt().updateLabels(NAMESPACE_ID, promptKey,
                 "{\"latest\":\"" + VERSION + "\",\"stable\":\"" + VERSION + "\"}");
         maintainerService.prompt().updateDescription(NAMESPACE_ID, promptKey,
@@ -272,13 +294,35 @@ class AiMaintainerServiceMaintainerSdkITCase extends MaintainerSdkBaseITCase {
                 "accurate", null, 1, 10), each -> promptKey.equals(each.getPromptKey()));
         assertContainsPageItem(maintainerService.prompt().listPromptVersions(NAMESPACE_ID,
                 promptKey, 1, 10), each -> VERSION.equals(each.getVersion()));
-        
+
         assertTrue(maintainerService.prompt().deletePrompt(NAMESPACE_ID, promptKey));
         assertThrows(NacosException.class,
                 () -> maintainerService.prompt().getPromptGovernanceDetail(NAMESPACE_ID,
                         promptKey));
     }
     
+    @Test
+    void shouldRoundTripMultipartSkillDraft() throws Exception {
+        AiMaintainerService maintainer = createAiMaintainerService();
+        String name = randomMaintainerName("multipart-skill");
+        Skill skill = buildSkill(name, "Multipart draft", VERSION);
+        // 900 KB of UTF-8 text would exceed the 2 MiB form limit after percent-encoding.
+        String original = skill.getSkillMd() + "中".repeat(300_000) + " + & % =\n";
+        skill.setSkillMd(original);
+        assertEquals(VERSION, maintainer.skill().createDraft(NAMESPACE_ID, name, null,
+                VERSION, JacksonUtils.toJson(skill), "创建 + &"));
+        addCleanup(() -> maintainer.skill().deleteSkill(NAMESPACE_ID, name));
+        assertEquals(original, maintainer.skill().getSkillVersionDetail(NAMESPACE_ID, name,
+                VERSION).getSkillMd());
+
+        String updated = original + "更新草稿\n";
+        skill.setSkillMd(updated);
+        assertTrue(maintainer.skill().updateDraft(NAMESPACE_ID, JacksonUtils.toJson(skill),
+                false, "编辑 %"));
+        assertEquals(updated, maintainer.skill().getSkillVersionDetail(NAMESPACE_ID, name,
+                VERSION).getSkillMd());
+    }
+
     @Test
     void shouldManageSkillAndAgentSpecLifecycle() throws Exception {
         AiMaintainerService maintainerService = createAiMaintainerService();
@@ -498,6 +542,19 @@ class AiMaintainerServiceMaintainerSdkITCase extends MaintainerSdkBaseITCase {
         assertEquals(NacosException.INVALID_PARAM, missingEndpoint.getErrCode());
     }
     
+    private String expectedOwner() {
+        if (!AUTH_ENABLED) {
+            return "";
+        }
+        String username = System.getProperty("nacos.test.auth.admin.username", "");
+        if (username.isBlank()) {
+            username = System.getenv().getOrDefault("NACOS_TEST_AUTH_ADMIN_USERNAME", "");
+        }
+        assertFalse(username.isBlank(),
+                "Required test property is blank: nacos.test.auth.admin.username");
+        return username;
+    }
+
     private McpServerBasicInfo buildMcpServer(String mcpName, String version,
             String description) {
         McpServerBasicInfo result = new McpServerBasicInfo();

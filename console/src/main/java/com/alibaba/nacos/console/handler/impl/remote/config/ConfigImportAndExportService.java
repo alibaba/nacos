@@ -155,7 +155,8 @@ public class ConfigImportAndExportService {
         try (CloseableHttpClient httpClient = HttpClients.createDefault()) {
             Query query =
                 Query.newInstance().addParam("namespaceId", namespaceId).addParam("dataId", dataId)
-                    .addParam("groupName", group).addParam("ids", StringUtils.join(ids, ","));
+                    .addParam("groupName", group).addParam("appName", appName)
+                    .addParam("ids", StringUtils.join(ids, ","));
             URI uri = HttpUtils.buildUri(url, query);
             HttpGet httpGet = new HttpGet(uri);
             remoteServerConnector.addAuthIdentity(httpGet);

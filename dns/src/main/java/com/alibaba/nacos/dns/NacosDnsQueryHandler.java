@@ -16,8 +16,11 @@
 
 package com.alibaba.nacos.dns;
 
+import com.alibaba.nacos.api.common.Constants;
 import com.alibaba.nacos.api.naming.pojo.Instance;
 import com.alibaba.nacos.api.naming.pojo.ServiceInfo;
+import com.alibaba.nacos.common.utils.NamespaceUtil;
+import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.naming.core.InstanceOperatorClientImpl;
 import io.micrometer.core.instrument.Timer;
 import org.slf4j.Logger;
@@ -444,7 +447,8 @@ public class NacosDnsQueryHandler {
         
         if (parts.length == 1) {
             serviceName = parts[0];
-            groupName = properties.getDefaultGroup();
+            groupName =
+                StringUtils.defaultIfBlank(properties.getDefaultGroup(), Constants.DEFAULT_GROUP);
         } else if (parts.length >= 2) {
             serviceName = parts[0];
             groupName = parts[1];
@@ -453,14 +457,14 @@ public class NacosDnsQueryHandler {
             return null;
         }
         
+        String namespaceId = NamespaceUtil.processNamespaceParameter(properties.getNamespace());
         LOGGER.debug("Resolving service: serviceName={}, groupName={}, namespace={}",
-            serviceName, groupName, properties.getNamespace());
+            serviceName, groupName, namespaceId);
         
         // Query Nacos for healthy instances
         try {
-            ServiceInfo serviceInfo = instanceOperator.listInstance(
-                properties.getNamespace(), groupName, serviceName,
-                null, null, true);
+            ServiceInfo serviceInfo = instanceOperator.listInstance(namespaceId, groupName,
+                serviceName, null, null, true);
             
             if (serviceInfo == null || serviceInfo.getHosts() == null) {
                 return null;

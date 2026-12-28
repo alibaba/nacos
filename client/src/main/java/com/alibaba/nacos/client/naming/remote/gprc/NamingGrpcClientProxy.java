@@ -26,6 +26,7 @@ import com.alibaba.nacos.api.naming.pojo.Instance;
 import com.alibaba.nacos.api.naming.pojo.ListView;
 import com.alibaba.nacos.api.naming.pojo.Service;
 import com.alibaba.nacos.api.naming.pojo.ServiceInfo;
+import com.alibaba.nacos.api.naming.pojo.builder.InstanceBuilder;
 import com.alibaba.nacos.api.naming.remote.NamingRemoteConstants;
 import com.alibaba.nacos.api.naming.remote.request.AbstractNamingRequest;
 import com.alibaba.nacos.api.naming.remote.request.BatchInstanceRequest;
@@ -67,6 +68,7 @@ import com.alibaba.nacos.common.remote.client.RpcClientFactory;
 import com.alibaba.nacos.common.remote.client.ServerListFactory;
 import com.alibaba.nacos.common.remote.client.grpc.GrpcClientConfig;
 import com.alibaba.nacos.common.utils.CollectionUtils;
+import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.api.utils.json.JsonUtils;
 
 import java.util.ArrayList;
@@ -166,15 +168,28 @@ public class NamingGrpcClientProxy extends AbstractNamingClientProxy {
     private void registerServiceForEphemeral(String serviceName, String groupName,
         Instance instance)
         throws NacosException {
-        redoService.cacheInstanceForRedo(serviceName, groupName, instance);
-        doRegisterService(serviceName, groupName, instance);
+        Instance snapshot = snapshotInstance(instance);
+        redoService.cacheInstanceForRedo(serviceName, groupName, snapshot);
+        doRegisterService(serviceName, groupName, snapshot);
     }
     
     @Override
     public void batchRegisterService(String serviceName, String groupName, List<Instance> instances)
         throws NacosException {
-        redoService.cacheInstanceForRedo(serviceName, groupName, instances);
-        doBatchRegisterService(serviceName, groupName, instances);
+        List<Instance> snapshot = instances.stream().map(NamingGrpcClientProxy::snapshotInstance)
+            .collect(Collectors.toList());
+        redoService.cacheInstanceForRedo(serviceName, groupName, snapshot);
+        doBatchRegisterService(serviceName, groupName, snapshot);
+    }
+    
+    private static Instance snapshotInstance(Instance instance) {
+        Map<String, String> metadata = instance.getMetadata();
+        return InstanceBuilder.newBuilder().setInstanceId(instance.getInstanceId())
+            .setIp(instance.getIp()).setPort(instance.getPort()).setWeight(instance.getWeight())
+            .setHealthy(instance.isHealthy()).setEnabled(instance.isEnabled())
+            .setEphemeral(instance.isEphemeral()).setClusterName(instance.getClusterName())
+            .setServiceName(instance.getServiceName())
+            .setMetadata(metadata == null ? null : new HashMap<>(metadata)).build();
     }
     
     @Override
@@ -230,8 +245,7 @@ public class NamingGrpcClientProxy extends AbstractNamingClientProxy {
                 deRegisterInstanceMap.entrySet().iterator();
             while (it.hasNext()) {
                 Instance deRegisterInstance = it.next().getKey();
-                // only compare Ip & Port because redoInstance's instanceId or serviceName might be null but deRegisterInstance's might not be null.
-                if (compareIpAndPort(deRegisterInstance, redoInstance)) {
+                if (sameInstanceAddress(deRegisterInstance, redoInstance)) {
                     needRetained = false;
                     // clear current entry to speed up next redoInstance comparing.
                     it.remove();
@@ -245,9 +259,14 @@ public class NamingGrpcClientProxy extends AbstractNamingClientProxy {
         return retainInstances;
     }
     
-    private boolean compareIpAndPort(Instance deRegisterInstance, Instance redoInstance) {
-        return ((deRegisterInstance.getIp().equals(redoInstance.getIp()))
-            && (deRegisterInstance.getPort() == redoInstance.getPort()));
+    private boolean sameInstanceAddress(Instance requested, Instance registered) {
+        String requestedCluster = StringUtils.defaultIfBlank(requested.getClusterName(),
+            Constants.DEFAULT_CLUSTER_NAME);
+        String registeredCluster = StringUtils.defaultIfBlank(registered.getClusterName(),
+            Constants.DEFAULT_CLUSTER_NAME);
+        return requested.getIp().equals(registered.getIp())
+            && requested.getPort() == registered.getPort()
+            && requestedCluster.equals(registeredCluster);
     }
     
     /**

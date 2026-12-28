@@ -18,6 +18,8 @@ package com.alibaba.nacos.ai.service.skills;
 
 import com.alibaba.nacos.ai.constant.AiResourceConstants;
 import com.alibaba.nacos.ai.model.AiResource;
+import com.alibaba.nacos.ai.model.AiResourceVersion;
+import com.alibaba.nacos.ai.model.skills.SkillIndexManifest;
 import com.alibaba.nacos.ai.pipeline.PublishPipelineExecutor;
 import com.alibaba.nacos.ai.pipeline.PublishPipelineManager;
 import com.alibaba.nacos.ai.pipeline.TestAiPipelineSupport;
@@ -31,9 +33,13 @@ import com.alibaba.nacos.ai.service.repository.AiResourcePersistService;
 import com.alibaba.nacos.ai.service.repository.AiResourceVersionPersistService;
 import com.alibaba.nacos.ai.service.resource.AiResourceManager;
 import com.alibaba.nacos.ai.service.resource.PublishPipelineInfo;
+import com.alibaba.nacos.ai.service.skills.mode.SkillDraftMode;
+import com.alibaba.nacos.ai.service.skills.mode.SkillDraftModeRouter;
+import com.alibaba.nacos.ai.utils.SkillContentDigestUtils;
 import com.alibaba.nacos.api.ai.model.skills.BatchUploadItemResult;
 import com.alibaba.nacos.api.ai.model.skills.BatchUploadResult;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
+import com.alibaba.nacos.api.ai.model.skills.SkillInfo;
 import com.alibaba.nacos.api.ai.model.skills.SkillMeta;
 import com.alibaba.nacos.api.ai.model.skills.SkillResource;
 import com.alibaba.nacos.api.ai.model.skills.SkillSummary;
@@ -41,6 +47,7 @@ import com.alibaba.nacos.api.ai.model.skills.SkillUploadPrecheckResult;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
 import com.alibaba.nacos.api.model.Page;
+import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.core.context.RequestContext;
 import com.alibaba.nacos.core.context.RequestContextHolder;
@@ -60,6 +67,8 @@ import com.alibaba.nacos.sys.env.EnvUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
@@ -68,6 +77,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -176,6 +190,65 @@ class SkillOperationServiceImplTest {
     }
     
     @Test
+    void testGetSkillDetailDelegatesToCustomModelExtension() throws NacosException {
+        String namespaceId = "test-namespace";
+        String skillName = "custom-skill";
+        AiResource meta = new AiResource();
+        meta.setName(skillName);
+        meta.setType("skill");
+        meta.setStatus("enable");
+        meta.setScope(VisibilityConstants.SCOPE_PUBLIC);
+        meta.setVersionInfo("{\"labels\":{\"latest\":\"1.0.0\"},\"onlineCnt\":1}");
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(meta);
+        Page<AiResourceVersion> vPage = new Page<>();
+        vPage.setPageItems(List.of());
+        when(aiResourceVersionPersistService.list(eq(namespaceId), eq(skillName), anyString(),
+            any(), anyInt(), anyInt())).thenReturn(vPage);
+        
+        SkillModelExtension customModel = new SkillModelExtension() {
+            
+            @Override
+            public SkillMeta createSkillMeta(AiResource m,
+                com.alibaba.nacos.ai.service.resource.ResourceVersionInfo v,
+                SkillDraftMode mode) {
+                return new CustomSkillMeta();
+            }
+            
+            @Override
+            public void decorateSkillMeta(SkillMeta detail, AiResource m,
+                com.alibaba.nacos.ai.service.resource.ResourceVersionInfo v,
+                SkillDraftMode mode) {
+                ((CustomSkillMeta) detail).setExtensionMode(mode.name());
+            }
+        };
+        SkillOperationServiceImpl extended = new SkillOperationServiceImpl(
+            aiResourcePersistService, aiResourceVersionPersistService,
+            mock(PublishPipelineExecutor.class),
+            manifestService,
+            new AiResourceManager(aiResourcePersistService, aiResourceVersionPersistService,
+                pipelineExecutionRepository),
+            SkillDraftModeRouter.createDefault(), customModel, null, null);
+        
+        SkillMeta detail = extended.getSkillDetail(namespaceId, skillName);
+        assertTrue(detail instanceof CustomSkillMeta);
+        assertEquals("VERSIONED", ((CustomSkillMeta) detail).getExtensionMode());
+    }
+    
+    private static class CustomSkillMeta extends SkillMeta {
+        
+        private String extensionMode;
+        
+        public String getExtensionMode() {
+            return extensionMode;
+        }
+        
+        public void setExtensionMode(String extensionMode) {
+            this.extensionMode = extensionMode;
+        }
+    }
+    
+    @Test
     void testGetSkillDetailSuccessfully() throws NacosException {
         // Given
         String namespaceId = "test-namespace";
@@ -219,6 +292,227 @@ class SkillOperationServiceImplTest {
         NacosApiException exception = assertThrows(NacosApiException.class,
             () -> skillOperationService.getSkillDetail(namespaceId, skillName));
         assertEquals(NacosException.NOT_FOUND, exception.getErrCode());
+    }
+    
+    @Test
+    void testGetSkillInfoReturnsLatestMetadataWithoutContentOrVersionRows() throws NacosException {
+        String namespaceId = "test-namespace";
+        String skillName = "test-skill";
+        AiResource meta = buildSkillInfoMeta(skillName, "v2");
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(meta);
+        when(manifestService.query(namespaceId, skillName))
+            .thenReturn(buildSkillManifest("v2", "v1"));
+        
+        SkillInfo info = skillOperationService.getSkillInfo(namespaceId, skillName, null, null);
+        
+        assertEquals(namespaceId, info.getNamespaceId());
+        assertEquals(skillName, info.getName());
+        assertEquals("Skill description", info.getDescription());
+        assertEquals("v2", info.getVersion());
+        assertTrue(info.isEnable());
+        assertEquals("v2", info.getLabels().get("latest"));
+        assertEquals("v1", info.getLabels().get("stable"));
+        assertEquals("test-skill", info.getFrontMatter().get("name"));
+        assertEquals("Skill description", info.getFrontMatter().get("description"));
+        assertEquals("v2", info.getFrontMatter().get("version"));
+        assertEquals("MIT", info.getFrontMatter().get("license"));
+        assertEquals(Boolean.FALSE, info.getFrontMatterTruncated());
+        verify(aiResourceVersionPersistService, never()).find(anyString(), anyString(),
+            anyString(), anyString());
+        verify(storage, never()).get(any(StorageKey.class));
+    }
+    
+    @Test
+    void testGetSkillInfoByLabelResolvesLabelVersion() throws NacosException {
+        String namespaceId = "test-namespace";
+        String skillName = "test-skill";
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(buildSkillInfoMeta(skillName, "v2"));
+        when(manifestService.query(namespaceId, skillName))
+            .thenReturn(buildSkillManifest("v2", "v1"));
+        
+        SkillInfo info =
+            skillOperationService.getSkillInfo(namespaceId, skillName, null, "stable");
+        
+        assertEquals("v1", info.getVersion());
+        assertNull(info.getFrontMatter());
+        assertNull(info.getFrontMatterTruncated());
+    }
+    
+    @Test
+    void testGetSkillInfoByExplicitVersionSkipsNonDisplayFrontMatter() throws NacosException {
+        String namespaceId = "test-namespace";
+        String skillName = "test-skill";
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(buildSkillInfoMeta(skillName, "v2"));
+        when(manifestService.query(namespaceId, skillName))
+            .thenReturn(buildSkillManifest("v2", "v1"));
+        
+        SkillInfo info = skillOperationService.getSkillInfo(namespaceId, skillName, "v1", null);
+        
+        assertEquals("v1", info.getVersion());
+        assertNull(info.getFrontMatter());
+    }
+    
+    @Test
+    void testGetSkillInfoUnknownVersionAndLabelReturnNotFound() {
+        String namespaceId = "test-namespace";
+        String skillName = "test-skill";
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(buildSkillInfoMeta(skillName, "v2"));
+        when(manifestService.query(namespaceId, skillName))
+            .thenReturn(buildSkillManifest("v2", "v1"));
+        
+        NacosApiException versionException = assertThrows(NacosApiException.class,
+            () -> skillOperationService.getSkillInfo(namespaceId, skillName, "9.9.9", null));
+        assertEquals(NacosException.NOT_FOUND, versionException.getErrCode());
+        NacosApiException labelException = assertThrows(NacosApiException.class,
+            () -> skillOperationService.getSkillInfo(namespaceId, skillName, null, "missing"));
+        assertEquals(NacosException.NOT_FOUND, labelException.getErrCode());
+    }
+    
+    @Test
+    void testGetSkillInfoMissingManifestAndMetaReturnNotFound() {
+        String namespaceId = "test-namespace";
+        String skillName = "test-skill";
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(buildSkillInfoMeta(skillName, "v2"));
+        when(manifestService.query(namespaceId, skillName)).thenReturn(null);
+        NacosApiException manifestException = assertThrows(NacosApiException.class,
+            () -> skillOperationService.getSkillInfo(namespaceId, skillName, null, null));
+        assertEquals(NacosException.NOT_FOUND, manifestException.getErrCode());
+        
+        String absentSkill = "absent-skill";
+        when(aiResourcePersistService.find(eq(namespaceId), eq(absentSkill), anyString()))
+            .thenReturn(null);
+        NacosApiException metaException = assertThrows(NacosApiException.class,
+            () -> skillOperationService.getSkillInfo(namespaceId, absentSkill, null, null));
+        assertEquals(NacosException.NOT_FOUND, metaException.getErrCode());
+    }
+    
+    @Test
+    void testGetSkillInfoDeniedByReadFilterShouldReturnNotFound() {
+        String namespaceId = "test-ns";
+        String skillName = "private-skill";
+        AiResource meta = new AiResource();
+        meta.setName(skillName);
+        meta.setType("skill");
+        meta.setNamespaceId(namespaceId);
+        meta.setScope(VisibilityConstants.SCOPE_PRIVATE);
+        meta.setOwner("ownerUser");
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(meta);
+        
+        VisibilityService mockFilter = mock(VisibilityService.class);
+        when(mockFilter.validateVisibility(anyString(), eq(VisibilityConstants.ACTION_READ),
+            anyString(), any())).thenReturn(ValidationResult.deny("denied"));
+        when(mockVisibilityManager.findVisibilityService(anyString()))
+            .thenReturn(Optional.of(mockFilter));
+        
+        setupRequestContext("otherUser");
+        NacosApiException ex = assertThrows(NacosApiException.class,
+            () -> skillOperationService.getSkillInfo(namespaceId, skillName, null, null));
+        assertEquals(NacosException.NOT_FOUND, ex.getErrCode());
+        verify(manifestService, never()).query(namespaceId, skillName);
+    }
+    
+    @Test
+    void testGetSkillInfoManifestWithoutOnlineVersionsReturnsNotFound() {
+        String namespaceId = "test-namespace";
+        String skillName = "test-skill";
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(buildSkillInfoMeta(skillName, "v2"));
+        SkillIndexManifest nullVersions = new SkillIndexManifest();
+        when(manifestService.query(namespaceId, skillName)).thenReturn(nullVersions);
+        assertEquals(NacosException.NOT_FOUND, assertThrows(NacosApiException.class,
+            () -> skillOperationService.getSkillInfo(namespaceId, skillName, null, null))
+            .getErrCode());
+        
+        SkillIndexManifest emptyVersions = new SkillIndexManifest();
+        emptyVersions.setVersions(Collections.emptyMap());
+        when(manifestService.query(namespaceId, skillName)).thenReturn(emptyVersions);
+        assertEquals(NacosException.NOT_FOUND, assertThrows(NacosApiException.class,
+            () -> skillOperationService.getSkillInfo(namespaceId, skillName, null, null))
+            .getErrCode());
+    }
+    
+    @Test
+    void testGetSkillInfoResolvedVersionWithoutPackageFilesReturnsNotFound() {
+        String namespaceId = "test-namespace";
+        String skillName = "test-skill";
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(buildSkillInfoMeta(skillName, "v2"));
+        SkillIndexManifest manifest = buildSkillManifest("v2", "v1");
+        manifest.getVersions().put("v2", Collections.emptyList());
+        when(manifestService.query(namespaceId, skillName)).thenReturn(manifest);
+        
+        NacosApiException exception = assertThrows(NacosApiException.class,
+            () -> skillOperationService.getSkillInfo(namespaceId, skillName, "v2", null));
+        
+        assertEquals(NacosException.NOT_FOUND, exception.getErrCode());
+    }
+    
+    @Test
+    void testGetSkillInfoWithoutResolvableLatestVersionReturnsNotFound() {
+        String namespaceId = "test-namespace";
+        String skillName = "test-skill";
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(buildSkillInfoMeta(skillName, "v2"));
+        SkillIndexManifest manifest = new SkillIndexManifest();
+        Map<String, List<String>> versions = new HashMap<>();
+        versions.put("v2", List.of("SKILL.md"));
+        manifest.setVersions(versions);
+        manifest.setLabels(new HashMap<>());
+        when(manifestService.query(namespaceId, skillName)).thenReturn(manifest);
+        
+        NacosApiException exception = assertThrows(NacosApiException.class,
+            () -> skillOperationService.getSkillInfo(namespaceId, skillName, null, null));
+        
+        assertEquals(NacosException.NOT_FOUND, exception.getErrCode());
+    }
+    
+    @Test
+    void testGetSkillInfoCarriesModifiedTime() throws NacosException {
+        String namespaceId = "test-namespace";
+        String skillName = "test-skill";
+        AiResource meta = buildSkillInfoMeta(skillName, "v2");
+        meta.setGmtModified(new Timestamp(1710000000000L));
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(meta);
+        when(manifestService.query(namespaceId, skillName))
+            .thenReturn(buildSkillManifest("v2", "v1"));
+        
+        SkillInfo info = skillOperationService.getSkillInfo(namespaceId, skillName, null, null);
+        
+        assertEquals(1710000000000L, info.getUpdateTime());
+    }
+    
+    private AiResource buildSkillInfoMeta(String skillName, String displayVersion) {
+        AiResource meta = new AiResource();
+        meta.setName(skillName);
+        meta.setType("skill");
+        meta.setStatus("enable");
+        meta.setDesc("Skill description");
+        meta.setScope(VisibilityConstants.SCOPE_PUBLIC);
+        meta.setVersionInfo("{\"labels\":{\"latest\":\"" + displayVersion
+            + "\",\"stable\":\"v1\"},\"onlineCnt\":2}");
+        meta.setExt("{\"frontMatter\":{\"license\":\"MIT\"},\"frontMatterVersion\":\""
+            + displayVersion + "\",\"frontMatterTruncated\":false}");
+        return meta;
+    }
+    
+    private SkillIndexManifest buildSkillManifest(String latestVersion, String stableVersion) {
+        SkillIndexManifest manifest = new SkillIndexManifest();
+        Map<String, String> labels = new HashMap<>();
+        labels.put("latest", latestVersion);
+        labels.put("stable", stableVersion);
+        manifest.setLabels(labels);
+        Map<String, List<String>> versions = new HashMap<>();
+        versions.put(latestVersion, List.of("SKILL.md"));
+        versions.put(stableVersion, List.of("SKILL.md"));
+        manifest.setVersions(versions);
+        return manifest;
     }
     
     @Test
@@ -1876,6 +2170,98 @@ class SkillOperationServiceImplTest {
     }
     
     @Test
+    void testEquivalentBase64InputsHaveTheSameStoredDigest() throws NacosException {
+        for (String content : List.of("YQ", "YQ==")) {
+            Skill skill = createValidSkill();
+            SkillResource resource = new SkillResource();
+            resource.setType("assets");
+            resource.setName("config.snippet");
+            resource.setMetadata(Map.of("encoding", "base64"));
+            resource.setContent(content);
+            skill.setResource(Map.of(resource.getResourceIdentifier(), resource));
+            skillOperationService.createDraft("test-ns", skill.getName(), null, "1.0.0", skill,
+                null);
+        }
+        
+        verify(storage, times(2)).save(
+            argThat(key -> key.getKey().endsWith(":assets/config.snippet")),
+            eq("YQ==".getBytes(StandardCharsets.UTF_8)));
+        ArgumentCaptor<AiResourceVersion> rows = ArgumentCaptor.forClass(AiResourceVersion.class);
+        verify(aiResourceVersionPersistService, times(2)).insert(rows.capture());
+        List<AiResourceVersion> versions = rows.getAllValues();
+        Object digest =
+            JacksonUtils.toObj(versions.get(0).getStorage(), Map.class).get("contentMd5");
+        assertNotNull(digest);
+        assertEquals(digest,
+            JacksonUtils.toObj(versions.get(1).getStorage(), Map.class).get("contentMd5"));
+    }
+    
+    @Test
+    void testCreateDraftRejectsMalformedBase64BeforeWritingAnyFile() throws NacosException {
+        Skill skill = createValidSkillWithResources();
+        SkillResource invalid = new SkillResource();
+        invalid.setName("config.snippet");
+        invalid.setType("assets");
+        invalid.setMetadata(Map.of("encoding", "base64"));
+        invalid.setContent("# test");
+        skill.getResource().put(invalid.getResourceIdentifier(), invalid);
+        
+        NacosApiException error = assertThrows(NacosApiException.class,
+            () -> skillOperationService.createDraft("test-ns", skill.getName(), null, "1.0.0",
+                skill, null));
+        
+        assertEquals(NacosException.INVALID_PARAM, error.getErrCode());
+        assertTrue(error.getMessage().contains("config.snippet"));
+        verify(storage, never()).save(any(StorageKey.class), any(byte[].class));
+    }
+    
+    @Test
+    void testCreateDraftSkipsNullResource() throws NacosException {
+        Skill skill = createValidSkill();
+        Map<String, SkillResource> resources = new HashMap<>();
+        resources.put("assets::missing.snippet", null);
+        skill.setResource(resources);
+        
+        skillOperationService.createDraft("test-ns", skill.getName(), null, "1.0.0", skill, null);
+        
+        verify(storage, times(1)).save(argThat(key -> key.getKey().endsWith(":SKILL.md")),
+            eq(skill.getSkillMd().getBytes(StandardCharsets.UTF_8)));
+        verify(storage, times(1)).save(any(StorageKey.class), any(byte[].class));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"# test", "test", "  \n", "# 中文\n"})
+    void testCreateDraftEncodesUnmarkedSnippetBeforeStorageAndDigest(String content)
+        throws NacosException {
+        Skill skill = createValidSkill();
+        SkillResource resource = new SkillResource();
+        resource.setName("config.snippet");
+        resource.setType("assets");
+        resource.setContent(content);
+        resource.setMetadata(Map.of("custom", "preserved"));
+        skill.setResource(Map.of("assets/config.snippet", resource));
+        
+        skillOperationService.createDraft("test-ns", skill.getName(), null, "1.0.0", skill, null);
+        
+        String expected =
+            Base64.getEncoder().encodeToString(content.getBytes(StandardCharsets.UTF_8));
+        verify(storage).save(argThat(key -> key.getKey().endsWith(":assets/config.snippet")),
+            eq(expected.getBytes(StandardCharsets.UTF_8)));
+        assertEquals(expected, resource.getContent());
+        assertEquals("preserved", resource.getMetadata().get("custom"));
+        assertEquals("base64", resource.getMetadata().get("encoding"));
+        String digest = SkillContentDigestUtils.computeContentMd5(skill);
+        ArgumentCaptor<AiResourceVersion> version =
+            ArgumentCaptor.forClass(AiResourceVersion.class);
+        verify(aiResourceVersionPersistService).insert(version.capture());
+        Map<?, ?> descriptor = JacksonUtils.toObj(version.getValue().getStorage(), Map.class);
+        assertEquals(digest, descriptor.get("contentMd5"));
+        assertEquals(
+            Map.of("assets/config.snippet", Map.of("encoding", "base64", "custom", "preserved")),
+            descriptor.get("resourceMetadata"));
+    }
+    
+    @Test
     void testCreateDraftDefaultsToMaxPatchIncrement() throws NacosException {
         String namespaceId = "test-ns";
         String skillName = "my-skill";
@@ -2406,6 +2792,57 @@ class SkillOperationServiceImplTest {
             anyString(), anyString());
         verify(aiResourcePersistService, never()).updateMetaCas(anyString(), anyString(),
             anyString(), anyLong(), any());
+    }
+    
+    @Test
+    void testChangeOnlineStatusShouldRejectDraftVersionAndNotMutateManifest()
+        throws NacosException {
+        AiResourceIndexMaintenanceService indexMaintenanceService =
+            mock(AiResourceIndexMaintenanceService.class);
+        skillOperationService.setAiResourceIndexMaintenanceService(indexMaintenanceService);
+        
+        String namespaceId = "test-ns";
+        String skillName = "my-skill";
+        String version = "v1";
+        
+        AiResource meta = new AiResource();
+        meta.setName(skillName);
+        meta.setType("skill");
+        meta.setNamespaceId(namespaceId);
+        meta.setStatus("enable");
+        meta.setMetaVersion(1L);
+        meta.setVersionInfo("{\"editingVersion\":\"v1\",\"labels\":{},\"onlineCnt\":1}");
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(meta);
+        
+        com.alibaba.nacos.ai.model.AiResourceVersion v =
+            new com.alibaba.nacos.ai.model.AiResourceVersion();
+        v.setVersion(version);
+        v.setStatus("draft");
+        v.setStorage("{\"provider\":\"nacos_config\",\"scope\":\"test-ns:my-skill:v1\","
+            + "\"files\":[\"SKILL.md\"]}");
+        when(aiResourceVersionPersistService.find(eq(namespaceId), eq(skillName), anyString(),
+            eq(version)))
+            .thenReturn(v);
+        
+        NacosApiException onlineEx = assertThrows(NacosApiException.class,
+            () -> skillOperationService.changeOnlineStatus(namespaceId, skillName, "version",
+                version, true));
+        assertEquals(NacosException.INVALID_PARAM, onlineEx.getErrCode());
+        assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), onlineEx.getDetailErrCode());
+        
+        NacosApiException offlineEx = assertThrows(NacosApiException.class,
+            () -> skillOperationService.changeOnlineStatus(namespaceId, skillName, "version",
+                version, false));
+        assertEquals(NacosException.INVALID_PARAM, offlineEx.getErrCode());
+        assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), offlineEx.getDetailErrCode());
+        
+        verify(aiResourceVersionPersistService, never()).updateStatus(anyString(), anyString(),
+            anyString(), anyString(), anyString());
+        verify(aiResourcePersistService, never()).updateMetaCas(anyString(), anyString(),
+            anyString(), anyLong(), any());
+        verify(manifestService, never()).write(anyString(), anyString(), any());
+        verify(indexMaintenanceService, never()).schedule(anyString(), anyString(), anyString());
     }
     
     // ========== Coverage gap tests ==========
@@ -3319,23 +3756,130 @@ class SkillOperationServiceImplTest {
             .thenReturn(meta);
         when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
             eq(1L), any()))
-            .thenReturn(true);
-        com.alibaba.nacos.ai.model.AiResourceVersion onlineV =
-            new com.alibaba.nacos.ai.model.AiResourceVersion();
+            .thenAnswer(inv -> {
+                AiResource updated = inv.getArgument(4);
+                meta.setStatus(updated.getStatus());
+                return true;
+            });
+        AiResourceVersion onlineV = new AiResourceVersion();
         onlineV.setVersion("v1");
         onlineV.setStatus("online");
         onlineV.setStorage(
             "{\"provider\":\"nacos_config\",\"scope\":\"ns:s:v1\",\"files\":[\"SKILL.md\"]}");
-        Page<com.alibaba.nacos.ai.model.AiResourceVersion> vPage = new Page<>();
+        Page<AiResourceVersion> vPage = new Page<>();
         vPage.setPageItems(List.of(onlineV));
         when(aiResourceVersionPersistService.list(eq(namespaceId), eq(skillName), anyString(),
-            any(), anyInt(), anyInt()))
+            eq("online"), eq(1), eq(200)))
             .thenReturn(vPage);
         
         skillOperationService.changeOnlineStatus(namespaceId, skillName, "skill", null, true);
         verify(aiResourcePersistService).updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
             eq(1L),
             argThat(resource -> "enable".equals(resource.getStatus())));
+        verify(manifestService).write(eq(namespaceId), eq(skillName),
+            argThat(written -> written.getVersions().containsKey("v1")));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(ints = {0, 199, 200, 201, 401})
+    void testChangeOnlineStatusReEnablePaginatesAllOnlineVersions(int totalOnline)
+        throws NacosException {
+        String namespaceId = "test-ns";
+        String skillName = "paged-skill-" + totalOnline;
+        AiResource meta = new AiResource();
+        meta.setName(skillName);
+        meta.setType("skill");
+        meta.setNamespaceId(namespaceId);
+        meta.setStatus("disable");
+        meta.setMetaVersion(1L);
+        meta.setVersionInfo(
+            "{\"labels\":{\"latest\":\"1.0." + Math.max(totalOnline, 1)
+                + "\",\"stable\":\"1.0.1\"},\"onlineCnt\":" + totalOnline + "}");
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), eq("skill")))
+            .thenReturn(meta);
+        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
+            eq(1L), any())).thenAnswer(inv -> {
+                AiResource updated = inv.getArgument(4);
+                meta.setStatus(updated.getStatus());
+                return true;
+            });
+        List<AiResourceVersion> allOnline = new ArrayList<>(totalOnline);
+        for (int i = 1; i <= totalOnline; i++) {
+            AiResourceVersion v = new AiResourceVersion();
+            v.setVersion("1.0." + i);
+            v.setStatus(AiResourceConstants.VERSION_STATUS_ONLINE);
+            v.setStorage("{\"provider\":\"nacos_config\",\"files\":[\"SKILL.md\"]}");
+            allOnline.add(v);
+        }
+        when(aiResourceVersionPersistService.list(eq(namespaceId), eq(skillName), eq("skill"),
+            eq(AiResourceConstants.VERSION_STATUS_ONLINE), anyInt(), eq(200)))
+            .thenAnswer(inv -> {
+                int pageNo = inv.getArgument(4);
+                int from = (pageNo - 1) * 200;
+                Page<AiResourceVersion> p = new Page<>();
+                if (from >= allOnline.size()) {
+                    p.setPageItems(Collections.emptyList());
+                } else {
+                    int to = Math.min(allOnline.size(), from + 200);
+                    p.setPageItems(new ArrayList<>(allOnline.subList(from, to)));
+                }
+                return p;
+            });
+        
+        skillOperationService.changeOnlineStatus(namespaceId, skillName, "skill", null, true);
+        
+        if (totalOnline == 0) {
+            verify(manifestService, never()).write(eq(namespaceId), eq(skillName), any());
+            verify(manifestService).delete(namespaceId, skillName);
+        } else {
+            verify(manifestService).write(eq(namespaceId), eq(skillName),
+                argThat(written -> written.getVersions().size() == totalOnline
+                    && written.getVersions().containsKey("1.0.1")
+                    && written.getVersions().containsKey("1.0." + totalOnline)
+                    && "1.0.1".equals(written.getLabels().get("stable"))));
+        }
+    }
+    
+    @Test
+    void testRefreshSkillIndexManifestDoesNotWriteTruncatedManifestOnPaginationFailure()
+        throws NacosException {
+        String namespaceId = "test-ns";
+        String skillName = "fail-page-skill";
+        AiResource meta = new AiResource();
+        meta.setName(skillName);
+        meta.setType("skill");
+        meta.setNamespaceId(namespaceId);
+        meta.setStatus("disable");
+        meta.setMetaVersion(1L);
+        meta.setVersionInfo("{\"labels\":{\"latest\":\"1.0.201\"},\"onlineCnt\":201}");
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), eq("skill")))
+            .thenReturn(meta);
+        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
+            eq(1L), any())).thenAnswer(inv -> {
+                AiResource updated = inv.getArgument(4);
+                meta.setStatus(updated.getStatus());
+                return true;
+            });
+        List<AiResourceVersion> firstPage = new ArrayList<>(200);
+        for (int i = 1; i <= 200; i++) {
+            AiResourceVersion v = new AiResourceVersion();
+            v.setVersion("1.0." + i);
+            v.setStatus(AiResourceConstants.VERSION_STATUS_ONLINE);
+            v.setStorage("{\"provider\":\"nacos_config\",\"files\":[\"SKILL.md\"]}");
+            firstPage.add(v);
+        }
+        Page<AiResourceVersion> p1 = new Page<>();
+        p1.setPageItems(firstPage);
+        when(aiResourceVersionPersistService.list(eq(namespaceId), eq(skillName), eq("skill"),
+            eq(AiResourceConstants.VERSION_STATUS_ONLINE), eq(1), eq(200))).thenReturn(p1);
+        when(aiResourceVersionPersistService.list(eq(namespaceId), eq(skillName), eq("skill"),
+            eq(AiResourceConstants.VERSION_STATUS_ONLINE), eq(2), eq(200)))
+            .thenThrow(new RuntimeException("db timeout on page 2"));
+        
+        skillOperationService.changeOnlineStatus(namespaceId, skillName, "skill", null, true);
+        
+        verify(manifestService, never()).write(eq(namespaceId), eq(skillName), any());
+        verify(manifestService, never()).delete(eq(namespaceId), eq(skillName));
     }
     
     @Test

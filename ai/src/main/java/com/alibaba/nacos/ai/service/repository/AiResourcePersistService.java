@@ -118,6 +118,29 @@ public interface AiResourcePersistService {
         AiResource newValue);
     
     /**
+     * Atomically update mutable metadata with optimistic lock on both primary key {@code id} and
+     * {@code meta_version}, preventing delete-and-recreate ABA updates against a newly created
+     * resource sharing the same {@code (namespaceId, name, type)}.
+     *
+     * <p>Shared by all {@code ai_resource}-backed resource types (Skill, AgentSpec, Prompt, MCP,
+     * etc.). Implementations MUST override this method with a single atomic conditional update; the
+     * default fails closed rather than degrading to a non-atomic read-then-write.</p>
+     *
+     * @param id                  expected primary key {@code ai_resource.id}
+     * @param namespaceId         namespace ID
+     * @param name                resource name
+     * @param type                resource type
+     * @param expectedMetaVersion expected optimistic-lock revision
+     * @param newValue            replacement metadata fields
+     * @return true if updated successfully (affectedRows == 1)
+     */
+    default boolean updateMetaCas(long id, String namespaceId, String name, String type,
+        long expectedMetaVersion, AiResource newValue) {
+        throw new UnsupportedOperationException(
+            "Atomic id-bound updateMetaCas must be implemented by AiResourcePersistService");
+    }
+    
+    /**
      * Update resource source with optimistic lock on meta_version.
      *
      * @return true if updated successfully (affectedRows == 1)

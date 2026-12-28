@@ -85,6 +85,8 @@ public class Constants {
         public static final String AI_PROMPT_DESCRIPTION_ADMIN_PATH =
             AI_PROMPT_ADMIN_PATH + "/description";
         
+        public static final String AI_PROMPT_SCOPE_ADMIN_PATH = AI_PROMPT_ADMIN_PATH + "/scope";
+        
         /**
          * Deprecated admin path for prompt metadata.
          *

@@ -65,8 +65,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -920,6 +922,74 @@ class ClientWorkerTest {
         
         clientWorker.getAgent().executeConfigListen();
         assertEquals(Arrays.asList("A", "B"), received);
+    }
+    
+    @Test
+    void testResyncsListenerWhenFailoverFileIsRemoved() throws NacosException {
+        clientWorker.shutdown();
+        String dataId = "failover-removal";
+        String group = "failover-group";
+        String serverContent = "feature.mode=server";
+        String failoverContent = "feature.mode=failover";
+        CacheData cache = clientWorker.addCacheDataIfAbsent(dataId, group);
+        String tenant = cache.getTenant();
+        cache.setContent(serverContent);
+        cache.setInitializing(false);
+        cache.setConsistentWithServer(true);
+        
+        File failoverFile = mock(File.class);
+        Mockito.when(failoverFile.exists()).thenReturn(true);
+        localConfigInfoProcessorMockedStatic.when(
+            () -> LocalConfigInfoProcessor.getFailoverFile(cache.envName, dataId, group, tenant))
+            .thenReturn(failoverFile);
+        localConfigInfoProcessorMockedStatic.when(
+            () -> LocalConfigInfoProcessor.getFailover(cache.envName, dataId, group, tenant))
+            .thenReturn(failoverContent);
+        List<String> received = new ArrayList<>();
+        cache.addListener(new AbstractListener() {
+            
+            @Override
+            public void receiveConfigInfo(String configInfo) {
+                received.add(configInfo);
+            }
+        });
+        
+        ClientWorker.ConfigRpcTransportClient agent =
+            (ClientWorker.ConfigRpcTransportClient) clientWorker.getAgent();
+        agent.executeConfigListen();
+        assertEquals(Collections.singletonList(failoverContent), received);
+        assertTrue(cache.isConsistentWithServer());
+        Mockito.verify(rpcClient, never()).request(any(ConfigBatchListenRequest.class));
+        
+        ConfigChangeBatchListenResponse.ConfigContext changed =
+            new ConfigChangeBatchListenResponse.ConfigContext();
+        changed.setDataId(dataId);
+        changed.setGroup(group);
+        changed.setTenant(tenant);
+        ConfigChangeBatchListenResponse listenResponse = new ConfigChangeBatchListenResponse();
+        listenResponse.setChangedConfigs(Collections.singletonList(changed));
+        ConfigQueryResponse queryResponse = new ConfigQueryResponse();
+        queryResponse.setContent(serverContent);
+        Mockito.when(rpcClient.request(any(ConfigBatchListenRequest.class)))
+            .thenReturn(listenResponse, new ConfigChangeBatchListenResponse());
+        Mockito.when(rpcClient.request(any(ConfigQueryRequest.class))).thenReturn(queryResponse);
+        ExecutorService listenExecutor = mock(ExecutorService.class);
+        Mockito.when(listenExecutor.submit(any(Runnable.class))).thenAnswer(invocation -> {
+            invocation.getArgument(0, Runnable.class).run();
+            return CompletableFuture.completedFuture(null);
+        });
+        agent.multiTaskExecutor.put(String.valueOf(cache.getTaskId()), listenExecutor);
+        
+        Mockito.when(failoverFile.exists()).thenReturn(false);
+        agent.executeConfigListen();
+        
+        assertFalse(cache.isUseLocalConfigInfo());
+        assertEquals(serverContent, cache.getContent());
+        assertEquals(Arrays.asList(failoverContent, serverContent), received);
+        
+        agent.executeConfigListen();
+        assertTrue(cache.isConsistentWithServer());
+        assertEquals(Arrays.asList(failoverContent, serverContent), received);
     }
     
     /**

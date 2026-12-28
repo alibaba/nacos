@@ -27,6 +27,7 @@ import com.alibaba.nacos.common.http.HttpClientConfig;
 import com.alibaba.nacos.common.http.HttpRestResult;
 import com.alibaba.nacos.common.http.client.NacosRestTemplate;
 import com.alibaba.nacos.common.http.param.Header;
+import com.alibaba.nacos.common.http.param.MediaType;
 import com.alibaba.nacos.common.http.param.Query;
 import com.alibaba.nacos.common.lifecycle.Closeable;
 import com.alibaba.nacos.common.tls.TlsSystemConfig;
@@ -51,6 +52,7 @@ import java.net.HttpURLConnection;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Properties;
+import java.util.UUID;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -225,13 +227,22 @@ public class ClientHttpProxy implements Closeable {
         if (headers != null) {
             httpHeaders.addAll(headers);
         }
-        Query query = Query.newInstance().initParams(paramValues);
         String url = buildUrl(serverAddr, request.getPath());
         
         if (request.isFileUpload()) {
-            return executeMultipartPost(url, httpConfig, httpHeaders, query, request);
+            return executeMultipartPost(url, httpConfig, httpHeaders,
+                Query.newInstance().initParams(paramValues), request);
         }
         
+        if (request.isMultipartForm() && (HttpMethod.POST.equals(request.getHttpMethod())
+            || HttpMethod.PUT.equals(request.getHttpMethod()))) {
+            String boundary = BOUNDARY_PREFIX + UUID.randomUUID();
+            httpHeaders.setContentType("multipart/form-data; boundary=" + boundary);
+            return nacosRestTemplate.exchange(url, httpConfig, httpHeaders, Query.newInstance(),
+                buildMultipartForm(paramValues, boundary), request.getHttpMethod(), String.class);
+        }
+        
+        Query query = Query.newInstance().initParams(paramValues);
         switch (request.getHttpMethod()) {
             case HttpMethod.GET:
                 return nacosRestTemplate.get(url, httpConfig, httpHeaders, query, String.class);
@@ -257,6 +268,25 @@ public class ClientHttpProxy implements Closeable {
     private static final String LINE_FEED = "\r\n";
     
     private static final String BOUNDARY_PREFIX = "----NacosBoundary";
+    
+    private String buildMultipartForm(Map<String, String> fields, String boundary) {
+        StringBuilder body = new StringBuilder();
+        for (Map.Entry<String, String> field : fields.entrySet()) {
+            if (StringUtils.isEmpty(field.getValue())) {
+                continue;
+            }
+            if (!field.getKey().matches("[a-zA-Z0-9_.-]+")) {
+                throw new IllegalArgumentException("Invalid multipart field name");
+            }
+            body.append("--").append(boundary).append(LINE_FEED);
+            body.append("Content-Disposition: form-data; name=\"").append(field.getKey())
+                .append("\"").append(LINE_FEED);
+            body.append("Content-Type: ").append(MediaType.TEXT_PLAIN).append(LINE_FEED)
+                .append(LINE_FEED);
+            body.append(field.getValue()).append(LINE_FEED);
+        }
+        return body.append("--").append(boundary).append("--").append(LINE_FEED).toString();
+    }
     
     private HttpRestResult<String> executeMultipartPost(String url, HttpClientConfig httpConfig,
         Header httpHeaders,

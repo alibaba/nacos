@@ -219,6 +219,21 @@ class SkillRequestUtilTest {
             SkillRequestUtil.parseFrontmatterField(skill.getSkillMd(), "version"));
     }
     
+    @Test
+    void testRemoveFrontmatterFieldRemovesExistingField() {
+        String md = "---\nname: my-skill\nversion: 0.0.1\n---\n# Body";
+        String updated = SkillRequestUtil.removeFrontmatterField(md, "version");
+        assertNull(SkillRequestUtil.parseFrontmatterField(updated, "version"));
+        assertTrue(updated.contains("name: my-skill"));
+    }
+    
+    @Test
+    void testRemoveFrontmatterFieldKeepsMarkdownWhenFieldAbsent() {
+        String md = "---\nname: my-skill\n---\n# Body";
+        String updated = SkillRequestUtil.removeFrontmatterField(md, "version");
+        assertEquals(md, updated);
+    }
+    
     // ========== normalizeSkillFrontmatter — edit (not first create) ==========
     
     @Test

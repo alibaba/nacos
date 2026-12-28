@@ -46,6 +46,8 @@ public class HttpRequest {
     
     private String fileFieldName;
     
+    private boolean multipartForm;
+    
     public HttpRequest(String httpMethod, String path, Map<String, String> headers,
         Map<String, String> paramValues,
         String body, RequestResource resource) {
@@ -131,6 +133,15 @@ public class HttpRequest {
         return fileBytes != null && fileBytes.length > 0;
     }
     
+    /**
+     * Check the form encoding for this request.
+     *
+     * @return true for multipart text fields
+     */
+    public boolean isMultipartForm() {
+        return multipartForm;
+    }
+    
     public static class Builder {
         
         private String httpMethod;
@@ -150,6 +161,8 @@ public class HttpRequest {
         private String fileName;
         
         private String fileFieldName;
+        
+        private boolean multipartForm;
         
         public Builder setHttpMethod(String httpMethod) {
             this.httpMethod = httpMethod;
@@ -196,11 +209,25 @@ public class HttpRequest {
             return this;
         }
         
+        /**
+         * Select multipart text fields for a form request.
+         *
+         * @param multipartForm whether to send multipart text fields
+         * @return this builder
+         */
+        public Builder setMultipartForm(boolean multipartForm) {
+            this.multipartForm = multipartForm;
+            return this;
+        }
+        
         /** Build the HTTP request. */
         public HttpRequest build() {
-            return new HttpRequest(httpMethod, path, headers, paramValues, body, resource,
-                fileBytes, fileName,
-                fileFieldName);
+            HttpRequest request =
+                new HttpRequest(httpMethod, path, headers, paramValues, body, resource,
+                    fileBytes, fileName,
+                    fileFieldName);
+            request.multipartForm = multipartForm;
+            return request;
         }
     }
 }

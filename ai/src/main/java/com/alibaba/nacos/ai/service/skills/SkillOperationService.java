@@ -18,6 +18,7 @@ package com.alibaba.nacos.ai.service.skills;
 
 import com.alibaba.nacos.api.ai.model.skills.BatchUploadResult;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
+import com.alibaba.nacos.api.ai.model.skills.SkillInfo;
 import com.alibaba.nacos.api.ai.model.skills.SkillMeta;
 import com.alibaba.nacos.api.ai.model.skills.SkillSummary;
 import com.alibaba.nacos.api.ai.model.skills.SkillUploadPrecheckResult;
@@ -261,9 +262,27 @@ public interface SkillOperationService {
     /**
      * Publish a reviewing version. Must have pipeline all passed when pipeline exists.
      *
-     * @param updateLatestLabel retained for compatibility and ignored; latest is server-managed
+     * @param namespaceId       namespace ID
+     * @param name              skill name
+     * @param version           version to publish
+     * @param updateLatestLabel retained for backward compatibility and ignored
+     * @throws NacosException if publish failed
      */
-    void publish(String namespaceId, String name, String version, boolean updateLatestLabel)
+    default void publish(String namespaceId, String name, String version, boolean updateLatestLabel)
+        throws NacosException {
+        publish(namespaceId, name, version, (String) null);
+    }
+    
+    /**
+     * Publish a reviewing version with an optional publish commit message.
+     *
+     * @param namespaceId namespace ID
+     * @param name        skill name
+     * @param version     version to publish
+     * @param commitMsg   optional publish commit message
+     * @throws NacosException if publish failed
+     */
+    void publish(String namespaceId, String name, String version, String commitMsg)
         throws NacosException;
     
     /**
@@ -271,12 +290,29 @@ public interface SkillOperationService {
      * Accepts draft, reviewing, and reviewed versions.
      * Should only be invoked by admin users.
      *
-     * @param namespaceId      namespace ID
-     * @param name             skill name
-     * @param version          version to force-publish
-     * @param updateLatestLabel retained for compatibility and ignored; latest is server-managed
+     * @param namespaceId       namespace ID
+     * @param name              skill name
+     * @param version           version to force-publish
+     * @param updateLatestLabel retained for backward compatibility and ignored
+     * @throws NacosException if force-publish failed
      */
-    void forcePublish(String namespaceId, String name, String version, boolean updateLatestLabel)
+    default void forcePublish(String namespaceId, String name, String version,
+        boolean updateLatestLabel) throws NacosException {
+        forcePublish(namespaceId, name, version, (String) null);
+    }
+    
+    /**
+     * Force-publish a skill version, bypassing pipeline validation, with an optional commit message.
+     * Accepts draft, reviewing, and reviewed versions.
+     * Should only be invoked by admin users.
+     *
+     * @param namespaceId namespace ID
+     * @param name        skill name
+     * @param version     version to force-publish
+     * @param commitMsg   optional publish commit message
+     * @throws NacosException if force-publish failed
+     */
+    void forcePublish(String namespaceId, String name, String version, String commitMsg)
         throws NacosException;
     
     /**
@@ -331,5 +367,23 @@ public interface SkillOperationService {
      * @param label route label, e.g. latest/stable (optional)
      */
     Skill querySkill(String namespaceId, String name, String version, String label)
+        throws NacosException;
+    
+    /**
+     * Get runtime metadata of one online skill version without loading the skill package.
+     *
+     * <p>The resolved version follows the same rule as {@link #querySkill(String, String, String,
+     * String)}: explicit version first, then label, then {@code latest}. Only versions present in
+     * the client index manifest are resolvable, so a returned {@link SkillInfo} always describes a
+     * version that can be downloaded by that token.</p>
+     *
+     * @param namespaceId namespace ID
+     * @param skillName Skill name, matched exactly
+     * @param version explicit version (optional)
+     * @param label route label, e.g. latest/stable (optional)
+     * @return runtime metadata with the resolved version token, never skill package bytes
+     * @throws NacosException if the skill or the resolved version is not found
+     */
+    SkillInfo getSkillInfo(String namespaceId, String skillName, String version, String label)
         throws NacosException;
 }

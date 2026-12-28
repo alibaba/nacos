@@ -263,6 +263,45 @@ public class SkillRequestUtil {
     }
     
     /**
+     * Remove a field line from the YAML frontmatter of a markdown string, if present. Frontmatter
+     * block is preserved even if it becomes empty; markdown without frontmatter is returned as-is.
+     *
+     * @param md    markdown content
+     * @param field field name to remove
+     * @return updated markdown content
+     */
+    public static String removeFrontmatterField(String md, String field) {
+        if (StringUtils.isEmpty(md)) {
+            return md;
+        }
+        java.util.regex.Matcher matcher = FRONTMATTER_PATTERN.matcher(md);
+        if (!matcher.find()) {
+            return md;
+        }
+        String frontmatterBlock = matcher.group(1);
+        String[] lines = frontmatterBlock.split("\\r?\\n");
+        StringBuilder sb = new StringBuilder();
+        boolean removed = false;
+        for (String line : lines) {
+            int colonIdx = line.indexOf(':');
+            if (colonIdx > 0 && line.substring(0, colonIdx).trim().equals(field)) {
+                removed = true;
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append(line);
+        }
+        if (!removed) {
+            return md;
+        }
+        String updatedBlock = sb.toString();
+        return md.substring(0, matcher.start()) + "---\n" + updatedBlock
+            + (updatedBlock.isEmpty() ? "" : "\n") + "---" + md.substring(matcher.end());
+    }
+    
+    /**
      * Parse a single field value from YAML frontmatter in a markdown string.
      *
      * @param md    markdown content

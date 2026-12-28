@@ -148,8 +148,11 @@ public class ResourceUtils {
         throws IOException {
         Properties props = new Properties();
         InputStream in = getResourceAsStream(loader, resource);
-        props.load(in);
-        IoUtils.closeQuietly(in);
+        try {
+            props.load(in);
+        } finally {
+            IoUtils.closeQuietly(in);
+        }
         return props;
     }
     

@@ -13,6 +13,7 @@ interface AiResourceStatusControlsProps {
   publicLabel: ReactNode;
   privateLabel: ReactNode;
   scope?: string;
+  showEnabled?: boolean;
   enableDisabled?: boolean;
   scopeDisabled?: boolean;
   onEnabledChange?: (enabled: boolean) => void;
@@ -33,6 +34,7 @@ export function AiResourceStatusControls({
   publicLabel,
   privateLabel,
   scope,
+  showEnabled = true,
   enableDisabled = false,
   scopeDisabled = false,
   onEnabledChange,
@@ -48,33 +50,35 @@ export function AiResourceStatusControls({
 
   return (
     <div className={cn('mt-1.5 mb-1 flex flex-wrap items-center gap-4', className)}>
-      <label
-        className={cn(
-          'inline-flex items-center gap-2 select-none',
-          enableInteractive ? 'cursor-pointer' : 'cursor-default'
-        )}
-      >
-        <Switch
-          checked={enabled}
-          disabled={!enableInteractive}
-          onCheckedChange={onEnabledChange}
-          className={cn(enabled && 'data-[state=checked]:bg-emerald-500')}
-        />
-        <span
+      {showEnabled && (
+        <label
           className={cn(
-            'text-xs font-medium',
-            enabled
-              ? 'text-emerald-700 dark:text-emerald-300'
-              : 'text-muted-foreground'
+            'inline-flex items-center gap-2 select-none',
+            enableInteractive ? 'cursor-pointer' : 'cursor-default'
           )}
         >
-          {enabled ? enabledLabel : disabledLabel}
-        </span>
-      </label>
+          <Switch
+            checked={enabled}
+            disabled={!enableInteractive}
+            onCheckedChange={onEnabledChange}
+            className={cn(enabled && 'data-[state=checked]:bg-emerald-500')}
+          />
+          <span
+            className={cn(
+              'text-xs font-medium',
+              enabled
+                ? 'text-emerald-700 dark:text-emerald-300'
+                : 'text-muted-foreground'
+            )}
+          >
+            {enabled ? enabledLabel : disabledLabel}
+          </span>
+        </label>
+      )}
 
       {scope && (
         <>
-          <div aria-hidden="true" className="h-4 w-px bg-border" />
+          {showEnabled && <div aria-hidden="true" className="h-4 w-px bg-border" />}
           <label
             className={cn(
               'inline-flex items-center gap-2 select-none',
@@ -98,7 +102,9 @@ export function AiResourceStatusControls({
 
       {showVisibilityAction && (
         <>
-          <div aria-hidden="true" className="h-4 w-px bg-border" />
+          {(showEnabled || Boolean(scope)) && (
+            <div aria-hidden="true" className="h-4 w-px bg-border" />
+          )}
           <Tooltip>
             <TooltipTrigger asChild>
               <Button

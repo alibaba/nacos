@@ -121,6 +121,10 @@ filtering rules, and protection threshold. SDK selection adds client-side
 selectors and weighted selection on top of the server-provided `ServiceInfo`
 view.
 
+Built-in DNS lookups use `public` when `nacos.naming.dns.namespace` is unset or
+blank. A name without a group uses `nacos.naming.dns.default-group`, falling
+back to `DEFAULT_GROUP` when blank. A group in the query name takes precedence.
+
 ### 5.5 Push Updates The Client View
 
 gRPC subscription push carries updated `ServiceInfo` state for a subscribed

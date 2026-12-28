@@ -34,6 +34,8 @@ import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.ProtocolException;
 import org.apache.hc.core5.http.message.BasicHeader;
+import org.apache.hc.core5.http.message.BasicNameValuePair;
+import org.apache.hc.core5.net.URIBuilder;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -157,6 +159,21 @@ class ConfigImportAndExportServiceTest {
             service.exportConfig("dataId", "group", "namespaceId", "appName",
                 Collections.singletonList(1L));
         assertEquals(mock, actual);
+    }
+    
+    @Test
+    void exportConfigForwardsAppNameFilter() throws Exception {
+        when(httpClient.execute(any(ClassicHttpRequest.class),
+            any(ConfigImportAndExportService.ExportHttpClientResponseHandler.class))).thenAnswer(
+                invocation -> {
+                    ClassicHttpRequest request = invocation.getArgument(0);
+                    URIBuilder uri = new URIBuilder(request.getUri());
+                    assertTrue(
+                        uri.getQueryParams().contains(new BasicNameValuePair("appName", "billing")),
+                        uri.toString());
+                    return ResponseEntity.ok().body(new byte[0]);
+                });
+        service.exportConfig(null, "group", "namespaceId", "billing", null);
     }
     
     @Test

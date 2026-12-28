@@ -42,7 +42,6 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -69,6 +68,9 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
     private static final String VERSION = "1.0.0";
 
     private static final String ONLY_CASE = System.getProperty("nacos.test.visibility.matrix.only", "");
+
+    private static final Set<String> LIST_OWNER_TYPES = Set.of("agent", "prompt", "skill",
+        "agentspec");
     
     private final Forms forms = new Forms();
     
@@ -83,11 +85,6 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
             "A different matrix case was selected");
         String group = (ANONYMOUS_ENABLED ? "anonymous-on/" : "anonymous-off/")
             + type + '/' + scope;
-        if ("prompt".equals(type) && "PUBLIC".equals(scope)) {
-            record("group", group, "BLOCKED", "No public Prompt scope creation/update API");
-        }
-        assumeFalse("prompt".equals(type) && "PUBLIC".equals(scope),
-            "No public API can prepare a PUBLIC Prompt with the default visibility plugin");
         TestIdentity owner = identity("vm-owner");
         Fixture fixture = createFixture(type, scope, owner);
         Actor anonymous = new Actor("anonymous", null, null, null);
@@ -143,9 +140,7 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
         Fixture shared = createFixture(type, "PRIVATE", foreignOwner, prefix + "-shared", "public");
         Fixture hidden = createFixture(type, "PRIVATE", foreignOwner, prefix + "-hidden", "public");
         Set<String> visible = new HashSet<>(Set.of(own.name(), shared.name()));
-        if (!"prompt".equals(type)) {
-            visible.add(createFixture(type, "PUBLIC", foreignOwner, prefix + "-public", "public").name());
-        }
+        visible.add(createFixture(type, "PUBLIC", foreignOwner, prefix + "-public", "public").name());
         grant(shared, caller.username(), "rw", foreignOwner.token());
         assertReadableEventually(shared, caller.token());
         check(group + "/B10/mixed-pages", () -> verifyMixedPages(own, prefix, caller.token(),
@@ -202,7 +197,7 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
 
     private Fixture createFixture(String type, String scope, TestIdentity owner, String name,
         String namespace) throws Exception {
-        Fixture fixture = new Fixture(type, name, scope, namespace);
+        Fixture fixture = new Fixture(type, name, scope, namespace, owner.username());
         addCleanup(() -> deleteForm(SERVER_BASE_URL, fixture.path(), adminToken(),
             fixture.identity()));
         Map<String, String> draft = forms.draft(type, fixture.name());
@@ -219,14 +214,10 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
         version.put("updateLatestLabel", "true");
         assertSuccess(postForm(SERVER_BASE_URL, fixture.path() + "/force-publish", adminToken(),
             version));
-        if (!"prompt".equals(type)) {
-            setScope(fixture, scope, owner.token());
-        }
+        setScope(fixture, scope, owner.token());
         JsonNode metadata = metadata(fixture);
-        if (!"prompt".equals(type)) {
-            assertEquals(owner.username(), metadata.findValue("owner").asText(), metadata.toString());
-            assertEquals(scope, metadata.findValue("scope").asText(), metadata.toString());
-        }
+        assertEquals(scope, metadata.findValue("scope").asText(), metadata.toString());
+        assertEquals(owner.username(), metadata.findValue("owner").asText(), metadata.toString());
         return fixture;
     }
     
@@ -258,7 +249,10 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
             assertEquals(200, response.status(), response.body());
             assertTrue(response.body().contains(fixture.name()), response.body());
             if (actor.token() != null) {
-                assertSuccess(response);
+                JsonNode data = assertSuccess(response).path("data");
+                JsonNode owner = data.findValue("owner");
+                assertEquals(fixture.owner(), null == owner ? null : owner.asText(),
+                    response.body());
             }
         } else if (actor.token() == null && !ANONYMOUS_ENABLED) {
             assertEquals(agentSpecDownload ? 403 : 401, response.status(), response.body());
@@ -298,6 +292,12 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
                 data.toString());
             assertEquals(readable && page == 1, data.path("pageItems").toString()
                 .contains(fixture.name()), data.toString());
+            if (readable && page == 1 && actor.token() != null
+                && LIST_OWNER_TYPES.contains(fixture.type())) {
+                JsonNode owner = data.path("pageItems").get(0).findValue("owner");
+                assertEquals(fixture.owner(), null == owner ? null : owner.asText(),
+                    data.toString());
+            }
         }
     }
     
@@ -426,6 +426,17 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
             assertDenied(get(SERVER_BASE_URL, fixture.detail(), noPermission.token()));
             verifyWrite(fixture, noPermission.token(), false, "nobase");
         });
+        check(group + "/B06/scope-authorization", () -> {
+            String unchanged = fixture.scope();
+            String otherScope = "PUBLIC".equals(unchanged) ? "PRIVATE" : "PUBLIC";
+            assertDenied(putForm(SERVER_BASE_URL, fixture.path() + "/scope", reader.token(),
+                scopeForm(fixture, otherScope)));
+            assertEquals(unchanged, metadata(fixture).findValue("scope").asText());
+            assertSuccess(putForm(SERVER_BASE_URL, fixture.path() + "/scope", writer.token(),
+                scopeForm(fixture, otherScope)));
+            assertEquals(otherScope, metadata(fixture).findValue("scope").asText());
+            setScope(fixture, unchanged, owner.token());
+        });
         check(group + "/B05/downgrade", () -> {
             revoke(fixture, writer.username(), "rw", owner.token());
             grant(fixture, writer.username(), "r", owner.token());
@@ -441,23 +452,21 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
             assertEquals(status, response.status(), response.body());
             verifyWrite(fixture, writer.token(), false, "revoked");
         });
-        if (!"prompt".equals(fixture.type())) {
-            check(group + "/B06/scope-transition", () -> {
-                try {
-                    for (String scope : new String[] {"PUBLIC", "PRIVATE", "PUBLIC"}) {
-                        setScope(fixture, scope, owner.token());
-                        assertEquals(scope, metadata(fixture).findValue("scope").asText());
-                        int status = "PUBLIC".equals(scope) ? 200 : 404;
-                        Response response = awaitStatus(() -> get(SERVER_BASE_URL, fixture.detail(),
-                            other.token()), status);
-                        assertEquals(status, response.status(), response.body());
-                        assertReadableEventually(fixture, owner.token());
-                    }
-                } finally {
-                    setScope(fixture, fixture.scope(), adminToken());
+        check(group + "/B06/scope-transition", () -> {
+            try {
+                for (String scope : new String[] {"PUBLIC", "PRIVATE", "PUBLIC"}) {
+                    setScope(fixture, scope, owner.token());
+                    assertEquals(scope, metadata(fixture).findValue("scope").asText());
+                    int status = "PUBLIC".equals(scope) ? 200 : 404;
+                    Response response = awaitStatus(() -> get(SERVER_BASE_URL, fixture.detail(),
+                        other.token()), status);
+                    assertEquals(status, response.status(), response.body());
+                    assertReadableEventually(fixture, owner.token());
                 }
-            });
-        }
+            } finally {
+                setScope(fixture, fixture.scope(), adminToken());
+            }
+        });
     }
     
     private void awaitWriteDenied(Fixture fixture, String token) throws Exception {
@@ -469,9 +478,14 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
     }
     
     private void setScope(Fixture fixture, String scope, String token) throws Exception {
+        assertSuccess(putForm(SERVER_BASE_URL, fixture.path() + "/scope", token,
+            scopeForm(fixture, scope)));
+    }
+
+    private Map<String, String> scopeForm(Fixture fixture, String scope) {
         Map<String, String> update = fixture.identity();
         update.put("scope", scope);
-        assertSuccess(putForm(SERVER_BASE_URL, fixture.path() + "/scope", token, update));
+        return update;
     }
     
     private JsonNode metadata(Fixture fixture) throws Exception {
@@ -534,7 +548,8 @@ public class AiVisibilityAccountMatrixOpenApiITCase extends AuthITCase {
     private record Actor(String name, String username, String token, String grant) {
     }
     
-    private record Fixture(String type, String name, String scope, String namespace) {
+    private record Fixture(String type, String name, String scope, String namespace,
+        String owner) {
         
         String segment() {
             return switch (type) {
