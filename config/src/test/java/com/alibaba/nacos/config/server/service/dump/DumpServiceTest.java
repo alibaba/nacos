@@ -186,9 +186,25 @@ class DumpServiceTest {
             times(1));
         configExecutorMocked.verify(
             () -> ConfigExecutor.scheduleConfigTask(any(DumpService.ConfigHistoryClear.class),
-                anyLong(), anyLong(),
+                eq(10L), eq(10L),
                 eq(TimeUnit.MINUTES)),
             times(1));
+    }
+    
+    @Test
+    void dumpOperateUsesConfiguredHistoryClearInterval() throws Throwable {
+        HistoryConfigCleanerConfig.getInstance().setHistoryConfigClearInterval(20L);
+        try {
+            Mockito.when(configInfoPersistService.findConfigMaxId()).thenReturn(0L);
+            dumpService.init();
+            configExecutorMocked.verify(
+                () -> ConfigExecutor.scheduleConfigTask(any(DumpService.ConfigHistoryClear.class),
+                    eq(20L), eq(20L),
+                    eq(TimeUnit.MINUTES)),
+                times(1));
+        } finally {
+            HistoryConfigCleanerConfig.getInstance().setHistoryConfigClearInterval(10L);
+        }
     }
     
     @Test
