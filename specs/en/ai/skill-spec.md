@@ -131,6 +131,13 @@ Standard-compatible Skill packages follow these rules:
 - Standard package roots may include optional `scripts/`, `references/`, and
   `assets/` directories. Nacos stores and distributes these files as Skill
   resources.
+- Draft creation and updates through `skillCard` must preserve the same file
+  bytes as ZIP uploads. Resource content without an encoding marker is UTF-8
+  text, even when it looks like Base64. Decode inputs marked with
+  `metadata.encoding=base64` to bytes and apply the ZIP upload encoding rules
+  to every resource. Reject malformed Base64 and invalid UTF-8 in decoded text
+  resources before writing any files. Compute the version digest from the
+  normalized content so equivalent Base64 inputs have the same digest.
 - Ordinary resource files may be zero-byte or whitespace-only. Storage, reads,
   and downloads must preserve the files and their content instead of treating
   empty content as a missing file.
@@ -179,6 +186,17 @@ storage descriptor. Reads and deletes must route through that persisted
 provider. The effective AI Resource storage provider controls new writes only and
 must not redirect existing versions. A legacy descriptor without `provider`
 belongs to `nacos_config`.
+
+New Skill version descriptors must always include a top-level `resourceMetadata`
+object. Store only resources with non-empty metadata, keyed by their relative
+paths in `files` (excluding `SKILL.md`). Preserve the normalized encoding and
+any custom metadata. If no resource has metadata, write `"resourceMetadata": {}`.
+
+On read, only legacy descriptors without the top-level field may infer encoding
+from file names. When the field is present, it and every entry value must be
+JSON objects. Report a storage error for any other type, including `null`.
+A missing path or an empty object `{}` means the resource has no metadata
+(`null`), even if its file name would otherwise imply Base64 encoding.
 
 Updating or overwriting a draft replaces the complete Skill package content.
 After the replacement files are written, files referenced by the previous

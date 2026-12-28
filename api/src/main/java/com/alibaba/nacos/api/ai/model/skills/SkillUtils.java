@@ -32,6 +32,7 @@ import java.text.SimpleDateFormat;
 import java.util.Base64;
 import java.util.Date;
 import java.util.Map;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
@@ -524,15 +525,16 @@ public class SkillUtils {
         }
         
         // Delete files before directories
-        Files.walk(directory)
-            .sorted((a, b) -> b.compareTo(a))
-            .forEach(path -> {
-                try {
-                    Files.delete(path);
-                } catch (IOException e) {
-                    throw new RuntimeException("Failed to delete: " + path, e);
-                }
-            });
+        try (Stream<Path> walk = Files.walk(directory)) {
+            walk.sorted((a, b) -> b.compareTo(a))
+                .forEach(path -> {
+                    try {
+                        Files.delete(path);
+                    } catch (IOException e) {
+                        throw new RuntimeException("Failed to delete: " + path, e);
+                    }
+                });
+        }
     }
     
     /**

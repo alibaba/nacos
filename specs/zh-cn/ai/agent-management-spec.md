@@ -322,6 +322,31 @@ Webhook 或 WebSocket 传输。`HttpAgent` 向此 URL 发送 `RunAgentInput` JSO
 [AG-UI 架构](https://docs.ag-ui.com/concepts/architecture)和
 [`HttpAgent` 契约](https://docs.ag-ui.com/sdk/js/client/http-agent)。
 
+### 5.4 OpenAI-compatible Chat Completions Console 绑定
+
+Next Console 将一个 Chat Completions 部署映射为一个 `AgentCallInterface`。
+预设使用 `protocol=openai-chat-completions` 和 `descriptorMediaType=application/json`，
+省略 `protocolVersion`。
+
+| 输入 | 映射 |
+| --- | --- |
+| Chat Completions URL | 必填。将完整 HTTP(S) URL 同时写入 `nativeDescriptor.url` 和唯一的 DECLARED Endpoint 的 `uri`。 |
+| 模型 ID 或别名 | 去掉首尾空白后将模型名写入 `nativeDescriptor.model`。未填写时省略该字段，由调用方按需提供。 |
+| 流式支持 | `nativeDescriptor.streaming` 为 `true` 表示支持，为 `false` 表示明确不支持。支持情况未知时省略该字段。 |
+
+普通 JSON 响应和 SSE 流共用同一 POST 地址和 `transport=HTTP`。
+调用方通过请求字段 `stream: true` 选择流式响应。来源顺序默认为
+`[DECLARED, RUNTIME]`，也可调换。
+
+URL 遵循第 5.2 节的 Endpoint URI 约束。保留网关路径和非敏感查询参数，
+不要求或自动追加路径后缀。URL、描述符和 Endpoint metadata 均不得包含凭据。
+调用方在发起请求时自行提供凭据。控制台不探测远程服务。
+
+仅在预设可无损表达已有接口时回显为预设，允许服务端规范化 Endpoint URI 和补齐默认值。
+含扩展描述符、其他传输类型、多个端点或自定义端点属性的接口保留 Custom 编辑方式。
+仅修改草稿说明并保存时，必须保留描述符、来源顺序和声明端点配置，包括优先级、权重和元数据。
+参见 [RAD 示例](./rad-protocol-spec.md#136-openai-compatible-chat-completions)。
+
 ## 6. 管控面读取模型
 
 管控 API 使用有界视图，而不是一个无界聚合对象：

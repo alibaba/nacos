@@ -51,10 +51,12 @@ import {
   callInterfacesToProtocolEditors,
   createStructuredProtocolEditor,
   endpointSourceModeLabelKey,
+  formatProtocolLabel,
   metadataToEditorValues,
   projectA2aAgentCard,
   updateA2aAgentCardEndpoints,
   validateAgUiRunUrl,
+  validateChatUrl,
 } from './agent-console-model';
 
 type CreatePath = 'choose' | 'import' | 'new';
@@ -97,6 +99,8 @@ function emptyValues(
     status: 'enable',
     protocolEditorKind: 'a2a',
     agUiUrl: '',
+    chatUrl: '',
+    chatModel: '',
     agentCard: DEFAULT_AGENT_CARD,
     customProtocol: '',
     customProtocolVersion: '',
@@ -832,11 +836,9 @@ function MultiProtocolEditor({
             <TabsList className="w-max min-w-full justify-start">
               {editors.map((editor, index) => (
                 <TabsTrigger key={`${editor.protocolEditorKind}-${index}`} value={String(index)}>
-                  {editor.protocolEditorKind === 'a2a'
-                    ? 'A2A'
-                    : editor.protocolEditorKind === 'ag-ui'
-                      ? 'AG-UI'
-                      : editor.customProtocol.trim() || t('agent.protocolNumber', { number: index + 1 })}
+                  {editor.protocolEditorKind === 'custom'
+                    ? editor.customProtocol.trim() || t('agent.protocolNumber', { number: index + 1 })
+                    : formatProtocolLabel(editor.protocolEditorKind)}
                 </TabsTrigger>
               ))}
             </TabsList>
@@ -931,12 +933,15 @@ function StructuredProtocolFields({
     }
     onChange(updated);
   };
-  let agUiUrlError = '';
-  if (editor.protocolEditorKind === 'ag-ui' && editor.agUiUrl.trim()) {
+  const isChat = editor.protocolEditorKind === 'openai-chat-completions';
+  const urlField = isChat ? 'chatUrl' : 'agUiUrl';
+  let urlError = '';
+  if ((isChat || editor.protocolEditorKind === 'ag-ui') && editor[urlField].trim()) {
     try {
-      validateAgUiRunUrl(editor.agUiUrl);
+      const validateUrl = isChat ? validateChatUrl : validateAgUiRunUrl;
+      validateUrl(editor[urlField]);
     } catch {
-      agUiUrlError = t('agent.agUiInvalidUrl');
+      urlError = isChat ? t('agent.chatInvalidUrl') : t('agent.agUiInvalidUrl');
     }
   }
 
@@ -948,6 +953,10 @@ function StructuredProtocolFields({
         options={[
           { value: 'a2a', label: 'A2A' },
           { value: 'ag-ui', label: 'AG-UI' },
+          {
+            value: 'openai-chat-completions',
+            label: formatProtocolLabel('openai-chat-completions'),
+          },
           { value: 'custom', label: t('agent.customProtocol') },
         ]}
         onChange={(value) => setEditorValue(
@@ -985,7 +994,7 @@ function StructuredProtocolFields({
           />
         </div>
       )}
-      {editor.protocolEditorKind === 'ag-ui' && (
+      {(isChat || editor.protocolEditorKind === 'ag-ui') && (
         <div className="space-y-5">
           <EndpointSourceSelect
             value={editor.endpointSourceMode}
@@ -993,20 +1002,44 @@ function StructuredProtocolFields({
           />
           <div className="space-y-2">
             <Field
-              label={t('agent.agUiRunUrl')}
+              label={isChat ? t('agent.chatUrl') : t('agent.agUiRunUrl')}
               required
-              value={editor.agUiUrl}
-              placeholder="https://agents.example.com/support/run"
-              onChange={(value) => setEditorValue('agUiUrl', value)}
+              value={editor[urlField]}
+              placeholder={isChat
+                ? 'https://gateway.example.com/team-a/v1/chat/completions'
+                : 'https://agents.example.com/support/run'}
+              onChange={(value) => setEditorValue(urlField, value)}
             />
-            {agUiUrlError ? (
-              <p className="text-xs leading-5 text-destructive">{agUiUrlError}</p>
+            {urlError ? (
+              <p className="text-xs leading-5 text-destructive">{urlError}</p>
             ) : (
               <p className="text-xs leading-5 text-muted-foreground">
-                {t('agent.agUiRunUrlHelp')}
+                {isChat ? t('agent.chatUrlHelp') : t('agent.agUiRunUrlHelp')}
               </p>
             )}
           </div>
+          {isChat && (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <Field
+                label={t('agent.chatModel')}
+                value={editor.chatModel}
+                placeholder="support-bot"
+                onChange={(value) => setEditorValue('chatModel', value)}
+              />
+              <SelectField
+                label={t('agent.chatStreaming')}
+                value={String(editor.chatStreaming ?? 'unspecified')}
+                options={[
+                  { value: 'unspecified', label: t('agent.chatUnspecified') },
+                  { value: 'true', label: t('agent.chatSupported') },
+                  { value: 'false', label: t('agent.chatUnsupported') },
+                ]}
+                onChange={(value) => setEditorValue(
+                  'chatStreaming', value === 'unspecified' ? undefined : value === 'true',
+                )}
+              />
+            </div>
+          )}
         </div>
       )}
       {editor.protocolEditorKind === 'custom' && (

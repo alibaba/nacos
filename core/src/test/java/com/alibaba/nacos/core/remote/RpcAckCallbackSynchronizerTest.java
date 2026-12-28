@@ -23,13 +23,25 @@ import com.alibaba.nacos.api.remote.response.Response;
 import com.alibaba.nacos.api.remote.response.HealthCheckResponse;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -55,6 +67,66 @@ class RpcAckCallbackSynchronizerTest {
         Response resp = new HealthCheckResponse();
         resp.setRequestId("req-absent");
         RpcAckCallbackSynchronizer.ackNotify(CONN_ID, resp);
+    }
+    
+    @Test
+    void testConcurrentFirstPushesRetainAllCallbacks() throws Exception {
+        // Connection setup has run, but no request has been registered yet.
+        Map<String, DefaultRequestFuture> callbacks =
+            RpcAckCallbackSynchronizer.initContextIfNecessary(CONN_ID);
+        int writers = 4;
+        CyclicBarrier start = new CyclicBarrier(writers);
+        ExecutorService pool = Executors.newFixedThreadPool(writers);
+        List<Future<?>> tasks = new ArrayList<>();
+        List<DefaultRequestFuture> pending = new ArrayList<>();
+        try {
+            for (int i = 0; i < writers; i++) {
+                String id = "req-" + i;
+                DefaultRequestFuture future = new DefaultRequestFuture(CONN_ID, id);
+                pending.add(future);
+                tasks.add(pool.submit(() -> {
+                    start.await(10, TimeUnit.SECONDS);
+                    RpcAckCallbackSynchronizer.syncCallback(CONN_ID, id, future);
+                    return null;
+                }));
+            }
+            for (Future<?> task : tasks) {
+                task.get(10, TimeUnit.SECONDS);
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        
+        // Check all registrations before any ACK can remove an entry.
+        for (DefaultRequestFuture future : pending) {
+            assertSame(future, callbacks.get(future.getRequestId()));
+        }
+        for (DefaultRequestFuture future : pending) {
+            Response ack = new HealthCheckResponse();
+            ack.setRequestId(future.getRequestId());
+            RpcAckCallbackSynchronizer.ackNotify(CONN_ID, ack);
+            assertSame(ack, future.get(1000L));
+        }
+        assertTrue(callbacks.isEmpty());
+        // A single run can serialize the writers even with a start barrier.
+        assertInstanceOf(ConcurrentMap.class, callbacks);
+    }
+    
+    @ParameterizedTest
+    @NullAndEmptySource
+    void testAckWithoutRequestIdLeavesPendingCallbackAlone(String requestId) throws Exception {
+        DefaultRequestFuture future = new DefaultRequestFuture(CONN_ID, "pending");
+        RpcAckCallbackSynchronizer.syncCallback(CONN_ID, "pending", future);
+        Response malformed = new HealthCheckResponse();
+        malformed.setRequestId(requestId);
+        RpcAckCallbackSynchronizer.ackNotify(CONN_ID, malformed);
+        assertFalse(future.isDone());
+        
+        // The valid ACK must still find and complete the original future.
+        Response ack = new HealthCheckResponse();
+        ack.setRequestId(future.getRequestId());
+        RpcAckCallbackSynchronizer.ackNotify(CONN_ID, ack);
+        assertSame(ack, future.get(1000L));
     }
     
     @Test

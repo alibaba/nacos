@@ -188,6 +188,13 @@ verifies the separate ARD port against the same shared index, including singular
 Agent catalog entries, A2A/Nacos representation selection and filtering,
 latest-Version eligibility, facets, and exact Version/digest artifacts.
 
+The [ARD 1.0 scenario matrix](AI_REGISTRY_ADAPTOR_API_TEST_SCENARIOS.md#proposed-ard-10-scenarios)
+and [test design](ARD_V1_TEST_DESIGN.md) track a proposed direct upgrade of these
+operations in [#16226](https://github.com/alibaba/nacos/issues/16226). The
+3.3.2 proposal keeps discovery limited to the current `latest` version per
+resource. No 1.0 tests have been implemented. The five current ARD rows and
+their strict and effective coverage remain unchanged.
+
 Plugin management API IT covers detail metadata, request validation, not-found
 responses, rejection of config updates for non-configurable plugins, and the
 built-in `auth:nacos`, `auth:ldap`, and `auth:oidc` configuration contracts. It
@@ -261,6 +268,12 @@ server-side version generation. They also cover the batch upload compatibility
 fields `succeeded` and `failed`, plus per-item `success`, `errorCode`, and
 `errorMessage` in `results`. Contract-only field changes do not alter the
 scenario-row totals above.
+
+The Console Skill draft scenario also checks ZIP downloads after creating and
+updating an unmarked text resource with a non-whitelisted extension. It covers
+plain text that happens to be valid Base64, canonical encoding of explicitly
+marked input, custom metadata on version reads, and rejection of malformed
+Base64 without replacing the previous draft files.
 
 Skill draft update and upload-overwrite rows on both Admin and Console surfaces
 create content with a resource file, replace the draft without that file, and

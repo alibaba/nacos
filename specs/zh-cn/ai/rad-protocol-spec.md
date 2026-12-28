@@ -833,6 +833,74 @@ await agent.runAgent({ tools: [] });
 
 此示例仅覆盖 HTTP/SSE。其他 AG-UI 传输需要各自独立的 protocol 和 transport 映射。
 
+### 13.6 OpenAI-compatible Chat Completions
+
+在 `public` 命名空间中为 Agent `support` 发布 `1.0.0` 版本，使用以下
+[控制台绑定](./agent-management-spec.md#54-openai-compatible-chat-completions-console-绑定)。
+实测时将示例 URL 替换为自己控制的可信部署地址。
+
+```json
+{
+  "protocol": "openai-chat-completions",
+  "descriptorMediaType": "application/json",
+  "nativeDescriptor": {
+    "url": "https://gateway.example.com/team-a/v1/chat/completions",
+    "model": "support-bot",
+    "streaming": true
+  },
+  "endpointSourceOrder": ["DECLARED", "RUNTIME"],
+  "endpointSets": [{
+    "source": "DECLARED",
+    "endpoints": [{
+      "uri": "https://gateway.example.com/team-a/v1/chat/completions",
+      "transport": "HTTP"
+    }]
+  }]
+}
+```
+
+使用 `filter.protocols=["openai-chat-completions"]` 执行 Discover。
+HTTP 绑定使用单数查询参数 `protocol`。可选的 `transport=HTTP` 过滤条件同时匹配
+普通和流式响应。调用方通过 `nativeDescriptor.streaming` 判断部署是否支持流式响应。
+
+```http
+GET /nacos/v3/client/ai/agents?namespaceId=public&agentName=support&version=1.0.0&protocol=openai-chat-completions
+```
+
+以下 Node.js 示例中的 `result` 为响应的 `data`。描述符保留原始 URL。
+两次 POST 都按发现顺序选择首个可用的健康端点，使用包含规范化端口和完整路径的 URI。
+如果描述符未指定 `model`，调用方可按部署要求设置 `CHAT_MODEL` 环境变量。
+示例先发送普通请求，仅当部署明确声明支持流式响应时再发送流式请求。
+调用方仅向可信端点发送自管凭据。
+
+```js
+const chatInterface = result.callInterfaces.find(item => item.protocol === "openai-chat-completions");
+const endpoint = chatInterface?.endpointSets.flatMap(set => set.endpoints)
+  .find(item => item.transport === "HTTP" && item.enabled && item.healthy);
+if (!endpoint) throw new Error("No available Chat Completions endpoint");
+
+const { model = process.env.CHAT_MODEL, streaming } = chatInterface.nativeDescriptor;
+const messages = [{ role: "user", content: "Hello" }];
+async function chat(body) {
+  const response = await fetch(endpoint.uri, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body)
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response;
+}
+
+const reply = await chat({ model, messages });
+console.log(await reply.json());
+if (streaming === true) {
+  const response = await chat({ model, messages, stream: true });
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    process.stdout.write(chunk);
+  }
+}
+```
+
 Java 绑定的统一 Agent/RAD 包、抽象字段基类和具体模型边界遵循
 [Agent API 规范 — Java 模型绑定](./agent-api-spec.md#java-模型绑定)。
 该组织方式不重命名协议/schema 概念，不改变存储或发现语义。
