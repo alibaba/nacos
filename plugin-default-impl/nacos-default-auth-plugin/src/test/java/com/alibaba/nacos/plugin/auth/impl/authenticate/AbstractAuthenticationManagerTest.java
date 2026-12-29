@@ -41,6 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -120,6 +121,19 @@ public class AbstractAuthenticationManagerTest {
         assertEquals("User not found! Please check user exist or password is right!",
             unknownUser.getErrMsg());
         assertEquals(unknownUser.getErrMsg(), wrongPassword.getErrMsg());
+    }
+    
+    @Test
+    void testAuthenticateRejectsDisabledUser() throws AccessException {
+        user.setEnabled(false);
+        NacosUserDetails nacosUserDetails = new NacosUserDetails(user);
+        when(userDetailsService.loadUserByUsername("nacos")).thenReturn(nacosUserDetails);
+        
+        AccessException disabled = assertThrows(AccessException.class,
+            () -> abstractAuthenticationManager.authenticate("nacos", "test"));
+        
+        assertEquals(AuthConstants.INVALID_CREDENTIALS_MESSAGE, disabled.getErrMsg());
+        verify(jwtTokenManager, never()).createToken(anyString());
     }
     
     @Test
