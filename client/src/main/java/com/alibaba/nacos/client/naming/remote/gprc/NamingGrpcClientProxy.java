@@ -460,9 +460,10 @@ public class NamingGrpcClientProxy extends AbstractNamingClientProxy {
         SubscribeServiceRequest request =
             new SubscribeServiceRequest(namespaceId, groupName, serviceName, clusters,
                 true);
+        long connectionEpoch = redoService.getCurrentConnectionEpoch();
         SubscribeServiceResponse response =
             requestToServer(request, SubscribeServiceResponse.class);
-        redoService.subscriberRegistered(serviceName, groupName, clusters);
+        redoService.subscriberRegistered(serviceName, groupName, clusters, connectionEpoch);
         return response.getServiceInfo();
     }
     

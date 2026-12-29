@@ -132,7 +132,8 @@ class NamingGrpcRedoServiceTest {
         redoService.cacheInstanceForRedo(SERVICE, GROUP, new Instance());
         redoService.instanceRegistered(SERVICE, GROUP, redoService.getCurrentConnectionEpoch());
         redoService.cacheSubscriberForRedo(SERVICE, GROUP, CLUSTER);
-        redoService.subscriberRegistered(SERVICE, GROUP, CLUSTER);
+        redoService.subscriberRegistered(SERVICE, GROUP, CLUSTER,
+            redoService.getCurrentConnectionEpoch());
         assertTrue(redoService.isConnected());
         assertTrue(redoService.findInstanceRedoData().isEmpty());
         assertTrue(redoService.findSubscriberRedoData().isEmpty());
@@ -267,10 +268,24 @@ class NamingGrpcRedoServiceTest {
     void testSubscriberRegistered() {
         ConcurrentMap<String, SubscriberRedoData> subscribes = getSubscriberRedoDataMap();
         redoService.cacheSubscriberForRedo(SERVICE, GROUP, CLUSTER);
-        redoService.subscriberRegistered(SERVICE, GROUP, CLUSTER);
+        redoService.subscriberRegistered(SERVICE, GROUP, CLUSTER,
+            redoService.getCurrentConnectionEpoch());
         SubscriberRedoData actual = subscribes.entrySet().iterator().next().getValue();
         assertTrue(actual.isRegistered());
         assertTrue(redoService.hasSubscriptionIntent(SERVICE, GROUP, CLUSTER));
+    }
+    
+    @Test
+    void testSubscriberRegisteredIgnoreStaleConnectionEpoch() {
+        redoService.cacheSubscriberForRedo(SERVICE, GROUP, CLUSTER);
+        redoService.onConnected(new TestConnection(new RpcClient.ServerInfo()));
+        long epochWhenRequestSent = redoService.getCurrentConnectionEpoch();
+        // connection breaks, then a late subscribe response from the dead connection arrives
+        redoService.onDisConnect(new TestConnection(new RpcClient.ServerInfo()));
+        redoService.subscriberRegistered(SERVICE, GROUP, CLUSTER, epochWhenRequestSent);
+        // stale response is discarded, the subscription still needs redo
+        assertFalse(redoService.isSubscriberRegistered(SERVICE, GROUP, CLUSTER));
+        assertFalse(redoService.findSubscriberRedoData().isEmpty());
     }
     
     @Test
@@ -287,7 +302,8 @@ class NamingGrpcRedoServiceTest {
     void testIsSubscriberRegistered() {
         assertFalse(redoService.isSubscriberRegistered(SERVICE, GROUP, CLUSTER));
         redoService.cacheSubscriberForRedo(SERVICE, GROUP, CLUSTER);
-        redoService.subscriberRegistered(SERVICE, GROUP, CLUSTER);
+        redoService.subscriberRegistered(SERVICE, GROUP, CLUSTER,
+            redoService.getCurrentConnectionEpoch());
         assertTrue(redoService.isSubscriberRegistered(SERVICE, GROUP, CLUSTER));
     }
     
@@ -314,7 +330,8 @@ class NamingGrpcRedoServiceTest {
     @Test
     void testSubscriptionIntentSurvivesDisconnectAndReconnect() {
         redoService.cacheSubscriberForRedo(SERVICE, GROUP, CLUSTER);
-        redoService.subscriberRegistered(SERVICE, GROUP, CLUSTER);
+        redoService.subscriberRegistered(SERVICE, GROUP, CLUSTER,
+            redoService.getCurrentConnectionEpoch());
         SubscriberRedoData original = getSubscriberRedoDataMap().values().iterator().next();
         redoService.onDisConnect(new TestConnection(new RpcClient.ServerInfo()));
         
@@ -341,7 +358,8 @@ class NamingGrpcRedoServiceTest {
     @Test
     void testCancelledSubscriptionDoesNotHaveActiveIntent() {
         redoService.cacheSubscriberForRedo(SERVICE, GROUP, CLUSTER);
-        redoService.subscriberRegistered(SERVICE, GROUP, CLUSTER);
+        redoService.subscriberRegistered(SERVICE, GROUP, CLUSTER,
+            redoService.getCurrentConnectionEpoch());
         assertTrue(redoService.hasSubscriptionIntent(SERVICE, GROUP, CLUSTER));
         redoService.subscriberDeregister(SERVICE, GROUP, CLUSTER);
         assertEquals(1, getSubscriberRedoDataMap().size());
@@ -369,7 +387,8 @@ class NamingGrpcRedoServiceTest {
     void testFindSubscriberRedoData() {
         redoService.cacheSubscriberForRedo(SERVICE, GROUP, CLUSTER);
         assertFalse(redoService.findSubscriberRedoData().isEmpty());
-        redoService.subscriberRegistered(SERVICE, GROUP, CLUSTER);
+        redoService.subscriberRegistered(SERVICE, GROUP, CLUSTER,
+            redoService.getCurrentConnectionEpoch());
         assertTrue(redoService.findSubscriberRedoData().isEmpty());
         redoService.subscriberDeregister(SERVICE, GROUP, CLUSTER);
         assertFalse(redoService.findSubscriberRedoData().isEmpty());
