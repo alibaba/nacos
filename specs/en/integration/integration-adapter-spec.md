@@ -175,8 +175,9 @@ Current enablement and surface:
 
 - Copilot beans load for every deployment type except `server`;
   `nacos.copilot.enabled` defaults to `true` and is evaluated at runtime, so
-  setting it to `false` rejects new requests while the configuration API and
-  connection table remain available for management;
+  setting it to `false` rejects new assistant requests while configuration reads
+  and the connection table remain available; configuration writes have a separate
+  gate;
 - the module is not loaded when `nacos.deployment.type=server`;
 - console routes are under `/v3/console/copilot/*`;
 - stream operations use server-sent events rather than the ordinary JSON
@@ -369,7 +370,9 @@ Configuration refresh rules:
 - A merged deployment publishes `ServerConfigChangeEvent` when the
   configuration file changes; Copilot subscribes and re-binds
   `nacos.copilot.*`, so the connection table, `selectedConnection`, `enabled`,
-  and the other deployment fields all apply.
+  and the other runtime deployment fields all apply. The Console write gate
+  `nacos.copilot.console-config-write-enabled` is startup-only and is not
+  updated by this refresh.
 - A `selectedConnection` that does not resolve to a runnable connection falls
   back at call time and is reported with a warning. Refresh itself only re-binds
   declarations and does not look up DNS or construct provider clients.
@@ -380,7 +383,29 @@ Configuration refresh rules:
 
 Console configuration API rules:
 
-- `GET /v3/console/copilot/config` returns the editable stored fields (`model`,
+- Starting in Nacos 3.4.0, `POST /v3/console/copilot/config` is deprecated and
+  disabled by default. It is retained only for temporary compatibility and will
+  be removed in a future version that has not yet been announced. Operators
+  should migrate to deployment configuration (`nacos.copilot.connections.*`,
+  `nacos.copilot.selectedConnection`, and the Studio settings as applicable).
+- The boolean deployment property `nacos.copilot.console-config-write-enabled`
+  defaults to `false`. To temporarily restore writes, set
+  `nacos.copilot.console-config-write-enabled=true` and restart each Console or
+  merged instance that serves this API. When migration is complete, remove the
+  property or set it to `false` and restart those instances again. Disabling
+  writes does not delete, clear, or rewrite the stored document or change how
+  stored values are read and resolved. A previously stored legacy credential
+  can still serve requests under the existing precedence and explicit-clear
+  rules without enabling writes or resubmitting the key.
+- While writes are disabled, a valid POST that passes the existing authorization
+  checks returns HTTP 403 / `API_FUNCTION_DISABLED` (Nacos code `40001`) with
+  guidance to use deployment configuration. This includes selection-only
+  updates. Refused requests do not write storage or change runtime configuration.
+  When writes are enabled, the existing authorization, patch merge, and
+  credential masking rules still apply.
+- `GET /v3/console/copilot/config` adds a boolean `writeEnabled` reporting the
+  serving instance's startup write gate, independent of Copilot runtime
+  enablement and caller permissions. It still returns the stored fields (`model`,
   `studioUrl`, `studioProject`, `selectedConnection`), the effective
   `effectiveSelectedConnection` with its `selectedConnectionSource`, the
   sanitized connection list, and the routed `activeConnection`, which is `null`
@@ -419,11 +444,12 @@ Console configuration API rules:
   shows that the stored selection is inactive and the effective preference is
   `Automatic`, without changing the stored selection or attributing every `NONE`
   result to deployment configuration.
-- `POST /v3/console/copilot/config` accepts only `apiKey`, `model`, `studioUrl`,
-  `studioProject`, and `selectedConnection`; other fields are ignored. A field
-  absent from the request keeps its stored value, and only the submitted fields
-  are patched into the stored document; absent fields are not backfilled from
-  deployment values or defaults. The console form submits only the legacy fields the
+- When writes are enabled, `POST /v3/console/copilot/config` accepts only
+  `apiKey`, `model`, `studioUrl`, `studioProject`, and `selectedConnection`;
+  other fields are ignored. A field absent from the request keeps its stored
+  value, and only the submitted fields are patched into the stored document;
+  absent fields are not backfilled from deployment values or defaults. The console
+  form submits only the legacy fields the
   user edited, so an untouched form never persists loaded defaults or masked
   placeholders as new declarations. The connection selector preserves the stored
   selection, including one that is missing or unusable, and shows a diagnostic
@@ -462,8 +488,9 @@ Console configuration API rules:
   `available`/`unavailableReason` in the same release; console UI, API clients,
   and integrations must update together.
 - An unreadable or invalid stored JSON object returns HTTP 503 / `SERVER_ERROR`
-  on reads and rejects saves before writing, without credential details or
-  fabricated defaults. JSON followed by trailing content is invalid.
+  on reads and, when writes are enabled, rejects saves before writing, without
+  credential details or fabricated defaults. JSON followed by trailing content is
+  invalid.
 - A save validates the patch, reads the stored document, persists only the patched
   fields, then resolves and atomically activates the new snapshot before returning
   success. A read failure before persistence rejects the save without writing; a
@@ -491,9 +518,12 @@ Console configuration API rules:
   the endpoint is cleared; Nacos shutdown still releases the client and
   WebSocket resources. After the configuration is replaced or cleared, a late
   initialization must not activate the superseded configuration.
-- The stored api key and model remain editable as deprecated migration fields,
-  including when no runtime `LEGACY` connection exists. New deployments should
-  declare `nacos.copilot.connections.*`.
+- When `writeEnabled=false`, both Console UIs show the stored legacy fields in
+  read-only mode and provide migration guidance instead of allowing Copilot saves.
+  The Next Console also preserves the connection status and disables its selector.
+  When writes are enabled, the deprecated key and model fields can be edited even
+  without a runtime `LEGACY` connection, but the UIs still warn of the planned
+  removal. New deployments should declare `nacos.copilot.connections.*`.
 - A real `LEGACY` connection logs a deprecation warning with the
   `nacos.copilot.connections.*` migration hint on every refresh and keeps serving
   during the deprecation window. Pure defaults and a deployment connection merely

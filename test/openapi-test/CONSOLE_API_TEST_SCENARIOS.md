@@ -127,9 +127,67 @@ rejection and the resulting force-publish visibility rule.
 | `AgentSpecUploadConsoleApiOpenApiITCase` | `POST /v3/console/ai/agentspecs/upload` | Covered | Verifies single AgentSpec ZIP upload from `manifest.json` plus resources, overwrite of an editing draft, next draft version after publish, seed archives importing multiple AgentSpecs, empty file, malformed ZIP, and missing manifest errors. |
 | `AiResourceImportConsoleApiOpenApiITCase` | `GET /v3/console/ai/import/sources`<br>`POST /v3/console/ai/import/search`<br>`POST /v3/console/ai/import/validate`<br>`POST /v3/console/ai/import/execute` | Covered | Verifies enabled managed importer plugins as the source list, resourceType filters, sanitized source info, unsupported resource type empty result, missing resourceType/sourceId/selectedItems, malformed JSON options/selectedItems, empty selected items, unknown source not-found, unsupported source/resourceType combinations, and controlled error bodies without performing external network import. The scenarios that need the default importer plugins (source list, unsupported source/resourceType combinations) are disabled when `nacos.test.plugin.ai-importer.enabled` is `false` (the Native Image workflow); form validation and unknown-source errors run on every server. |
 | `PipelineConsoleApiOpenApiITCase` | `GET /v3/console/ai/pipelines`<br>`GET /v3/console/ai/pipelines/list`<br>`GET /v3/console/ai/pipelines/detail`<br>`GET /v3/console/ai/pipelines/{pipelineId}` | Partial | Verifies the current list/detail contracts for resourceType/resourceName/namespaceId/version filters, required resourceType, page validation, required pipelineId, and absent pipeline not-found errors. The deprecated base-path list and path-variable detail endpoints return HTTP 410 and `API_DEPRECATED` by default and may be temporarily reopened with `nacos.core.api.compatibility.enabled=true`. Successful detail creation is not covered in the default standalone IT environment because pipeline rows require configured publish-pipeline plugins. |
-| `CopilotConsoleApiOpenApiITCase` | `GET,POST /v3/console/copilot/config`<br>`POST /v3/console/copilot/skill/optimize`<br>`POST /v3/console/copilot/skill/generate`<br>`POST /v3/console/copilot/prompt/optimize`<br>`POST /v3/console/copilot/prompt/debug` | Partial | Config cases assert patch-only persisted JSON, retained null clears, Automatic's explicit clear declaration, sequential-update preservation, masked-key round trips, sanitized metadata with declaration validity, and a selection that does not name a declared connection rejected before any write. Non-editable fields remain ignored. Malformed JSON and SSE validation errors are covered without LLM generation. All 12 cases in this narrowed revision passed on 2026-12-03 against an isolated auth-disabled standalone server, and were re-verified on 2026-12-10 against a standalone server rebuilt from the Step5 sources (console auth disabled); directed independent-console CAS, deployment precedence, and fault-injection scenarios remain gaps (matrix below). |
+| `CopilotConsoleApiOpenApiITCase` | `GET,POST /v3/console/copilot/config`<br>`POST /v3/console/copilot/skill/optimize`<br>`POST /v3/console/copilot/skill/generate`<br>`POST /v3/console/copilot/prompt/optimize`<br>`POST /v3/console/copilot/prompt/debug` | Partial | Default reads expose a boolean `writeEnabled=false`, a masked key, and connection status. Valid field and selection-only saves return HTTP 403 / `API_FUNCTION_DISABLED` with migration guidance and no observable state change. The opt-in profile verifies `writeEnabled=true`, authorized writes and activation, and legacy patch and validation semantics. Malformed JSON and SSE validation remain covered without LLM generation. See both profiles and directed gaps below. |
+
+### Copilot configuration write gate (#16202)
+
+| Run mode | Scenario | Asserted public behavior |
+| --- | --- | --- |
+| Default | `testCopilotConfigReadOnlyRejectsValidPatches` | An authorized GET succeeds with JSON boolean `data.writeEnabled=false`, a masked stored key, readable legacy fields and canonical stored selection, and sanitized connection status. A valid Studio project patch and an independent `selectedConnection`-only change to Automatic each return HTTP 403 / `40001` (`API_FUNCTION_DISABLED`) with migration guidance for deployment connections and selection. After each POST, the generic Config API returns the same document bytes and Copilot GET returns the same view, including effective selection, provenance and active connection. The seeded stored selection is initially distinct from the effective selection, so a refresh of the fixture would be observable. |
+| Both | GET boundary and streaming validation | GET preserves a malformed stored selection verbatim and returns HTTP 503 / `SERVER_ERROR` without credential details for corrupt stored JSON. Malformed request JSON still produces HTTP 400. Skill/prompt SSE validation returns terminal errors without invoking a provider. |
+| Compatibility opt-in | `testCopilotConfigSaveAndGetSuccess` | GET reports JSON boolean `data.writeEnabled=true`. An authorized save persists and activates changes, leaves non-editable fields alone, and still masks the key. A selection-only save persists the canonical connection ID and GET reports it as the effective selection with `STORED` provenance. |
+| Compatibility opt-in | Legacy write semantics (Step4 matrix below) | Patch-only updates, clear semantics, ignored fields, sequential credential/field preservation, stored-selection diagnostics after activation, HTTP 400 selection validation, and HTTP 503 on save with corrupt storage. |
+| Compatibility opt-in, with auth enabled | `testCopilotConfigWriteOptInStillRequiresAuthorization` | An anonymous valid patch returns HTTP 403 / `ACCESS_DENIED`, not the feature-disabled code, and does not change storage. The ordinary functional cases use the administrator identity. |
+
+Use an isolated, freshly unpacked JVM distribution from the revision under test.
+The fixture requires standalone merged mode on `127.0.0.1` (server `8848`, Console
+`8080`), and no existing `public` / `nacos-copilot` / `copilot-config.json`
+document or concurrent writes to it. Leave deployment-level Copilot model, key,
+connection, selection and Studio overrides unset and do not supply a real provider
+key. Read-only fixtures use only the generic Config API for setup and deletion,
+with no Copilot POST in cleanup. Only compatibility write fixtures use the enabled
+save API to reset runtime state.
+
+Before startup, configure the packaged auth identity and token settings as in
+`.github/workflows/it-new.yml`, preserving the auth defaults. Export the test
+administrator password as `NACOS_TEST_AUTH_ADMIN_PASSWORD` for bootstrap and the
+Java fixture (default username `nacos`). From the repository root, with
+`NACOS_HOME` pointing to the isolated distribution and reactor artifacts from the
+same revision already installed, run:
+
+```shell
+# Default: leave the server property unset (or false). Do not pass the IT opt-in.
+bash "$NACOS_HOME/bin/startup.sh" -m standalone
+# Wait for http://127.0.0.1:8080/v3/console/health/liveness to return HTTP 200.
+bash test/scripts/auth-it-identity.sh bootstrap
+mvn -pl test/openapi-test -Pintegration-test -DskipTests=false \
+  -Dit.test=CopilotConsoleApiOpenApiITCase -Dnacos.test.auth.enabled=true verify
+bash "$NACOS_HOME/bin/shutdown.sh"
+
+# Compatibility: after the first process exits, pass the Spring property at startup.
+JAVA_OPT_EXT="${JAVA_OPT_EXT:-} --nacos.copilot.console-config-write-enabled=true" \
+  bash "$NACOS_HOME/bin/startup.sh" -m standalone
+# Wait for liveness, then use the same bootstrapped administrator.
+mvn -pl test/openapi-test -Pintegration-test -DskipTests=false \
+  -Dit.test=CopilotConsoleApiOpenApiITCase -Dnacos.test.auth.enabled=true \
+  -Dnacos.test.copilot.console-config-write-enabled=true verify
+bash "$NACOS_HOME/bin/shutdown.sh"
+```
+
+The test JVM property selects tests only; it does not configure the server.
+Profile mismatch fails the GET flag assertion rather than silently selecting a
+behavior based on the response. Restart and legacy-routing checks belong to the
+boot-chain tests and local smoke checks, not to Java API IT lifecycle management.
+The current default CI does not execute the compatibility-only tests. Recommend
+adding a separate auth-enabled JVM compatibility job to `.github/workflows/it-new.yml`
+that starts an isolated opted-in server and runs only this IT class, leaving the
+required default OpenAPI job on the packaged read-only behavior.
 
 ### Copilot Step4 configuration matrix
+
+The following results are historical (before the #16202 profile split). The
+write regressions now run in the explicit compatibility profile; the read-only
+parts of the corrupt-storage and selection checks still run by default.
 
 Contract: #16061 comment7124415443, narrowed to ordinary first publish and
 existing-document CAS. On 2026-12-03, all 12 `CopilotConsoleApiOpenApiITCase` cases
@@ -170,14 +228,10 @@ connection while saving.
 | `CopilotFailureSummaryTest`, `ConsoleCopilotControllerTest` | Runtime failures log the stage and routed connection with a sanitized category (`HTTP <status>` or the exception type); the upstream response body from `HttpTransportException` does not reach Nacos logs or SSE payloads, and the console only receives the generic request-failure message. The pinned AgentScope transport logs the raw upstream body at ERROR level before propagating (fixed in 2.1.0-beta2), so this row does not claim that no log anywhere contains it. | Pass, directed unit |
 | Live provider fixture | Requires a reachable provider to exercise generation end to end. | Pending; environment-dependent, not run |
 
-The fixed `copilot-config.json` / `nacos-copilot` coordinates require an isolated
-standalone server, public storage namespace, and matching Console/Config storage
-addresses and read/write permissions. Run without concurrent config writers;
-fixtures restore the prior document via generic Config and refresh through the
-existing save API. No server is started inside the test. Keep deployment Studio
-URL unset and do not supply real provider credentials for these cases; refresh
-may construct/validate model clients but no LLM/provider request is sent. Tests
-must use the existing authenticated administrator session when auth is enabled.
+The isolated server, storage coordinates, auth and cleanup prerequisites are
+listed in the [write gate scenarios](#copilot-configuration-write-gate-16202).
+Refresh may construct/validate model clients but these scenarios do not send LLM
+provider requests.
 
 | Directed scenario | Required environment / expected result | Status |
 | --- | --- | --- |
@@ -193,21 +247,10 @@ must use the existing authenticated administrator session when auth is enabled.
 | Rare local read failure after persistence | Explicitly deferred; no compensation or additional state protocol is promised. | Deferred gap |
 | Step5 declaration validation / call-time usability | Shipped. Saves validate only the declaration (required provider/model and `baseUrl` syntax) and publish the table with `configValid` / `invalidReason`; disabled, credential-less, or currently unconstructible connections stay valid. Selecting any declared connection is accepted. Model construction, the https/public outbound policy (provider defaults, redirects, DNS changes, IP literals, and the `nacos.copilot.base-url.allowlist` exemption), next-candidate fallback before a request is sent, and asynchronous Studio initialization with a deadline are all call-path behavior. | Directed unit coverage: validator, router, outbound policy, manager and controller tests; no standalone fixture with a live provider or Studio |
 
-Commands from the repository root after other compilation finishes (no `-am`):
-
-```shell
-mvn -pl test/openapi-test -DskipTests test-compile
-mvn -pl test/openapi-test -Pintegration-test -DskipTests=false -Dit.test=CopilotConsoleApiOpenApiITCase -Dnacos.test.auth.enabled=true verify
-```
-
-On 2026-12-03, this narrowed revision passed all 12 Copilot and nine Config Admin
-HTTP cases against a freshly rebuilt isolated auth-disabled standalone server,
-without real provider credentials. The eleven-argument SDK bridge separately
-passed all 15 Config cases with each of the default and Jackson 3 adapters.
-No skips or failures occurred. Auth-on execution and independent-console CAS
-races are not claimed. On an auth-enabled server,
-provide `NACOS_TEST_AUTH_ADMIN_PASSWORD` through the existing fixture rather
-than changing its auth switches.
+The 12 historical Copilot cases were re-verified on 2026-12-10 against an
+isolated standalone server rebuilt from the Step5 sources with console auth
+disabled. Neither that run nor the Step4 results validate the #16202 profiles,
+auth-on behavior, or independent-console CAS races.
 
 ## Validation Snapshot
 

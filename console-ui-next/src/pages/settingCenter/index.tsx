@@ -150,8 +150,8 @@ export default function SettingCenterPage() {
     setLoading(true);
     try {
       const response = await client.get('v3/console/copilot/config');
-      const body = response as unknown as { data: CopilotConfigView };
-      const next = body.data || {};
+      const body = response as unknown as { data?: CopilotConfigView } | undefined;
+      const next = body?.data ?? {};
       const initialSelection = resolveInitialSelection(next);
       setConfig(next);
       setSelectedConnection(initialSelection);
@@ -160,7 +160,8 @@ export default function SettingCenterPage() {
       setModel(next.model || 'qwen-turbo');
       setLoadedLegacy({ apiKey: next.apiKey || '', model: next.model || 'qwen-turbo' });
     } catch {
-      // Error handled by interceptor
+      // Keep the last loaded values visible, but do not retain write permission.
+      setConfig((previous) => ({ ...previous, writeEnabled: false }));
     } finally {
       setLoading(false);
     }
@@ -172,10 +173,12 @@ export default function SettingCenterPage() {
     }
   }, [copilotEnabled, loadConfig]);
 
-  const invalidApiKeyEdit = isInvalidMaskedApiKeyEdit(loadedLegacy.apiKey, apiKey);
+  const writeEnabled = !loading && config.writeEnabled === true;
+  const invalidApiKeyEdit = writeEnabled && isInvalidMaskedApiKeyEdit(loadedLegacy.apiKey, apiKey);
+  const saveDisabled = !writeEnabled || saving || invalidApiKeyEdit;
 
   const handleSave = async () => {
-    if (invalidApiKeyEdit) {
+    if (saveDisabled) {
       return;
     }
     setSaving(true);
@@ -254,12 +257,23 @@ export default function SettingCenterPage() {
               </div>
             ) : (
               <div className="flex flex-col gap-6">
+                <div className="flex items-start gap-3 rounded-lg border border-yellow-600/40 bg-yellow-50/50 p-3 dark:bg-yellow-950/20">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-yellow-600 dark:text-yellow-400" />
+                  <div className="space-y-1 text-sm">
+                    <p className="font-medium">
+                      {t(writeEnabled ? 'settings.copilotWriteDeprecated' : 'settings.copilotReadOnly')}
+                    </p>
+                    <p className="text-muted-foreground">{t('settings.copilotMigration')}</p>
+                  </div>
+                </div>
+
                 {/* Model Connection */}
                 <div className="space-y-3">
                   <Label>{t('settings.connection')}</Label>
                   <RadioGroup
                     value={selectedConnection}
                     onValueChange={setSelectedConnection}
+                    disabled={!writeEnabled}
                     className="grid gap-2"
                   >
                     <label
@@ -348,6 +362,7 @@ export default function SettingCenterPage() {
                     <div className="relative">
                       <Input
                         id="copilot-api-key"
+                        disabled={!writeEnabled}
                         aria-invalid={invalidApiKeyEdit}
                         aria-describedby={invalidApiKeyEdit ? 'copilot-api-key-error' : undefined}
                         type={showApiKey ? 'text' : 'password'}
@@ -358,8 +373,9 @@ export default function SettingCenterPage() {
                       />
                       <button
                         type="button"
+                        disabled={!writeEnabled}
                         onClick={() => setShowApiKey(!showApiKey)}
-                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
@@ -369,13 +385,15 @@ export default function SettingCenterPage() {
                         {t('settings.apiKeyMaskEditError')}
                       </p>
                     )}
-                    <p className="text-xs text-muted-foreground">{t('settings.legacyApiKeyHint')}</p>
+                    {writeEnabled && (
+                      <p className="text-xs text-muted-foreground">{t('settings.legacyApiKeyHint')}</p>
+                    )}
                   </div>
 
                   {/* Model */}
                   <div className="space-y-2.5">
                     <Label>{t('settings.model')}</Label>
-                    <Select value={model} onValueChange={setModel}>
+                    <Select value={model} onValueChange={setModel} disabled={!writeEnabled}>
                       <SelectTrigger>
                         <SelectValue placeholder={t('settings.modelPlaceholder')} />
                       </SelectTrigger>
@@ -397,7 +415,7 @@ export default function SettingCenterPage() {
 
             {/* Save Action */}
             <div className="flex justify-end mt-6 pt-5 border-t">
-              <Button onClick={handleSave} disabled={saving || loading || invalidApiKeyEdit} className="gap-2 min-w-[120px]">
+              <Button onClick={handleSave} disabled={saveDisabled} className="gap-2 min-w-[120px]">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
                 {saving ? t('common.loading') : t('common.save')}
               </Button>

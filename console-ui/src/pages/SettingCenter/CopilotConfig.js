@@ -31,8 +31,8 @@ class CopilotConfig extends React.Component {
     super(props);
     this.field = new Field(this);
     this.state = {
-      loading: false,
-      config: null,
+      loading: true,
+      writeEnabled: false,
     };
   }
 
@@ -46,11 +46,10 @@ class CopilotConfig extends React.Component {
 
   loadConfig = async () => {
     try {
-      this.setState({ loading: true });
+      this.setState({ loading: true, writeEnabled: false });
       const response = await requestUtils.get('v3/console/copilot/config');
-      // Result format: {code: 0, message: "...", data: {...}}
-      const config = (response && response.data) ? response.data : (response || {});
-      this.setState({ config });
+      // Allow an unwrapped response for display only; write permission comes from data.
+      const config = response?.data || response || {};
       // Process studioUrl: remove trailing slash if exists
       let studioUrl = config.studioUrl || '';
       if (studioUrl && studioUrl.endsWith('/')) {
@@ -63,6 +62,7 @@ class CopilotConfig extends React.Component {
         studioUrl,
         studioProject: config.studioProject || 'NacosCopilot',
       });
+      this.setState({ writeEnabled: response?.data?.writeEnabled === true });
     } catch (error) {
       // eslint-disable-next-line no-console
       console.error('Failed to load Copilot config:', error);
@@ -73,6 +73,10 @@ class CopilotConfig extends React.Component {
   };
 
   saveConfig = async () => {
+    if (this.state.loading || !this.state.writeEnabled) {
+      // The parent still saves language, theme, and name display preferences.
+      return false;
+    }
     const { locale = {} } = this.props;
     const values = this.field.getValues();
 
@@ -91,11 +95,15 @@ class CopilotConfig extends React.Component {
       };
 
       // Send as JSON by stringifying the data and setting Content-Type
-      const response = await requestUtils.post('v3/console/copilot/config', JSON.stringify(config), {
-        headers: {
-          'Content-Type': 'application/json',
-        },
-      });
+      const response = await requestUtils.post(
+        'v3/console/copilot/config',
+        JSON.stringify(config),
+        {
+          headers: {
+            'Content-Type': 'application/json',
+          },
+        }
+      );
       // Result format: {code: 0, message: "...", data: boolean}
       if (response && (response.code === 0 || response.code === 200)) {
         Message.success(locale.copilotConfigSaveSuccess || '保存成功');
@@ -117,6 +125,8 @@ class CopilotConfig extends React.Component {
   render() {
     const { locale = {} } = this.props;
     const { init } = this.field;
+    const { loading, writeEnabled } = this.state;
+    const readOnly = loading || !writeEnabled;
 
     // 千问系列常见文本模型列表
     const qwenModels = [
@@ -137,69 +147,95 @@ class CopilotConfig extends React.Component {
 
     return (
       <div style={{ width: '100%', maxWidth: '800px' }}>
+        {!loading && (
+          <Message type={readOnly ? 'notice' : 'warning'} style={{ marginBottom: 16 }}>
+            <div>
+              {readOnly
+                ? locale.copilotConfigReadOnly || 'Copilot 配置在控制台中为只读。'
+                : locale.copilotConfigWriteDeprecated ||
+                  'POST /v3/console/copilot/config 已废弃，仅在兼容模式下可用，将在未来版本移除。'}
+            </div>
+            <div>
+              {locale.copilotConfigMigration ||
+                '请通过部署配置中的 nacos.copilot.connections.<name>.* 定义模型连接，并通过 nacos.copilot.selectedConnection 选择连接。'}
+            </div>
+          </Message>
+        )}
         <Form field={this.field} labelCol={{ span: 6 }} wrapperCol={{ span: 18 }}>
-        <FormItem
-          label={
-            <span>
-              {locale.copilotLlmApiKey || 'API Key'}
-              <Balloon
-                trigger={
-                  <Icon
-                    type="help"
-                    size="small"
-                    style={{
-                      color: '#1DC11D',
-                      marginLeft: '4px',
-                      verticalAlign: 'middle',
-                      cursor: 'help',
-                    }}
-                  />
-                }
-                triggerType="hover"
-                align="t"
-              >
-                {locale.copilotLlmApiKeyHint || '建议通过环境变量 COPILOT_API_KEY 设置'}
-              </Balloon>
-            </span>
-          }
-        >
-          <Input
-            {...init('apiKey', {
-              initValue: '',
-            })}
-            placeholder={locale.copilotLlmApiKeyPlaceholder || '请输入API Key（建议通过环境变量设置）'}
-            htmlType="password"
-          />
-        </FormItem>
+          <FormItem
+            label={
+              <span>
+                {locale.copilotLlmApiKey || 'API Key'}
+                <Balloon
+                  trigger={
+                    <Icon
+                      type="help"
+                      size="small"
+                      style={{
+                        color: '#1DC11D',
+                        marginLeft: '4px',
+                        verticalAlign: 'middle',
+                        cursor: 'help',
+                      }}
+                    />
+                  }
+                  triggerType="hover"
+                  align="t"
+                >
+                  {locale.copilotLlmApiKeyHint || '建议通过环境变量 COPILOT_API_KEY 设置'}
+                </Balloon>
+              </span>
+            }
+          >
+            <Input
+              {...init('apiKey', {
+                initValue: '',
+              })}
+              disabled={readOnly}
+              placeholder={
+                locale.copilotLlmApiKeyPlaceholder || '请输入API Key（建议通过环境变量设置）'
+              }
+              htmlType="password"
+            />
+          </FormItem>
 
-        <FormItem label={locale.copilotLlmModelName || 'Model'}>
-          <Select
-            {...init('model', {
-              initValue: 'qwen-turbo',
-            })}
-            dataSource={qwenModels}
-            placeholder={locale.copilotLlmModelNamePlaceholder || '请选择模型'}
-            style={{ width: '100%' }}
-          />
-        </FormItem>
+          <FormItem label={locale.copilotLlmModelName || 'Model'}>
+            <Select
+              {...init('model', {
+                initValue: 'qwen-turbo',
+              })}
+              dataSource={qwenModels}
+              disabled={readOnly}
+              placeholder={locale.copilotLlmModelNamePlaceholder || '请选择模型'}
+              style={{ width: '100%' }}
+            />
+          </FormItem>
 
-        <FormItem label={locale.copilotStudioUrl || 'Studio URL'}>
-          <Input
-            {...init('studioUrl', {
-              initValue: '',
-            })}
-            placeholder={locale.copilotStudioUrlPlaceholder || '请输入 AgentScope Studio 地址，例如: http://localhost:3000'}
-          />
-        </FormItem>
+          <FormItem label={locale.copilotStudioUrl || 'Studio URL'}>
+            <Input
+              {...init('studioUrl', {
+                initValue: '',
+              })}
+              disabled={readOnly}
+              placeholder={
+                locale.copilotStudioUrlPlaceholder ||
+                '请输入 AgentScope Studio 地址，例如: http://localhost:3000'
+              }
+            />
+          </FormItem>
 
-        <FormItem label={locale.copilotStudioProject || 'Studio Project'}>
-          <Input
-            {...init('studioProject', {
-              initValue: 'NacosCopilot',
-            })}
-            placeholder={locale.copilotStudioProjectPlaceholder || '请输入 Studio 项目名称，例如: NacosCopilot'}
-          />
-        </FormItem>
+          <FormItem label={locale.copilotStudioProject || 'Studio Project'}>
+            <Input
+              {...init('studioProject', {
+                initValue: 'NacosCopilot',
+              })}
+              disabled={readOnly}
+              placeholder={
+                locale.copilotStudioProjectPlaceholder ||
+                '请输入 Studio 项目名称，例如: NacosCopilot'
+              }
+            />
+          </FormItem>
         </Form>
       </div>
     );

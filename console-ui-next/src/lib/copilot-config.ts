@@ -18,6 +18,7 @@ export interface CopilotConnectionInfo {
 }
 
 export interface CopilotConfigView {
+  writeEnabled?: boolean;
   apiKey?: string;
   model?: string;
   studioUrl?: string;

@@ -793,6 +793,11 @@ const I18N_CONF = {
     copilotConfigSaveSuccess: '保存成功',
     copilotConfigSaveFailed: '保存配置失败',
     copilotConfigLoadFailed: '加载配置失败',
+    copilotConfigReadOnly: 'Copilot 配置在控制台中为只读。',
+    copilotConfigWriteDeprecated:
+      'POST /v3/console/copilot/config 已废弃，仅在兼容模式下可用，将在未来版本移除。',
+    copilotConfigMigration:
+      '请通过部署配置中的 nacos.copilot.connections.<name>.* 定义模型连接，并通过 nacos.copilot.selectedConnection 选择连接。Studio 使用 nacos.copilot.studioUrl 和 nacos.copilot.studioProject 配置。',
   },
   AgentManagement: {
     agentManagement: 'Agent管理',
