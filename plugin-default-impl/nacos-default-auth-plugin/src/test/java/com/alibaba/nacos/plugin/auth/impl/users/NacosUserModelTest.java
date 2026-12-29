@@ -57,5 +57,8 @@ class NacosUserModelTest {
         assertTrue(userDetails.isAccountNonLocked());
         assertTrue(userDetails.isCredentialsNonExpired());
         assertTrue(userDetails.isEnabled());
+        
+        user.setEnabled(false);
+        assertFalse(userDetails.isEnabled());
     }
 }
