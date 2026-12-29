@@ -1,7 +1,7 @@
 import { useState, useCallback, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { Editor } from '@monaco-editor/react';
+import { Editor } from '@/components/LazyMonaco';
 import {
   Variable,
   Sparkles,

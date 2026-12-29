@@ -1,5 +1,5 @@
 import { useState, useCallback, useMemo, useRef, useEffect } from 'react';
-import { Editor } from '@monaco-editor/react';
+import { Editor } from '@/components/LazyMonaco';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import type { AgentSpecResource } from '@/types/agentspec';
