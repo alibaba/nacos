@@ -84,6 +84,15 @@ export interface ConfigCloneItem {
   group: string;
 }
 
+export interface ConfigBatchResult {
+  succCount?: number;
+  skipCount?: number;
+  failData?: Pick<ConfigCloneItem, 'group' | 'dataId'>[];
+  skipData?: Pick<ConfigCloneItem, 'group' | 'dataId'>[];
+  unrecognizedCount?: number;
+  unrecognizedData?: { itemName: string }[];
+}
+
 export interface ConfigListenerInfo {
   listenersStatus: Record<string, string>;
   queryType: 'config' | 'ip';

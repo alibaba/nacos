@@ -9,6 +9,7 @@ import type {
   ConfigHistory,
   ConflictPolicy,
   ConfigCloneItem,
+  ConfigBatchResult,
   ConfigListenerInfo,
   ConfigBetaInfo,
 } from '@/types/config';
@@ -110,7 +111,7 @@ export const configApi = {
   },
 
   // Import - POST multipart/form-data (ZIP file)
-  importFile: (namespaceId: string, policy: ConflictPolicy, file: File): ApiResult<unknown> => {
+  importFile: (namespaceId: string, policy: ConflictPolicy, file: File): ApiResult<ConfigBatchResult> => {
     const formData = new FormData();
     formData.append('file', file);
     // Add auth params
@@ -127,11 +128,11 @@ export const configApi = {
     return client.post('v3/console/cs/config/import', formData, {
       params: { namespaceId, policy, accessToken, username },
       headers: { 'Content-Type': 'multipart/form-data' },
-    }) as ApiResult<unknown>;
+    }) as ApiResult<ConfigBatchResult>;
   },
 
   // Clone - POST JSON body
-  clone: (params: { namespaceId: string; targetNamespaceId: string; policy: ConflictPolicy }, configs: ConfigCloneItem[]): ApiResult<unknown> =>
+  clone: (params: { namespaceId: string; targetNamespaceId: string; policy: ConflictPolicy }, configs: ConfigCloneItem[]): ApiResult<ConfigBatchResult> =>
     client.post('v3/console/cs/config/clone', JSON.stringify(configs), {
       params: {
         targetNamespaceId: params.targetNamespaceId,
@@ -139,5 +140,5 @@ export const configApi = {
         namespaceId: params.namespaceId,
       },
       headers: { 'Content-Type': 'application/json' },
-    }) as ApiResult<unknown>,
+    }) as ApiResult<ConfigBatchResult>,
 };
