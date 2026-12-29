@@ -70,6 +70,9 @@ public class ClientBeatCheckTaskV2 extends AbstractExecuteTask
             for (Service each : services) {
                 HealthCheckInstancePublishInfo instance = (HealthCheckInstancePublishInfo) client
                     .getInstancePublishInfo(each);
+                if (instance == null) {
+                    continue;
+                }
                 interceptorChain.doInterceptor(new InstanceBeatCheckTask(client, each, instance));
             }
         } catch (Exception e) {
