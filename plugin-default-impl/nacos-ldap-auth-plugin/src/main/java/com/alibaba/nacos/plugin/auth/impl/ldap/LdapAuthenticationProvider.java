@@ -93,7 +93,8 @@ public class LdapAuthenticationProvider implements AuthenticationProvider {
         
         if (isAdmin(username)) {
             UserDetails userDetails = userDetailsService.loadUserByUsername(username);
-            if (PasswordEncoderUtil.matches(password, userDetails.getPassword())) {
+            if (userDetails.isEnabled()
+                && PasswordEncoderUtil.matches(password, userDetails.getPassword())) {
                 return new UsernamePasswordAuthenticationToken(userDetails, password,
                     userDetails.getAuthorities());
             } else {
@@ -125,6 +126,9 @@ public class LdapAuthenticationProvider implements AuthenticationProvider {
             user.setUsername(AuthConstants.LDAP_PREFIX + username);
             user.setPassword(AuthConstants.LDAP_DEFAULT_ENCODED_PASSWORD);
             userDetails = new NacosUserDetails(user);
+        }
+        if (!userDetails.isEnabled()) {
+            return null;
         }
         return new UsernamePasswordAuthenticationToken(userDetails, password,
             userDetails.getAuthorities());
