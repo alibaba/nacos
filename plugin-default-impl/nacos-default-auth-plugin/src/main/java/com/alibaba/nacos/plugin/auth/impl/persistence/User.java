@@ -31,6 +31,8 @@ public class User implements Serializable {
     
     private String password;
     
+    private boolean enabled = true;
+    
     public String getPassword() {
         return password;
     }
@@ -45,5 +47,13 @@ public class User implements Serializable {
     
     public void setUsername(String username) {
         this.username = username;
+    }
+    
+    public boolean isEnabled() {
+        return enabled;
+    }
+    
+    public void setEnabled(boolean enabled) {
+        this.enabled = enabled;
     }
 }

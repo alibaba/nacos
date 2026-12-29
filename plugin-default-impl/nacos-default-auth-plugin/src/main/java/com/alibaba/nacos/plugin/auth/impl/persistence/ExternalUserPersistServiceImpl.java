@@ -113,7 +113,7 @@ public class ExternalUserPersistServiceImpl implements UserPersistService {
      */
     @Override
     public User findUserByUsername(String username) {
-        String sql = "SELECT username,password FROM users WHERE username=? ";
+        String sql = "SELECT username,password,enabled FROM users WHERE username=? ";
         try {
             return this.jt.queryForObject(sql, new Object[] {username}, USER_ROW_MAPPER);
         } catch (CannotGetJdbcConnectionException e) {
@@ -134,7 +134,7 @@ public class ExternalUserPersistServiceImpl implements UserPersistService {
         
         String sqlCountRows = "SELECT count(*) FROM users ";
         
-        String sqlFetchRows = "SELECT username,password FROM users ";
+        String sqlFetchRows = "SELECT username,password,enabled FROM users ";
         
         StringBuilder where = new StringBuilder(" WHERE 1 = 1 ");
         List<String> params = new ArrayList<>();
@@ -170,7 +170,7 @@ public class ExternalUserPersistServiceImpl implements UserPersistService {
     @Override
     public Page<User> findUsersLike4Page(String username, int pageNo, int pageSize) {
         String sqlCountRows = "SELECT count(*) FROM users ";
-        String sqlFetchRows = "SELECT username,password FROM users ";
+        String sqlFetchRows = "SELECT username,password,enabled FROM users ";
         
         StringBuilder where = new StringBuilder(" WHERE 1 = 1 ");
         List<String> params = new ArrayList<>();

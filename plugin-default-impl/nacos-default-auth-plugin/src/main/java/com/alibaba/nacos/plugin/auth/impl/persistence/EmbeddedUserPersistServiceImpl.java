@@ -98,7 +98,7 @@ public class EmbeddedUserPersistServiceImpl implements UserPersistService {
     
     @Override
     public User findUserByUsername(String username) {
-        String sql = "SELECT username,password FROM users WHERE username=? ";
+        String sql = "SELECT username,password,enabled FROM users WHERE username=? ";
         return databaseOperate.queryOne(sql, new Object[] {username}, USER_ROW_MAPPER);
     }
     
@@ -109,7 +109,7 @@ public class EmbeddedUserPersistServiceImpl implements UserPersistService {
         
         String sqlCountRows = "SELECT count(*) FROM users ";
         
-        String sqlFetchRows = "SELECT username,password FROM users ";
+        String sqlFetchRows = "SELECT username,password,enabled FROM users ";
         
         StringBuilder where = new StringBuilder(" WHERE 1 = 1 ");
         List<String> params = new ArrayList<>();
@@ -139,7 +139,7 @@ public class EmbeddedUserPersistServiceImpl implements UserPersistService {
     @Override
     public Page<User> findUsersLike4Page(String username, int pageNo, int pageSize) {
         String sqlCountRows = "SELECT count(*) FROM users ";
-        String sqlFetchRows = "SELECT username,password FROM users ";
+        String sqlFetchRows = "SELECT username,password,enabled FROM users ";
         
         StringBuilder where = new StringBuilder(" WHERE 1 = 1 ");
         List<String> params = new ArrayList<>();

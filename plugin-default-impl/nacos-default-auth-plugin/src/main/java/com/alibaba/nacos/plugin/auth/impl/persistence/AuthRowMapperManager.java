@@ -56,6 +56,7 @@ public class AuthRowMapperManager {
             User user = new User();
             user.setUsername(rs.getString("username"));
             user.setPassword(rs.getString("password"));
+            user.setEnabled(rs.getBoolean("enabled"));
             return user;
         }
     }
