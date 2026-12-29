@@ -41,6 +41,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -187,6 +188,26 @@ public class LdapAuthenticationManagerTest {
         
         assertThrows(AccessException.class,
             () -> ldapAuthenticationManager.authenticate(username, password));
+    }
+    
+    @Test
+    void testAuthenticateRejectsDisabledLdapUser() throws AccessException {
+        String username = "ldap";
+        String password = "ldapPassword";
+        User disabledLdapUser = createUser(AuthConstants.LDAP_PREFIX + username,
+            AuthConstants.LDAP_DEFAULT_ENCODED_PASSWORD);
+        disabledLdapUser.setEnabled(false);
+        when(userDetailsService.loadUserByUsername(username))
+            .thenThrow(new UsernameNotFoundException("missing"));
+        when(ldapTemplate.authenticate("", "(uid=" + username + ")", password)).thenReturn(true);
+        when(userDetailsService.loadUserByUsername(AuthConstants.LDAP_PREFIX + username))
+            .thenReturn(new NacosUserDetails(disabledLdapUser));
+        
+        AccessException actual = assertThrows(AccessException.class,
+            () -> ldapAuthenticationManager.authenticate(username, password));
+        
+        assertEquals(AuthConstants.INVALID_CREDENTIALS_MESSAGE, actual.getErrMsg());
+        verify(jwtTokenManager, never()).createToken(anyString());
     }
     
     private User createUser(String username, String password) {
