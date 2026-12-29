@@ -120,7 +120,7 @@ class ExternalUserPersistServiceImplTest {
     
     @Test
     void testFindUserByUsernameSuccessAndExceptions() {
-        String sql = "SELECT username,password FROM users WHERE username=? ";
+        String sql = "SELECT username,password,enabled FROM users WHERE username=? ";
         User user = new User();
         user.setUsername("username");
         when(jdbcTemplate.queryForObject(eq(sql), any(Object[].class),

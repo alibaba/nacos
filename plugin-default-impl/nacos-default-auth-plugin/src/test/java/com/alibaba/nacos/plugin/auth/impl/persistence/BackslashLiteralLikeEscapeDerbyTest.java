@@ -55,8 +55,10 @@ class BackslashLiteralLikeEscapeDerbyTest {
     void setUp() throws SQLException {
         connection = DriverManager.getConnection(JDBC_URL);
         try (Statement statement = connection.createStatement()) {
-            statement.execute("CREATE TABLE users (username VARCHAR(50), password VARCHAR(50))");
-            statement.execute("INSERT INTO users VALUES ('C:\\path', 'p1'), "
+            statement.execute(
+                "CREATE TABLE users (username VARCHAR(50), password VARCHAR(50), "
+                    + "enabled BOOLEAN NOT NULL DEFAULT true)");
+            statement.execute("INSERT INTO users (username, password) VALUES ('C:\\path', 'p1'), "
                 + "('C:\\Users\\admin', 'p2'), ('a\\_b', 'p3'), ('aX_b', 'p4'), "
                 + "('na_cos', 'p5'), ('naXcos', 'p6'), ('a\\Xb', 'p7')");
             statement.execute("CREATE TABLE roles (username VARCHAR(50), role VARCHAR(50))");

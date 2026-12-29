@@ -82,6 +82,9 @@ class EmbeddedUserPersistServiceImplTest {
         User user = embeddedUserPersistService.findUserByUsername("username");
         
         assertNull(user);
+        Mockito.verify(databaseOperate).queryOne(
+            eq("SELECT username,password,enabled FROM users WHERE username=? "),
+            any(Object[].class), eq(AuthRowMapperManager.USER_ROW_MAPPER));
     }
     
     @Test

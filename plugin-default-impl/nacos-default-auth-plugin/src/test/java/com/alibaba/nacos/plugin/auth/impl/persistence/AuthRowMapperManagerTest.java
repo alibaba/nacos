@@ -25,7 +25,9 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -38,11 +40,26 @@ class AuthRowMapperManagerTest {
     void testUserRowMapper() throws SQLException {
         when(resultSet.getString("username")).thenReturn("nacos");
         when(resultSet.getString("password")).thenReturn("password");
+        when(resultSet.getBoolean("enabled")).thenReturn(true);
         
         User user = AuthRowMapperManager.USER_ROW_MAPPER.mapRow(resultSet, 0);
         
         assertEquals("nacos", user.getUsername());
         assertEquals("password", user.getPassword());
+        assertTrue(user.isEnabled());
+    }
+    
+    @Test
+    void testUserRowMapperDisabledUser() throws SQLException {
+        when(resultSet.getString("username")).thenReturn("disabled");
+        when(resultSet.getString("password")).thenReturn("password");
+        when(resultSet.getBoolean("enabled")).thenReturn(false);
+        
+        User user = AuthRowMapperManager.USER_ROW_MAPPER.mapRow(resultSet, 0);
+        
+        assertEquals("disabled", user.getUsername());
+        assertEquals("password", user.getPassword());
+        assertFalse(user.isEnabled());
     }
     
     @Test
