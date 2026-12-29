@@ -19,6 +19,7 @@ package com.alibaba.nacos.ai.service.resource;
 import com.alibaba.nacos.ai.constant.AiResourceConstants;
 import com.alibaba.nacos.ai.model.AiResourceVersion;
 import com.alibaba.nacos.ai.storage.NacosConfigAiResourceStorage;
+import com.alibaba.nacos.ai.utils.SkillArchiveCodec;
 import com.alibaba.nacos.api.ai.model.prompt.PromptUtils;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.plugin.ai.storage.AiResourceStorageRouter;
@@ -66,6 +67,29 @@ class AiResourceFileReaderTest {
         assertArrayEquals(promptContent, reader.read(version(PromptUtils.PROMPT_MAIN_DATA_ID),
             "public", AiResourceConstants.RESOURCE_TYPE_PROMPT, "demo-prompt", "1.0.0",
             PromptUtils.PROMPT_MAIN_DATA_ID));
+    }
+    
+    @Test
+    void readSkillArchiveAndLegacyFilesAtTheirPhysicalVersion() throws Exception {
+        TestStorage storage = new TestStorage();
+        AiResourceStorageRouter.join(storage);
+        AiResourceFileReader reader =
+            new AiResourceFileReader(AiResourceStorageRouter.getInstance());
+        String file = "bundle_0123456789abcdef.zip";
+        AiResourceVersion version = new AiResourceVersion();
+        version.setStorage(JacksonUtils.toJson(Map.of("provider", "test", "storageVersion", "old",
+            "files", List.of("SKILL.md"), "format", "archive", "archiveFile", file)));
+        storage.save(new StorageKey("test", "public:demo:old:" + file),
+            SkillArchiveCodec.encode(Map.of("SKILL.md", "archive")));
+        assertArrayEquals("archive".getBytes(StandardCharsets.UTF_8),
+            reader.read(version, "public", "skill", "demo", "1.0.0", "SKILL.md"));
+        assertNull(reader.read(version, "public", "skill", "demo", "1.0.0", "missing"));
+        version.setStorage(JacksonUtils.toJson(Map.of("provider", "test", "storageVersion", "old",
+            "files", List.of("SKILL.md"))));
+        storage.save(new StorageKey("test", "public:demo:old:SKILL.md"),
+            "legacy".getBytes(StandardCharsets.UTF_8));
+        assertArrayEquals("legacy".getBytes(StandardCharsets.UTF_8),
+            reader.read(version, "public", "skill", "demo", "1.0.0", "SKILL.md"));
     }
     
     @Test

@@ -231,7 +231,7 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
             AiResourceVersion baseVersionRow = support.resourceManager()
                 .findVersion(namespaceId, name, RESOURCE_TYPE_SKILL, base);
             Skill baseSkill = support.loadSkillFromStorage(namespaceId, name, base,
-                baseVersionRow != null ? baseVersionRow.getStorage() : null);
+                baseVersionRow != null ? baseVersionRow.getStorage() : null, false);
             String provider = support.resolveStorageProvider();
             List<String> files = support.writeSkillToStorage(namespaceId, baseSkill, newVersion,
                 provider);
@@ -313,7 +313,7 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
         support.refreshFrontMatter(namespaceId, name, null);
         
         Skill skill = support.loadSkillFromStorage(namespaceId, name, target,
-            versionRow.getStorage());
+            versionRow.getStorage(), false);
         SkillPipelineContext pipelineCtx = new SkillPipelineContext();
         pipelineCtx.setNamespaceId(namespaceId);
         pipelineCtx.setResourceName(name);

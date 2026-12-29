@@ -19,10 +19,30 @@ package com.alibaba.nacos.ai.utils;
 import com.alibaba.nacos.api.exception.NacosException;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class AiResourceVersionStorageJsonUtilTest {
+    
+    @Test
+    void logicalFilesAndPhysicalObjectsAreDistinctOnlyForArchives() throws NacosException {
+        String legacy = "{\"files\":[\"SKILL.md\",\"notes.txt\"]}";
+        String archive = "{\"format\":\"archive\",\"archiveFile\":\"bundle_0123456789abcdef.zip\","
+            + "\"files\":[\"SKILL.md\",\"notes.txt\"]}";
+        List<String> files = List.of("SKILL.md", "notes.txt");
+        assertEquals(files, AiResourceVersionStorageJsonUtil.resolvePhysicalStoragePaths(legacy));
+        assertEquals(files, AiResourceVersionStorageJsonUtil.resolveLogicalFiles(archive));
+        assertEquals(List.of("bundle_0123456789abcdef.zip"),
+            AiResourceVersionStorageJsonUtil.resolvePhysicalStoragePaths(archive));
+        assertThrows(NacosException.class,
+            () -> AiResourceVersionStorageJsonUtil.resolvePhysicalStoragePaths(
+                "{\"format\":\"archive\",\"files\":[\"SKILL.md\"]}"));
+        assertThrows(NacosException.class,
+            () -> AiResourceVersionStorageJsonUtil.resolvePhysicalStoragePaths(
+                archive.replace("bundle_", "../bundle_")));
+    }
     
     @Test
     void testResolveProviderShouldUseDefaultWhenMissing() throws NacosException {

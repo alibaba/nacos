@@ -23,6 +23,7 @@ import com.alibaba.nacos.ai.service.resource.AiResourceManager;
 import com.alibaba.nacos.ai.service.skills.SkillIndexManifestService;
 import com.alibaba.nacos.ai.service.skills.SkillModelExtension;
 import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillUploadVersionCandidate;
+import com.alibaba.nacos.ai.storage.AiResourceStorageContext;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
@@ -83,6 +84,13 @@ public interface SkillDraftSupport {
     String resolveStorageProvider();
     
     /**
+     * Select a provider once for a new write. Existing implementations retain their default.
+     */
+    default String resolveStorageProvider(AiResourceStorageContext context) {
+        return resolveStorageProvider();
+    }
+    
+    /**
      * Parse the storage provider from a persisted version storage JSON descriptor.
      *
      * @param storageJson storage JSON
@@ -126,6 +134,15 @@ public interface SkillDraftSupport {
         String provider) throws NacosException;
     
     /**
+     * Write one immutable archive to a binary provider and return its complete storage descriptor.
+     */
+    default String writeSkillArchiveToStorage(String namespaceId, Skill skill, String version,
+        String provider) throws NacosException {
+        throw new NacosException(NacosException.SERVER_ERROR,
+            "Skill archive writes are unsupported");
+    }
+    
+    /**
      * Remove files present in a previous draft descriptor that are absent from the replacement.
      *
      * @param namespaceId         namespace ID
@@ -164,6 +181,14 @@ public interface SkillDraftSupport {
      */
     Skill loadSkillFromStorage(String namespaceId, String skillName, String version,
         String storageJson) throws NacosException;
+    
+    /**
+     * Pass false for revision-bound reads to bypass archive caches and disable missing-file recovery.
+     */
+    default Skill loadSkillFromStorage(String namespaceId, String skillName, String version,
+        String storageJson, boolean allowCache) throws NacosException {
+        return loadSkillFromStorage(namespaceId, skillName, version, storageJson);
+    }
     
     /**
      * Normalize SKILL.md YAML frontmatter using the active governance extension and baseline rules.

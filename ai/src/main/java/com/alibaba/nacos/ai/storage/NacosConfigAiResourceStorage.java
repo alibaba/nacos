@@ -23,7 +23,6 @@ import com.alibaba.nacos.api.ai.model.NacosAiConfigKeyCodec;
 import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpecUtils;
 import com.alibaba.nacos.api.ai.model.prompt.PromptUtils;
 import com.alibaba.nacos.api.ai.model.skills.SkillUtils;
-import com.alibaba.nacos.api.ai.utils.AgentValidationUtils;
 import com.alibaba.nacos.api.config.ConfigType;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.common.notify.NotifyCenter;
@@ -51,6 +50,9 @@ import org.slf4j.LoggerFactory;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
+
+import static com.alibaba.nacos.ai.storage.AiResourceStorageKeyParser.AGENT_VERSION_GROUP;
+import static com.alibaba.nacos.ai.storage.AiResourceStorageKeyParser.isMcpStorageGroup;
 
 /**
  * Nacos Config based {@link AiResourceStorage} implementation.
@@ -84,16 +86,6 @@ public class NacosConfigAiResourceStorage implements AiResourceStorage {
     
     /** Resource type identifier for Prompt storage keys. */
     public static final String RESOURCE_TYPE_PROMPT = "prompt";
-    
-    private static final String AGENT_VERSION_GROUP = "agent-version";
-    
-    private static final String AGENT_VERSION_DATA_ID_PREFIX = "agent__";
-    
-    private static final String AGENT_VERSION_DATA_ID_SEPARATOR = "__";
-    
-    private static final String AGENT_VERSION_DATA_ID_SUFFIX = ".json";
-    
-    private static final int MAX_ENCODED_AGENT_ID_LENGTH = 260;
     
     /**
      * Build storage key for Skill resources (legacy 4-part format).
@@ -351,110 +343,26 @@ public class NacosConfigAiResourceStorage implements AiResourceStorage {
      * The resource type determines the group prefix: "skill" → "skill_", "agentspec" → "agentspec__".
      */
     static KeyParts parse(StorageKey storageKey) {
-        if (storageKey == null || StringUtils.isBlank(storageKey.getKey())) {
-            throw new IllegalArgumentException("StorageKey.key is blank");
+        AiResourceStorageKeyParser.KeyParts parts = AiResourceStorageKeyParser.parse(storageKey);
+        if (parts.group() != null) {
+            return new KeyParts(parts.namespaceId(), parts.group(), parts.group(), parts.dataId());
         }
-        KeyParts mcpParts = parseMcpStorageKey(storageKey.getKey());
-        if (mcpParts != null) {
-            return mcpParts;
-        }
-        String[] agentVersionParts = storageKey.getKey().split(":", -1);
-        if (agentVersionParts.length == 3 && AGENT_VERSION_GROUP.equals(agentVersionParts[1])
-            && agentVersionParts[2].startsWith(AGENT_VERSION_DATA_ID_PREFIX)) {
-            String namespaceId = agentVersionParts[0];
-            String dataId = agentVersionParts[2];
-            AgentValidationUtils.validateNamespaceId(namespaceId);
-            validateAgentVersionDataId(dataId);
-            return new KeyParts(namespaceId, AGENT_VERSION_GROUP, AGENT_VERSION_GROUP, dataId);
-        }
-        String[] parts = storageKey.getKey().split(":", 5);
-        if (parts.length == 5 && !StringUtils.isBlank(parts[0]) && !StringUtils.isBlank(parts[1])
-            && !StringUtils.isBlank(parts[2]) && !StringUtils.isBlank(parts[3])
-            && !StringUtils.isBlank(parts[4])) {
-            // 5-part typed format: namespaceId:resourceType:name:version:filePath
-            String namespaceId = parts[0];
-            String resourceType = parts[1];
-            String name = parts[2];
-            String version = parts[3];
-            String filePath = parts[4];
-            String group;
-            String groupPrefix;
-            if (RESOURCE_TYPE_AGENTSPEC.equals(resourceType)) {
-                groupPrefix = AgentSpecUtils.AGENTSPEC_GROUP_PREFIX;
-                group = AgentSpecUtils.buildAgentSpecVersionGroup(name, version);
-            } else if (RESOURCE_TYPE_SKILL.equals(resourceType)) {
-                groupPrefix = SkillUtils.SKILL_GROUP_PREFIX;
-                group = SkillUtils.buildSkillVersionGroup(name, version);
-            } else if (RESOURCE_TYPE_PROMPT.equals(resourceType)) {
-                groupPrefix = PromptUtils.PROMPT_GROUP_PREFIX;
-                group = PromptUtils.buildPromptVersionGroup(name, version);
-            } else {
-                throw new IllegalArgumentException("Unknown resource type: " + resourceType);
-            }
-            return new KeyParts(namespaceId, group, groupPrefix, filePath);
-        }
-        // Fall back to legacy 4-part format (Skill): namespaceId:name:version:filePath
-        String[] legacyParts = storageKey.getKey().split(":", 4);
-        // parts[2] (version) may be blank for manifest keys
-        if (legacyParts.length != 4 || StringUtils.isBlank(legacyParts[0])
-            || StringUtils.isBlank(legacyParts[1])
-            || StringUtils.isBlank(legacyParts[3])) {
-            throw new IllegalArgumentException(
-                "Invalid StorageKey.key, expected namespaceId:name:version:filePath or "
-                    + "namespaceId:resourceType:name:version:filePath, got: "
-                    + storageKey.getKey());
-        }
-        String namespaceId = legacyParts[0];
-        String skillName = legacyParts[1];
-        String version = legacyParts[2];
-        String filePath = legacyParts[3];
+        String name = parts.name();
+        String version = parts.version();
         String group;
-        if (StringUtils.isBlank(version)) {
-            group = SkillUtils.buildSkillGroup(skillName);
+        String groupPrefix;
+        if (RESOURCE_TYPE_AGENTSPEC.equals(parts.resourceType())) {
+            groupPrefix = AgentSpecUtils.AGENTSPEC_GROUP_PREFIX;
+            group = AgentSpecUtils.buildAgentSpecVersionGroup(name, version);
+        } else if (RESOURCE_TYPE_PROMPT.equals(parts.resourceType())) {
+            groupPrefix = PromptUtils.PROMPT_GROUP_PREFIX;
+            group = PromptUtils.buildPromptVersionGroup(name, version);
         } else {
-            group = SkillUtils.buildSkillVersionGroup(skillName, version);
+            groupPrefix = SkillUtils.SKILL_GROUP_PREFIX;
+            group = StringUtils.isBlank(version) ? SkillUtils.buildSkillGroup(name)
+                : SkillUtils.buildSkillVersionGroup(name, version);
         }
-        return new KeyParts(namespaceId, group, SkillUtils.SKILL_GROUP_PREFIX, filePath);
-    }
-    
-    private static KeyParts parseMcpStorageKey(String key) {
-        int namespaceSeparator = key.indexOf(':');
-        if (namespaceSeparator < 0) {
-            return null;
-        }
-        int groupSeparator = key.indexOf(':', namespaceSeparator + 1);
-        if (groupSeparator < 0) {
-            return null;
-        }
-        String group = key.substring(namespaceSeparator + 1, groupSeparator);
-        if (!isMcpStorageGroup(group)) {
-            return null;
-        }
-        String namespaceId = key.substring(0, namespaceSeparator);
-        String dataId = key.substring(groupSeparator + 1);
-        if (!isMcpStorageDataId(group, dataId)) {
-            return null;
-        }
-        AgentValidationUtils.validateNamespaceId(namespaceId);
-        return new KeyParts(namespaceId, group, group, dataId);
-    }
-    
-    private static boolean isMcpStorageDataId(String group, String dataId) {
-        String suffix;
-        if (Constants.MCP_SERVER_GROUP.equals(group)) {
-            suffix = Constants.MCP_SERVER_SPEC_DATA_ID_SUFFIX;
-        } else if (Constants.MCP_SERVER_TOOL_GROUP.equals(group)) {
-            suffix = Constants.MCP_SERVER_TOOL_DATA_ID_SUFFIX;
-        } else {
-            suffix = Constants.MCP_SERVER_RESOURCE_DATA_ID_SUFFIX;
-        }
-        return dataId.length() > suffix.length() && dataId.endsWith(suffix);
-    }
-    
-    private static boolean isMcpStorageGroup(String group) {
-        return Constants.MCP_SERVER_GROUP.equals(group)
-            || Constants.MCP_SERVER_TOOL_GROUP.equals(group)
-            || Constants.MCP_SERVER_RESOURCE_GROUP.equals(group);
+        return new KeyParts(parts.namespaceId(), group, groupPrefix, parts.dataId());
     }
     
     void onLocalDataChange(LocalDataChangeEvent event) {
@@ -512,40 +420,6 @@ public class NacosConfigAiResourceStorage implements AiResourceStorage {
     private static String toPhysicalGroup(KeyParts parts) {
         return isMcpStorageGroup(parts.group()) ? parts.group()
             : NacosAiConfigKeyCodec.toPhysicalGroup(parts.group(), parts.groupPrefix());
-    }
-    
-    private static void validateAgentVersionDataId(String dataId) {
-        if (dataId == null || !dataId.startsWith(AGENT_VERSION_DATA_ID_PREFIX)
-            || !dataId.endsWith(AGENT_VERSION_DATA_ID_SUFFIX)) {
-            throw new IllegalArgumentException("Invalid Agent Version dataId: " + dataId);
-        }
-        int separatorIndex = dataId.indexOf(AGENT_VERSION_DATA_ID_SEPARATOR,
-            AGENT_VERSION_DATA_ID_PREFIX.length());
-        if (separatorIndex < 0) {
-            throw new IllegalArgumentException("Invalid Agent Version dataId: " + dataId);
-        }
-        String encodedAgentId = dataId.substring(AGENT_VERSION_DATA_ID_PREFIX.length(),
-            separatorIndex);
-        String version = dataId.substring(separatorIndex + AGENT_VERSION_DATA_ID_SEPARATOR.length(),
-            dataId.length() - AGENT_VERSION_DATA_ID_SUFFIX.length());
-        validateEncodedAgentId(encodedAgentId);
-        AgentValidationUtils.validateVersion(version);
-    }
-    
-    private static void validateEncodedAgentId(String encodedAgentId) {
-        if (StringUtils.isBlank(encodedAgentId)
-            || encodedAgentId.length() > MAX_ENCODED_AGENT_ID_LENGTH) {
-            throw new IllegalArgumentException("Invalid encodedAgentId: " + encodedAgentId);
-        }
-        for (int i = 0; i < encodedAgentId.length(); i++) {
-            char current = encodedAgentId.charAt(i);
-            boolean asciiLetterOrDigit = current >= 'A' && current <= 'Z'
-                || current >= 'a' && current <= 'z'
-                || current >= '0' && current <= '9';
-            if (!asciiLetterOrDigit && current != '-') {
-                throw new IllegalArgumentException("Invalid encodedAgentId: " + encodedAgentId);
-            }
-        }
     }
     
     record KeyParts(String namespaceId, String group, String groupPrefix, String dataId) {

@@ -198,7 +198,26 @@ JSON objects. Report a storage error for any other type, including `null`.
 A missing path or an empty object `{}` means the resource has no metadata
 (`null`), even if its file name would otherwise imply Base64 encoding.
 
-Updating or overwriting a draft replaces the complete Skill package content.
+Per-file storage remains the default for numbered drafts and built-in initialization.
+A lifecycle extension may explicitly store a normalized version as one immutable
+ZIP on a binary provider. The descriptor records `format=archive` and a unique
+`archiveFile` named `bundle_<16 lowercase hex digits>.zip` for each write,
+including replacements and snapshots. The manifest, `files`, `resourceMetadata`,
+`frontMatter` and `contentMd5` still describe logical content. Descriptors without
+`format` retain per-file access. Legacy `storageVersion` overrides the logical
+version when locating physical objects.
+
+Search reads only the first ZIP entry, which must be `SKILL.md`, directly from
+storage. Full reads validate paths, uniqueness, file membership and expanded
+size, preserving empty files and Base64 markers. Ordinary reads may cache an
+immutable bundle and use the governance hook to retry a missing object with a
+refreshed descriptor. Review, publication and fork operations must read the
+selected revision directly without switching revisions. Copy and delete only
+the named archive object and reject missing or invalid archive names. Retire an
+old bundle only after its replacement descriptor commits. Upgrade all readers,
+writers and migration nodes before enabling archive writes.
+
+Updating or overwriting a per-file draft replaces the complete Skill package content.
 After the replacement files are written, files referenced by the previous
 storage descriptor but omitted from the replacement package must be deleted
 through the version's persisted provider before the replacement descriptor is

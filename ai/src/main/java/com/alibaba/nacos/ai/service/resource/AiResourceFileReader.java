@@ -19,6 +19,8 @@ package com.alibaba.nacos.ai.service.resource;
 import com.alibaba.nacos.ai.constant.AiResourceConstants;
 import com.alibaba.nacos.ai.model.AiResourceVersion;
 import com.alibaba.nacos.ai.storage.NacosConfigAiResourceStorage;
+import com.alibaba.nacos.ai.utils.AiResourceVersionStorageJsonUtil;
+import com.alibaba.nacos.ai.utils.SkillArchiveCodec;
 import com.alibaba.nacos.api.exception.NacosException;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.common.utils.StringUtils;
@@ -68,6 +70,26 @@ public class AiResourceFileReader {
             return null;
         }
         String provider = provider(storage.get("provider"));
+        if (AiResourceConstants.RESOURCE_TYPE_SKILL.equals(resourceType)) {
+            resourceVersion =
+                AiResourceVersionStorageJsonUtil.resolveStorageVersion(storage, resourceVersion);
+            if (AiResourceVersionStorageJsonUtil.isArchive(storage)) {
+                String file = AiResourceVersionStorageJsonUtil.requireArchiveFile(storage);
+                StorageKey archiveKey = buildStorageKey(provider, namespaceId, resourceType,
+                    resourceName, resourceVersion, file);
+                byte[] bytes = storageRouter.route(archiveKey).get(archiveKey);
+                if (bytes == null) {
+                    throw new NacosException(NacosException.NOT_FOUND,
+                        "Missing Skill archive: " + archiveKey.getKey());
+                }
+                if ("SKILL.md".equals(filePath)) {
+                    return SkillArchiveCodec.readMain(bytes);
+                }
+                return SkillArchiveCodec.decode(bytes,
+                    AiResourceVersionStorageJsonUtil.resolveLogicalFiles(version.getStorage()))
+                    .get(filePath);
+            }
+        }
         StorageKey key = buildStorageKey(provider, namespaceId, resourceType, resourceName,
             resourceVersion, filePath);
         return storageRouter.route(key).get(key);

@@ -165,6 +165,17 @@ built-in `ai-storage:nacos_config` provider is the default backend and a
 critical plugin required by server AI capabilities, so it cannot be disabled
 through plugin management while the server depends on it.
 
+A resource lifecycle may call `AiResourceStorageProviderRouter` before writing.
+The caller supplies its default provider and a context with namespace, resource
+type, name, target version, current provider and operation. The caller distinguishes
+resource creation, version creation, replacement and explicit migration.
+Spring-managed `AiResourceStorageProviderDecider` policies run in ascending
+`order()`. The first non-blank result wins. If all abstain, the caller's default
+applies. Select once per write and use that provider for all objects and the
+persisted descriptor. Propagate routing and write failures. Existing reads and
+deletes use the persisted descriptor without consulting policies. Plugin discovery
+and consistency contracts remain unchanged.
+
 The following property selects the provider for new writes across all AI
 resource domains:
 

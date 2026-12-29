@@ -252,7 +252,7 @@ class VersionedSkillDraftLifecycleHandlerTest {
         
         // Existing meta with non-blank base + null baseVersionRow + commitMsg
         when(resourceManager.findVersion(NS, SKILL_NAME, TYPE, "0.0.1")).thenReturn(null);
-        when(support.loadSkillFromStorage(NS, SKILL_NAME, "0.0.1", null)).thenReturn(skill);
+        when(support.loadSkillFromStorage(NS, SKILL_NAME, "0.0.1", null, false)).thenReturn(skill);
         SkillCreateDraftContext forkNullRow = new SkillCreateDraftContext(NS, SKILL_NAME, "0.0.1",
             "1.0.0", null, "forked", meta, buildVersionInfo(null, null));
         assertEquals("1.0.0", handler.createDraft(forkNullRow, support));
@@ -275,7 +275,7 @@ class VersionedSkillDraftLifecycleHandlerTest {
             .thenReturn("1.0.0");
         when(resourceManager.prepareSubmitVersion(NS, SKILL_NAME, TYPE, "1.0.0"))
             .thenReturn(draftRow);
-        when(support.loadSkillFromStorage(NS, SKILL_NAME, "1.0.0", "{}")).thenReturn(skill);
+        when(support.loadSkillFromStorage(NS, SKILL_NAME, "1.0.0", "{}", false)).thenReturn(skill);
         when(pipelineExecutor.isPipelineAvailable(PublishPipelineResourceType.SKILL))
             .thenReturn(true);
         
