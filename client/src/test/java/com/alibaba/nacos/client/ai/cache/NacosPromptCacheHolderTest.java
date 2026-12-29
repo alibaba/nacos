@@ -34,18 +34,26 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -63,7 +71,8 @@ class NacosPromptCacheHolderTest {
     @BeforeEach
     void setUp() {
         Properties properties = new Properties();
-        properties.put(AiConstants.AI_PROMPT_CACHE_UPDATE_INTERVAL, "100");
+        // Use a long interval so scheduled polling does not race with manual updater.run().
+        properties.put(AiConstants.AI_PROMPT_CACHE_UPDATE_INTERVAL, "60000");
         NotifyCenter.registerToPublisher(PromptChangedEvent.class, 16384);
         cacheHolder = new NacosPromptCacheHolder(aiClientProxy,
             NacosClientProperties.PROTOTYPE.derive(properties));
@@ -91,18 +100,21 @@ class NacosPromptCacheHolderTest {
     }
     
     @Test
-    void subscribePromptShouldCacheAndPublishEventWhenFound() throws Exception {
+    void subscribePromptShouldCacheButNotPublishEventWhenFound() throws Exception {
         Prompt prompt = new Prompt("p1", "1.0.0", "v1");
         prompt.setMd5("m1");
         when(aiClientProxy.queryPrompt("p1", "1.0.0", null, null)).thenReturn(prompt);
         MockPromptEventSubscriber subscriber = registerMockSubscriber();
         
-        cacheHolder.subscribePrompt("p1", "1.0.0", null);
+        Prompt result = cacheHolder.subscribePrompt("p1", "1.0.0", null);
         
+        assertNotNull(result);
         assertNotNull(getPromptCache().get("p1::version:1.0.0"));
-        assertTrue(subscriber.await(5000),
-            "Event should be received by subscriber within 5 seconds");
-        assertTrue(subscriber.invokedMark.get(), "Subscriber should have been invoked");
+        // Initial subscribe must NOT publish event; the caller (NacosAiService)
+        // is responsible for the first listener notification to avoid double-invocation.
+        assertFalse(subscriber.await(200),
+            "Initial subscribe should not publish event via NotifyCenter");
+        assertFalse(subscriber.invokedMark.get(), "Subscriber should not be invoked");
     }
     
     @Test
@@ -112,11 +124,8 @@ class NacosPromptCacheHolderTest {
         when(aiClientProxy.queryPrompt("p1", "1.0.0", null, null)).thenReturn(prompt);
         when(aiClientProxy.queryPrompt("p1", "1.0.0", null, "m1"))
             .thenThrow(new NacosException(NacosException.NOT_MODIFIED, "up to date"));
-        MockPromptEventSubscriber subscriber = registerMockSubscriber();
         cacheHolder.subscribePrompt("p1", "1.0.0", null);
-        assertTrue(subscriber.await(5000),
-            "Initial event should be received by subscriber within 5 seconds");
-        subscriber.reset();
+        MockPromptEventSubscriber subscriber = registerMockSubscriber();
         
         Runnable updater = getOnlyUpdater();
         updater.run();
@@ -124,6 +133,145 @@ class NacosPromptCacheHolderTest {
         assertEquals("v1", getPromptCache().get("p1::version:1.0.0").getTemplate());
         assertFalse(subscriber.await(200), "Not modified prompt should not publish event");
         assertFalse(subscriber.invokedMark.get(), "Subscriber should not be invoked");
+    }
+    
+    @Test
+    void secondSubscribeShouldPublishEventWhenContentChanged() throws Exception {
+        Prompt first = new Prompt("p1", "1.0.0", "v1");
+        first.setMd5("m1");
+        Prompt second = new Prompt("p1", "1.0.0", "v2");
+        second.setMd5("m2");
+        when(aiClientProxy.queryPrompt("p1", "1.0.0", null, null)).thenReturn(first, second);
+        cacheHolder.subscribePrompt("p1", "1.0.0", null);
+        MockPromptEventSubscriber subscriber = registerMockSubscriber();
+        
+        Prompt result = cacheHolder.subscribePrompt("p1", "1.0.0", null);
+        
+        assertEquals("v2", result.getTemplate());
+        assertEquals("v2", getPromptCache().get("p1::version:1.0.0").getTemplate());
+        assertTrue(subscriber.await(5000),
+            "Warm-cache re-subscribe that observes a change should notify existing listeners");
+        assertTrue(subscriber.invokedMark.get());
+    }
+    
+    /**
+     * Regression for concurrent first-subscribe race: both queries see an empty task map
+     * if firstSubscribe is checked before the remote call. A returns v1 and silently
+     * warms the cache; B then returns v2. Only the computeIfAbsent creator may warm
+     * silently — B must go through processPrompt so existing listeners get v2. Otherwise
+     * the next poll would send v2's MD5, a 304 would leave listeners stuck on v1.
+     */
+    @Test
+    void concurrentSubscribeShouldNotifyExistingListenersWhenSecondQueryDiffers()
+        throws Exception {
+        Prompt v1 = new Prompt("p1", "1.0.0", "v1");
+        v1.setMd5("m1");
+        Prompt v2 = new Prompt("p1", "1.0.0", "v2");
+        v2.setMd5("m2");
+        
+        CountDownLatch bothQueriesInFlight = new CountDownLatch(2);
+        CountDownLatch releaseFirstQuery = new CountDownLatch(1);
+        CountDownLatch releaseSecondQuery = new CountDownLatch(1);
+        AtomicInteger queryOrder = new AtomicInteger(0);
+        
+        when(aiClientProxy.queryPrompt(eq("p1"), eq("1.0.0"), isNull(), isNull()))
+            .thenAnswer(invocation -> {
+                int order = queryOrder.incrementAndGet();
+                bothQueriesInFlight.countDown();
+                if (order == 1) {
+                    assertTrue(releaseFirstQuery.await(5, TimeUnit.SECONDS),
+                        "first query should be released");
+                    return v1;
+                }
+                assertTrue(releaseSecondQuery.await(5, TimeUnit.SECONDS),
+                    "second query should be released");
+                return v2;
+            });
+        when(aiClientProxy.queryPrompt(eq("p1"), eq("1.0.0"), isNull(), eq("m2")))
+            .thenThrow(new NacosException(NacosException.NOT_MODIFIED, "up to date"));
+        
+        MockPromptEventSubscriber subscriber = registerMockSubscriber();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<Prompt> future1 =
+                pool.submit(() -> cacheHolder.subscribePrompt("p1", "1.0.0", null));
+            Future<Prompt> future2 =
+                pool.submit(() -> cacheHolder.subscribePrompt("p1", "1.0.0", null));
+            
+            assertTrue(bothQueriesInFlight.await(5, TimeUnit.SECONDS),
+                "both subscribe queries should be in flight");
+            
+            // Complete A first: creates the polling task and silently caches v1.
+            // Do not await a specific Future — submission order may not match query order.
+            releaseFirstQuery.countDown();
+            assertTrue(awaitCondition(() -> {
+                Prompt cached = getPromptCache().get("p1::version:1.0.0");
+                return getUpdateTaskMap().size() == 1 && cached != null
+                    && "v1".equals(cached.getTemplate());
+            }, 5000), "first completed subscribe should silently warm cache with v1");
+            assertFalse(subscriber.invokedMark.get(),
+                "Silent warm-up on task creation must not publish NotifyCenter event");
+            
+            // Complete B with v2: task already exists, so processPrompt must notify.
+            releaseSecondQuery.countDown();
+            Prompt result1 = future1.get(5, TimeUnit.SECONDS);
+            Prompt result2 = future2.get(5, TimeUnit.SECONDS);
+            Set<String> templates = new HashSet<>();
+            templates.add(result1.getTemplate());
+            templates.add(result2.getTemplate());
+            assertEquals(Set.of("v1", "v2"), templates);
+            assertTrue(subscriber.await(5000),
+                "Existing listeners must receive v2 from the second concurrent subscribe");
+            assertNotNull(subscriber.lastEvent);
+            assertNotNull(subscriber.lastEvent.getPrompt());
+            assertEquals("v2", subscriber.lastEvent.getPrompt().getTemplate());
+            assertEquals("v2", getPromptCache().get("p1::version:1.0.0").getTemplate());
+            
+            // Next poll returns 304 for v2's MD5 — cache and listeners must stay on v2.
+            subscriber.reset();
+            getOnlyUpdater().run();
+            assertEquals("v2", getPromptCache().get("p1::version:1.0.0").getTemplate());
+            assertFalse(subscriber.await(200),
+                "304 poll must not publish; listeners must already hold v2");
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+    
+    private boolean awaitCondition(Condition condition, long timeoutMs) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        while (System.nanoTime() < deadline) {
+            if (condition.evaluate()) {
+                return true;
+            }
+            TimeUnit.MILLISECONDS.sleep(10);
+        }
+        return condition.evaluate();
+    }
+    
+    @FunctionalInterface
+    private interface Condition {
+        
+        boolean evaluate() throws Exception;
+    }
+    
+    @Test
+    void updaterShouldPublishEventWhenContentChanged() throws Exception {
+        Prompt first = new Prompt("p1", "1.0.0", "v1");
+        first.setMd5("m1");
+        Prompt second = new Prompt("p1", "1.0.0", "v2");
+        second.setMd5("m2");
+        when(aiClientProxy.queryPrompt("p1", "1.0.0", null, null)).thenReturn(first);
+        when(aiClientProxy.queryPrompt("p1", "1.0.0", null, "m1")).thenReturn(second);
+        cacheHolder.subscribePrompt("p1", "1.0.0", null);
+        MockPromptEventSubscriber subscriber = registerMockSubscriber();
+        
+        Runnable updater = getOnlyUpdater();
+        updater.run();
+        
+        assertEquals("v2", getPromptCache().get("p1::version:1.0.0").getTemplate());
+        assertTrue(subscriber.await(5000), "Changed prompt should publish event");
+        assertTrue(subscriber.invokedMark.get());
     }
     
     @Test
@@ -213,9 +361,11 @@ class NacosPromptCacheHolderTest {
         
         private final AtomicBoolean invokedMark = new AtomicBoolean(false);
         private volatile CountDownLatch latch = new CountDownLatch(1);
+        private volatile PromptChangedEvent lastEvent;
         
         @Override
         public void onEvent(PromptChangedEvent event) {
+            lastEvent = event;
             invokedMark.set(true);
             latch.countDown();
         }
@@ -231,6 +381,7 @@ class NacosPromptCacheHolderTest {
         
         void reset() {
             invokedMark.set(false);
+            lastEvent = null;
             latch = new CountDownLatch(1);
         }
     }
