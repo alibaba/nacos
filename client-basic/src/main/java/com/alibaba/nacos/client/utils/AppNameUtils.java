@@ -62,7 +62,7 @@ public class AppNameUtils {
         
         return DEFAULT_APP_NAME;
     }
-
+    
     /**
      * Resolve the client application name, falling back to {@link #getAppName()}.
      *
@@ -73,7 +73,7 @@ public class AppNameUtils {
         String appName = properties.getProperty(Constants.SysEnv.PROJECT_NAME);
         return StringUtils.isNotBlank(appName) ? appName : getAppName();
     }
-
+    
     private static String getAppNameByProjectName() {
         return NacosClientProperties.PROTOTYPE.getProperty(Constants.SysEnv.PROJECT_NAME);
     }
