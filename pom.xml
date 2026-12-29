@@ -386,6 +386,8 @@
                         <exclude>**/ard-spec/**/ard.openapi.yaml</exclude>
                         <exclude>**/ard-spec/f073b1ea9b01a5f068d0b0986426f2ea49fa30b2/ard-entry.schema.json</exclude>
                         <exclude>**/ard-spec/f073b1ea9b01a5f068d0b0986426f2ea49fa30b2/ard.context.jsonld</exclude>
+                        <exclude>**/ard-spec/26273d71ca20f8147d769b11477f3b135199ea25/ard.context.jsonld</exclude>
+                        <exclude>**/ard-spec/26273d71ca20f8147d769b11477f3b135199ea25/ard-entry.schema.json</exclude>
                         <exclude>**/disk_cache_test/**</exclude>
                         <exclude>**/failover_test/**</exclude>
                         <exclude>lefthook.yml</exclude>

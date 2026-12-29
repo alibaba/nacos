@@ -16,17 +16,15 @@
 
 # ARD 1.0 适配测试设计
 
-**待评审，未执行。** 对应 [#16226][issue] 和 [3.3.2 适配提案][proposal]。
-下表描述实施后的预期结果。当前 [v0.91 测试设计](ARD_V091_TEST_DESIGN.md) 和
-[兼容审计](ARD_V091_COMPATIBILITY_REVIEW.md) 用于对照升级前行为。升级后只验收一套 1.0 查询语义。
-3.3.2 沿用每个逻辑资源仅收录 `latest` 的策略，暂缓 [#16226][issue] 中同时发现多个在线版本的验收项。
-本文不改变[已执行场景](AI_REGISTRY_ADAPTOR_API_TEST_SCENARIOS.md#ard)的覆盖评级。
+本文对应 [#16226][issue] 和 [3.3.2 适配与迁移][proposal]。第 5 节记录本次验证范围。
+[v0.91 测试设计](ARD_V091_TEST_DESIGN.md)和[兼容审计](ARD_V091_COMPATIBILITY_REVIEW.md)用于对照升级前行为。
+每个逻辑资源仅收录当前 `latest`，同时发现多个在线版本的验收项仍暂缓。
 
 ## 1. 契约与数据准备
 
-按 [ARD 1.0][ard] 的 [固定文件][schemas] 设计。实施时在 `ard-spec/<commit>/` 保留原始字节、
+按 [ARD 1.0][ard] 的[固定文件][schemas]验收。在 `ard-spec/<commit>/` 保留原始字节、
 来源、许可证和哈希，运行时仅使用 1.0 离线 context。v0.91 样本只用于离线对照，旧目录样本用于 namespace 目录。
-本阶段仅核对上游内容，尚未引入 1.0 文件。
+[离线校验器][validator] 按如下哈希核对样本，拒绝缺失、修改及未固定的引用。
 
 | `spec/schemas/` 中的文件 | SHA-256 |
 | --- | --- |
@@ -95,11 +93,11 @@ V02 的 1.0 请求示例，发送到发现基址追加的 `/search`。将 `agent
 | U09 | 受控相关性 Provider 在阈值下、相等、以上，调用中撤权及调用失败 | Search 与 Explore 对同一集合使用相同判定，相等保留。失败时核对两者降级策略，撤权项不可返回或计数。不能用单个 Search 页计算分桶。 |
 | U10 | List 请求包含过滤条件和续页游标，模拟两个可见标识及被排除的不可见、失效条目 | 复用共享检索，计数与取页的 namespace 和过滤条件相同，计数不带游标。每页一项时两页 `total=2`，空匹配 `total=0`，不使用当前页大小代替总数 |
 
-优先扩展 `ArdOpenApiContractTest`、`ArdQueryMapperTest`、`ArdContextResolverTest`、
-`ArdTrustIdentityValidatorTest`、`ArdSearchServiceImplTest`。共享检索现有测试用作回归基线。
-U03、U04 中不能经发布 API 表达的数据只用于组件层。U09 使用可控替身，单独记录可选 Jev
-仅作用于 Search 时的差异。默认关闭增强的结果不能证明 U09 通过。生产 Provider 和集群滚动
-升级另行记录环境、候选量、耗时和结论。
+U01–U04 使用 `ArdOpenApiContractTest`、`ArdEntryRendererTest`、`ArdIdentifierCodecTest`、`ArdRfc8785ValidatorTest` 和 `ArdTrustIdentityValidatorTest`。
+U05–U08 由 `ArdSearchServiceImplTest`、`ArdQueryMapperTest`、`ArdContextResolverTest` 与 `AiResourceSearchPathTest` 覆盖。
+U09–U10 由 `AiResourceSearchRelevanceTest`、`AiResourceSearchServiceTest` 与适配器服务测试覆盖。
+U09 另用 6 条候选、每个评分窗口 3 条，按 1、2、2、1 的页大小连续请求。验证续页重新评估
+锚点之后首个未消费项所在的完整窗口，两个窗口的候选分组分别与 Explore 一致，结果无重漏。
 
 ## 4. 独立服务 HTTP 矩阵
 
@@ -120,13 +118,29 @@ V01–V07 同样必须经实际 HTTP 验收。以下用例补足跨端点和异�
 | H09 | 有无 Registry 发布域及信任配置、authority 冲突、带代理前缀的公开地址 | 合法 contributor 仅见于 Registry。错误配置使含 Registry 的文档返回 500 / `INTERNAL_ERROR`，普通查询和下载仍可用。代理前缀保留一次，不追加主服务 context。 |
 | H10 | 同一批 Skill、Prompt、MCP 各发布一个当前版本，Agent 当前版本有两种表示 | 按类型逐一验证精确版本命中、未收录版本无匹配、List 总数和下载内容。同一 Agent 只计一次。对照旧 namespace 目录跨页枚举，确认其保留 `specVersion="1.0"`、最新版本清单和原资源 ID。 |
 
-## 5. 记录验收结果
+## 5. 2026-12-28 验证记录
 
-实施后分别记录离线样本 revision、组件和 HTTP 用例 ID 及实测结果。HTTP 证据包含服务端提交、
-鉴权及匿名策略、增强开关、当前版本及索引收敛状态和受控失败。未运行的环境单独列出，避免将设计或编译计作通过。
-更新[场景索引](AI_REGISTRY_ADAPTOR_API_TEST_SCENARIOS.md)和[覆盖登记](API_TEST_COVERAGE.md)
-时按已有 API 面统计，ARD 独立于主服务 API 总数。真实双节点切换、回滚和外部增强
-不能从默认 standalone 结果推导。
+基于 Nacos `5e1724d7d` 的实现提交 `84a9aac4e9c9`，JDK 17，macOS，standalone，独立 Derby 数据目录。
+服务包 SHA-256 为 `88c81f52c78abf832667bf82c162a2e95a34b5e65c072fa11a42bf713aca7ecc`。
+
+| 范围 | 环境与实际结果 |
+| --- | --- |
+| 离线契约 | ARD `26273d71ca20f8147d769b11477f3b135199ea25`，第 1 节的三份样本和运行时 context 哈希一致。隔离 revision、缺文件、错误哈希和未固定引用测试通过。 |
+| U01–U10 | `ai`、`ai-registry-adaptor` 与依赖模块共运行 11,692 项，失败与错误均为 0。macOS 跳过一个平台限定用例，两个 seed ZIP 样本缺失触发跳过。打包时另跑 336 项适配器测试和 49 项检索测试，通过 385 项。Jev 使用受控替身，覆盖 6 条候选分两个窗口、整次降级和撤权复查。 |
+| V01–V07 | [独立服务 IT][it] 通过管理 API 核对两版在线和 latest 指向。下线 2.0.0 后等待 1.0.0 的 A2A 表示可检索，验证标识稳定及旧 URL 返回 404。私有化后给独立只读账号授权，再撤权，验证查询、分桶、总数、目录和制品。 |
+| H01–H10 | 开启主服务与适配器鉴权，关闭在线增强。主端口 28848，适配器端口 29080。允许匿名访问时完整 21 项通过，包含 105 项资源的跨页遍历、JSONPath、旧输入转换和精确制品下载。关闭匿名访问后 6 项通过，含跨 namespace 同名资源。另用独立实例分别验证 `did:key:` 声明与 authority 冲突，后者仅在包含 Registry 的文档返回 500。两条 well-known 路径均保留一次 `/proxy`。 |
+
+远端 context 的超时和字节预算由受控加载器测试覆盖。代理检查校验公开 URL，未部署真实反向代理。
+
+### 增强分页复测
+
+使用独立的本机 Nacos 和 3 个仅有 1.0.0 版本的 A2A Agent，固定查询与过滤条件。
+受控 HTTP 评分服务在第三个候选与首个候选同批时为其返回 0.9，否则返回 0.1，阈值为 0.5。
+修复前接入受控服务时，全量 Search 和 Explore 为 3 项，按 1→2、2→1、1→1→1、1→50 翻页均只得到 2 项。
+修复后，受控服务和真实 Jev 各跑一轮，四种分页均按顺序返回全部 3 项，每页均为 `applied`。
+真实 Jev 在旧包上也有未复现漏项的轮次。回归测试固定候选分组，不假设真实服务跨请求的评分恒定。
+
+未执行双节点滚动升级或回滚。多版本同时发现及历史 MCP 消费不在本次验证范围。
 
 [proposal]: ../../specs/zh-cn/ai/ard-v1-adaptation-spec.md
 [validator]: ../../ai-registry-adaptor/src/test/java/com/alibaba/nacos/airegistry/contract/ArdContractSchemas.java

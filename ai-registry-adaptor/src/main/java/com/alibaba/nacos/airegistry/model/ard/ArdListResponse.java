@@ -29,6 +29,8 @@ import java.util.List;
 @JsonInclude(JsonInclude.Include.NON_NULL)
 public class ArdListResponse {
     
+    private Integer total;
+    
     private List<ArdCatalogEntry> items = new ArrayList<>();
     
     private String pageToken;
@@ -47,5 +49,13 @@ public class ArdListResponse {
     
     public void setPageToken(String pageToken) {
         this.pageToken = pageToken;
+    }
+    
+    public Integer getTotal() {
+        return total;
+    }
+    
+    public void setTotal(Integer total) {
+        this.total = total;
     }
 }

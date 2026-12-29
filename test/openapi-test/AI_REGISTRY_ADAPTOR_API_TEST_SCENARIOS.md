@@ -26,30 +26,22 @@ The contract source is the ARD revision pinned by the Nacos AI Registry
 Adaptor specification. Coverage targets response compatibility, protocol error
 handling, and routing across the adaptor and main-server web contexts.
 
-The [ARD v0.91 test design](ARD_V091_TEST_DESIGN.md) catalogs the current
-per-feature UT/IT, fixtures, assertions and regression groups, including
-[token recovery](ARD_V091_TEST_DESIGN.md#recovery-case). The [compatibility review](ARD_V091_COMPATIBILITY_REVIEW.md)
-owns BC01..20 code evidence and before/after migration analysis.
-The test design distinguishes implemented coverage from pending acceptance.
-The [ARD table](#ard) describes current coverage. Design-only cases do not increase it.
+The [ARD 1.0 test design](ARD_V1_TEST_DESIGN.md) maps protocol cases to
+component and HTTP evidence. The [v0.91 test design](ARD_V091_TEST_DESIGN.md)
+and [compatibility review](ARD_V091_COMPATIBILITY_REVIEW.md) record the earlier
+experimental behavior.
 
-Live requests to the independent adaptor port use a dedicated external-request
-helper. The helper rejects Nacos `Authorization` headers before sending a
-request, and `AuthScopeGuardITCase` verifies both that boundary and anonymous
-well-known catalog access in the auth-enabled migration profile. The live ARD
-fixture grants its anonymous identity exact read visibility to each private AI
-resource, so the external protocol is tested without forwarding an
-administrator or Client credential.
+Standalone tests authenticate explicitly for private fixtures. Anonymous
+requests use the external helper, which rejects Nacos authorization headers.
+Tests check the origin before following advertised links with a test identity.
 
-## Proposed ARD 1.0 scenarios
+## ARD 1.0 scenarios
 
-The [adaptation proposal](../../specs/en/ai/ard-v1-adaptation-spec.md) and
-[test design](ARD_V1_TEST_DESIGN.md) describe planned checks in
-`ArdAdaptorOpenApiITCase` for [#16226](https://github.com/alibaba/nacos/issues/16226).
-For 3.3.2, the registry publishes only the version referenced by `latest`.
-These pending checks apply to existing rows and do not add API surfaces.
+The [adaptation guide](../../specs/en/ai/ard-v1-adaptation-spec.md) and
+[test design](ARD_V1_TEST_DESIGN.md) cover [#16226](https://github.com/alibaba/nacos/issues/16226).
+Only the version referenced by `latest` is published. These checks extend the existing rows.
 
-| Existing operations | Planned cases | Expected evidence |
+| Existing operations | Cases | Expected evidence |
 | --- | --- | --- |
 | Both well-known URLs and legacy namespace catalog | H01, H03, H09, H10 | Verify equivalent 1.0 discovery documents, media types, proxy base URL, trust, authentication and the unchanged namespace catalog. |
 | Search, Explore and List | V01–V07, H02–H07, H10 | Check standard and converted 1.0 queries, JSONPath, exact filters on the current version, totals, facets, visibility and cursor recovery. A filter matching only an older version yields no match. |
@@ -69,9 +61,9 @@ These pending checks apply to existing rows and do not add API surfaces.
 | --- | --- | --- | --- |
 | `ArdSearchServiceImplTest`, `ArdSearchControllerTest`, `ArdOpenApiContractTest`, `ArdAdaptorOpenApiITCase` | `GET /v3/ai/ard`, `GET /v3/ai/ard/agents`, `POST /v3/ai/ard/search`, `POST /v3/ai/ard/explore` | Partial | Public-resource HTTP cases verify query results, legacy binding and pagination; context and facet scenarios are detailed below. The restored cross-type case and private MCP account matrix cover authorized recall, revocation, anonymous exclusion and filtering before pagination/facets. External enhanced-search deployments remain separate. |
 | `ArdExceptionHandlerTest`, `AuthFilterTest`, `ArdWebAuthenticationTest`, `ArdOpenApiContractTest` | Errors from ARD controller and authentication operations | Covered | Verifies in the independent adaptor web context that rejected credentials return HTTP 401 with the exact `{errorCode, message}` body, while a valid identity reaches canonical visibility checks without the Nacos `Result<T>` envelope. |
-| `ArdSearchServiceImplTest`, `ArdAdaptorOpenApiITCase` | `GET /v3/ai/ard/ai-catalog.json`, `GET /.well-known/ai-catalog.json` | Partial | Live public catalogs cover 105 resources, namespace isolation, legacy schema and unchanged projection after reading the new manifest. The restored cross-type case covers explicitly granted private resources; exhaustive Catalog account combinations remain separate. |
-| `ArdWellKnownControllerTest`, `ArdWebAuthenticationTest`, `ArdAdaptorOpenApiITCase`, `ConditionalAnonymousAuthorizationITCase` | `GET /.well-known/ard.json` | Covered | New manifest schema, registry-only publication, context, absolute base URL followed to nonempty public Agent Search and exact Version/digest Artifact, explicit invalid/blank credentials, valid identity and anonymous policy; the method-level authorization inventory includes the new operation. Legacy routes retain their contracts. No namespace-level new route is introduced. |
-| `ArdArtifactServiceTest`, `ArdSearchControllerTest`, `ArdWebContextIsolationTest`, `ArdAdaptorOpenApiITCase` | `GET /v3/ai/ard/artifacts` | Partial | Public-resource HTTP and component tests cover exact Version/digest artifacts, representation selection, web-context isolation and offline errors. The restored cross-type case verifies granted Agent/Skill artifacts. MCP cases follow Search URLs with ordinary/UUID-shaped names, optional-name validation, exact-version payload and caller visibility; MCP offline/disabled consumption remains pending. |
+| `ArdSearchServiceImplTest`, `ArdAdaptorOpenApiITCase` | `GET /v3/ai/ard/ai-catalog.json` | Partial | Legacy namespace format, stable IDs, visibility, isolation and enumeration across 105 resources. Exhaustive identity combinations remain separate. |
+| `ArdWellKnownControllerTest`, `ArdWebAuthenticationTest`, `ArdAdaptorOpenApiITCase` | `GET /.well-known/ard.json`, `GET /.well-known/ai-catalog.json` | Covered | Equivalent Registry-only catalogs, media negotiation, Vary, pinned schema and authenticated discovery through Search to exact Agent artifacts at both paths. |
+| `ArdArtifactServiceTest`, `ArdSearchControllerTest`, `ArdWebContextIsolationTest`, `ArdAdaptorOpenApiITCase` | `GET /v3/ai/ard/artifacts` | Partial | Exact Agent versions, representation selection, digest and offline errors, Skill archive, Prompt template and canonical MCP identity. Historical MCP lifecycle remains separate. |
 
 ### Agent 地址模型统一：实施与验收（2026-09-15）
 
@@ -105,7 +97,8 @@ component cases because public resource projectors derive additional examples.
 | Enabled empty result bypass | Same IT with server enhancement enabled and `-Dnacos.test.ard.relevance.empty-status=bypassed` |
 | Jev protocol, invalid scores/IDs, 429, no retry | `JevRelevanceProviderTest`, deterministic local HTTP stub |
 | Concurrent batches, timeout/cancel, node saturation, all-or-nothing fallback | `AiResourceRelevanceFilterTest` |
-| Threshold, stable order/score, empty continuation, fallback boundary, currentness, cursor binding | `AiResourceSearchRelevanceTest` |
+| Threshold, stable order and score, empty continuation, versioned cursor, multi-window Explore fallback and permission changes | `AiResourceSearchRelevanceTest` |
+| A page size change within a scoring window keeps Search aligned with Explore, including the next window | `AiResourceSearchRelevanceTest.continuationUsesTheSameScoringWindowsAsExplore` |
 | Header propagation and no JSON field leakage | `ArdSearchControllerTest` |
 
 The paid-provider success path is not a prerequisite for standalone IT. Deterministic provider
@@ -129,7 +122,7 @@ Query namespace isolation and query/body matching are covered by `ArdAdaptorOpen
 Pagination coverage extends `ArdAdaptorOpenApiITCase.testLegacyCatalogEnumeratesMoreThanOneHundredPublicResources`
 with 105-resource Search/List page-size boundaries, complete non-overlapping traversal with changed
 page sizes, stable List ordering/date filters, raw input coercion, and invalid List token recovery.
-Search cap increases from 50 to 100; List and existing artifact/identifier contracts are unchanged.
+List totals include all eligible matches before pagination. Old, cross-operation and cross-query tokens require a restart.
 `ArdAdaptorOpenApiITCase.testListRejectsInvalidPageSize` verifies that fractional, boolean,
 nonnumeric and out-of-range GET page sizes return 400 / INVALID_ARGUMENT with exactly
 errorCode/message fields. Invalid credentials retain 401 precedence.
@@ -147,23 +140,21 @@ standalone deployment. It does not change server configuration inside the test.
 
 | Deployment / scenario | Expected HTTP contract |
 | --- | --- |
-| No identity / no explicit Registry publisher | No trustManifest; preserve legacy identifiers without claiming FQDN authority conformance |
-| Matching HTTPS, SPIFFE or did:web Registry authority | Registry entry has its own publisher/trust; ordinary resources have no inherited trust; nonempty Search/List/type Explore and Artifact work |
-| Unknown framework and custom identityType | Registry declaration remains unverified; new manifest keeps the hint, legacy projections keep only their original enum |
+| No identity / no explicit Registry publisher | Omit the array. Discovery uses a local Registry URN and preserves resource IDs. |
+| Matching HTTPS, SPIFFE or did:web authority | Only the Registry declares the contributor. Resource queries and artifacts remain available. |
+| Unknown absolute scheme and custom identityType | Preserve the unverified contributor. Only the legacy namespace catalog may expose a supported identity type. |
 | Invalid Registry FQDN, missing explicit publisher with trust, recognized mismatch or malformed identity | Only manifest and both catalogs containing the Registry return ARD 500 / INTERNAL_ERROR; resource queries and Artifact still work |
-| Resource publisher/publisherId/trust paths | Search/Explore filter, Explore facet and List filter return 400 / INVALID_ARGUMENT, including aliases, full IRI, legacy filters and empty/type short-circuits |
+| Resource publisher and trust paths | `publisher` and `$.publisher.identifier` yield no matches or buckets. Invalid paths and unsupported legacy conversions return 400. |
 | Invalid credentials / malformed request with bad Registry configuration | Authentication 401 and normal request validation 400 retain precedence |
 | Proxy Host, base URL or Registry publisher rotation | Resource IDs stay unchanged; only an explicit Registry publisher change changes its entry ID; the legacy resource prefix is held fixed |
 
 `testConfiguredTrustDeclaration` prepares a real resource through the native API and
 checks nonempty resource queries even when Registry documents are rejected.
-`testResourceIdentityDimensionsAreUnsupported` checks canonical fields, aliases/full
-IRIs, legacy input and invalid credentials. The production query parser remains
-open; these dimensions lack resource-level backing data.
+`testPublisherAndInvalidJsonPaths` checks missing identity values, internal fields,
+path errors, legacy conversion and credential precedence.
 
-Test settings `nacos.test.ard.trust.publisher` (expected Registry publisher, default
-`nacos`), `nacos.test.ard.trust.identity` and `nacos.test.ard.trust.identity-type`
-(default empty) describe the expected Registry declaration. Server configuration uses
+Test settings `nacos.test.ard.trust.publisher`, `nacos.test.ard.trust.identity`
+and `nacos.test.ard.trust.identity-type` default to empty. Server configuration uses
 `nacos.ai.ard.registry.publisher`; `nacos.test.ard.legacy-prefix` (default `nacos`)
 asserts unchanged ordinary resource IDs. `nacos.test.ard.trust.expect-rejection=true`
 expects rejection only from Registry-bearing documents. Default CI exercises absent

@@ -47,7 +47,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.PriorityQueue;
+import java.util.function.Function;
 import java.util.Set;
 
 /**
@@ -178,7 +180,7 @@ public class AiResourceSearchService {
             }
             candidates.add(new RankedEntry(document, finalScore));
         }
-        candidates.sort(relevanceComparator());
+        candidates.sort(relevanceComparator(query));
         normalizeScores(candidates);
         return candidates;
     }
@@ -194,6 +196,7 @@ public class AiResourceSearchService {
         observeReadiness(query);
         Comparator<RankedEntry> comparator = listComparator(query);
         RankedEntry cursor = listCursor(query);
+        int totalMatched = 0;
         PriorityQueue<RankedEntry> selected =
             new PriorityQueue<>(query.getLimit() + 2, comparator.reversed());
         long afterId = 0L;
@@ -205,6 +208,7 @@ public class AiResourceSearchService {
             }
             for (AiResourceSearchDocument document : batch) {
                 if (matches(query, document) && validateCurrentResource(document)) {
+                    totalMatched++;
                     RankedEntry candidate = new RankedEntry(document, 0D);
                     if (cursor == null || comparator.compare(candidate, cursor) > 0) {
                         selected.offer(candidate);
@@ -221,7 +225,7 @@ public class AiResourceSearchService {
         }
         List<RankedEntry> candidates = new ArrayList<>(selected);
         candidates.sort(listComparator(query));
-        return boundedPage(candidates, query);
+        return boundedPage(candidates, query, totalMatched);
     }
     
     /**
@@ -315,14 +319,20 @@ public class AiResourceSearchService {
         if (StringUtils.isBlank(query.getText())) {
             return aggregateList(query, requests);
         }
+        long started = System.nanoTime();
         List<RankedEntry> candidates = searchCandidates(query);
+        String status = "disabled";
+        if (query.isRelevanceRequested() && isRelevanceFilteringEnabled()) {
+            status = filterAllWindows(candidates, query, started);
+        }
         Map<String, Aggregation> aggregations = new LinkedHashMap<>();
         if (requests != null) {
             for (AggregationRequest request : requests) {
-                aggregations.put(request.getName(), aggregateCandidates(candidates, request));
+                aggregations.put(request.getName(),
+                    aggregateCandidates(query, candidates, request));
             }
         }
-        return new AggregationResult(candidates.size(), aggregations);
+        return new AggregationResult(candidates.size(), aggregations, status);
     }
     
     private void observeReadiness(Query query) {
@@ -352,7 +362,7 @@ public class AiResourceSearchService {
                 total++;
                 if (requests != null) {
                     for (AggregationRequest request : requests) {
-                        recordAggregationValues(counts.get(request.getName()), document,
+                        recordAggregationValues(query, counts.get(request.getName()), document,
                             request.getField());
                     }
                 }
@@ -372,18 +382,18 @@ public class AiResourceSearchService {
         return new AggregationResult(total, aggregations);
     }
     
-    private Aggregation aggregateCandidates(List<RankedEntry> candidates,
+    private Aggregation aggregateCandidates(Query query, List<RankedEntry> candidates,
         AggregationRequest request) {
         Map<String, Integer> counts = new LinkedHashMap<>();
         for (RankedEntry candidate : candidates) {
-            recordAggregationValues(counts, candidate.getDocument(), request.getField());
+            recordAggregationValues(query, counts, candidate.getDocument(), request.getField());
         }
         return buildAggregation(counts, request);
     }
     
-    private void recordAggregationValues(Map<String, Integer> counts,
+    private void recordAggregationValues(Query query, Map<String, Integer> counts,
         AiResourceSearchDocument document, String field) {
-        Set<String> values = new LinkedHashSet<>(fieldValues(document, field));
+        Set<String> values = new LinkedHashSet<>(fieldValues(query, document, field));
         for (String value : values) {
             counts.put(value, counts.getOrDefault(value, 0) + 1);
         }
@@ -605,21 +615,25 @@ public class AiResourceSearchService {
             return false;
         }
         for (Map.Entry<String, List<String>> filter : query.getFilters().entrySet()) {
-            if (!matchesAny(filter.getValue(), fieldValues(entry, filter.getKey()),
+            if (!matchesAny(filter.getValue(), fieldValues(query, entry, filter.getKey()),
                 "displayName".equals(filter.getKey()))) {
                 return false;
             }
         }
         for (Predicate predicate : query.getPredicates()) {
             if (predicate != null && predicate.appliesTo(entry.getResourceType())
-                && !matchesPredicate(predicate, fieldValues(entry, predicate.getField()))) {
+                && !matchesPredicate(predicate, fieldValues(query, entry, predicate.getField()))) {
                 return false;
             }
         }
         return true;
     }
     
-    private List<String> fieldValues(AiResourceSearchDocument entry, String field) {
+    private List<String> fieldValues(Query query, AiResourceSearchDocument entry, String field) {
+        Function<AiResourceSearchResult, List<String>> derived = query.fields.get(field);
+        if (derived != null) {
+            return derived.apply(toResult(new RankedEntry(entry, 0D)));
+        }
         if (field == null) {
             return Collections.emptyList();
         }
@@ -712,12 +726,11 @@ public class AiResourceSearchService {
         return typeHandlerRegistry.isCurrent(entry);
     }
     
-    private Comparator<RankedEntry> relevanceComparator() {
+    private Comparator<RankedEntry> relevanceComparator(Query query) {
         return Comparator.comparingDouble(RankedEntry::getRankScore).reversed()
             .thenComparing(result -> result.getDocument().getGmtModified(),
                 Comparator.nullsLast(Comparator.reverseOrder()))
-            .thenComparing(result -> result.getDocument().getId(),
-                Comparator.nullsLast(Long::compareTo));
+            .thenComparing(tieBreaker(query));
     }
     
     private Comparator<RankedEntry> listComparator(Query query) {
@@ -725,6 +738,8 @@ public class AiResourceSearchService {
         if (Sort.DISPLAY_NAME == query.getSort()) {
             comparator = Comparator.comparing(result -> result.getDocument().getDisplayName(),
                 Comparator.nullsLast(String.CASE_INSENSITIVE_ORDER));
+        } else if (Sort.RESOURCE_KEY == query.getSort() && query.resourceKey != null) {
+            comparator = tieBreaker(query);
         } else if (Sort.RESOURCE_KEY == query.getSort()) {
             comparator = Comparator
                 .comparing((RankedEntry result) -> result.getDocument().getResourceType(),
@@ -738,8 +753,22 @@ public class AiResourceSearchService {
         if (query.isDescending()) {
             comparator = comparator.reversed();
         }
-        return comparator.thenComparing(result -> result.getDocument().getId(),
+        return comparator.thenComparing(tieBreaker(query));
+    }
+    
+    private Comparator<RankedEntry> tieBreaker(Query query) {
+        Comparator<RankedEntry> byId = Comparator.comparing(result -> result.getDocument().getId(),
             Comparator.nullsLast(Long::compareTo));
+        if (query.resourceKey == null) {
+            return byId;
+        }
+        return Comparator.comparing((RankedEntry item) -> {
+            AiResourceSearchDocument doc = item.getDocument();
+            return query.resourceKey.format(doc.getNamespaceId(), doc.getResourceType(),
+                doc.getResourceName());
+        }).thenComparing(item -> item.getDocument().getResourceVersion(),
+            Comparator.nullsLast(String::compareTo))
+            .thenComparing(byId);
     }
     
     private void normalizeScores(List<RankedEntry> candidates) {
@@ -757,6 +786,62 @@ public class AiResourceSearchService {
             return 0;
         }
         return (int) Math.min(100L, Math.round(score * 100D / maxScore));
+    }
+    
+    private String filterAllWindows(List<RankedEntry> candidates, Query query, long started)
+        throws NacosException {
+        String status = "applied";
+        Set<Integer> removed = new LinkedHashSet<>();
+        for (int from = 0; from < candidates.size();) {
+            int end = from + Math.min(relevanceFilter.maxCandidates(), candidates.size() - from);
+            AiResourceRelevanceFilter.Evaluation window =
+                evaluateWindow(candidates, query, from, end, started);
+            if ("bypassed".equals(window.getStatus())) {
+                // A failed window invalidates all scores for this aggregation.
+                removed.clear();
+                status = "bypassed";
+                break;
+            }
+            if ("partial".equals(window.getStatus())) {
+                status = "partial";
+            }
+            for (int i = from; i < end; i++) {
+                if (!relevanceFilter.keep(window.getScores().get("candidate_" + i))) {
+                    removed.add(i);
+                }
+            }
+            from = end;
+        }
+        // Access or latest may have changed while evaluating a later window.
+        int retained = 0;
+        for (int i = 0; i < candidates.size(); i++) {
+            RankedEntry candidate = candidates.get(i);
+            if (!removed.contains(i) && matches(query, candidate.getDocument())
+                && validateCurrentResource(candidate.getDocument())) {
+                candidates.set(retained++, candidate);
+            }
+        }
+        candidates.subList(retained, candidates.size()).clear();
+        return status;
+    }
+    
+    private AiResourceRelevanceFilter.Evaluation evaluateWindow(List<RankedEntry> candidates,
+        Query query, int from, int end, long started) {
+        List<Map<String, String>> payloads = new ArrayList<>();
+        for (int i = from; i < end; i++) {
+            AiResourceSearchDocument document = candidates.get(i).getDocument();
+            Map<String, String> payload = new LinkedHashMap<>();
+            payload.put("id", "candidate_" + i);
+            payload.put("name", document.getResourceName());
+            payload.put("type", document.getResourceType());
+            payload.put("description", StringUtils.defaultIfBlank(document.getDescription(), ""));
+            payload.put("capabilities", StringUtils.defaultIfBlank(document.getCapabilities(), ""));
+            payloads.add(payload);
+        }
+        return StringUtils.isBlank(query.getText()) || payloads.isEmpty()
+            ? new AiResourceRelevanceFilter.Evaluation(Collections.emptyMap(), "bypassed")
+            : relevanceFilter.evaluate(query.getNamespaceId(), query.getText(), payloads,
+                started);
     }
     
     private Page relevancePage(List<RankedEntry> candidates, Query query) throws NacosException {
@@ -781,25 +866,15 @@ public class AiResourceSearchService {
             if (!fingerprint.equals(cursor.get("relevanceV1"))) {
                 throw invalidCursor();
             }
-            from = cursorIndex(candidates, encodeCursor(cursorDocumentId(cursor)));
+            from = cursorIndex(candidates, cursor, query);
         }
-        int end = from + Math.min(relevanceFilter.maxCandidates(), candidates.size() - from);
-        List<Map<String, String>> payloads = new ArrayList<>();
-        for (int i = from; i < end; i++) {
-            AiResourceSearchDocument document = candidates.get(i).getDocument();
-            Map<String, String> payload = new LinkedHashMap<>();
-            payload.put("id", "candidate_" + i);
-            payload.put("name", document.getResourceName());
-            payload.put("type", document.getResourceType());
-            payload.put("description", StringUtils.defaultIfBlank(document.getDescription(), ""));
-            payload.put("capabilities", StringUtils.defaultIfBlank(document.getCapabilities(), ""));
-            payloads.add(payload);
-        }
+        // Match Explore's scoring windows even when a page ends inside a batch.
+        // The cursor controls consumption only. Changing the batch can change Jev scores.
+        int windowSize = relevanceFilter.maxCandidates();
+        int windowStart = from == candidates.size() ? from : from - from % windowSize;
+        int end = windowStart + Math.min(windowSize, candidates.size() - windowStart);
         AiResourceRelevanceFilter.Evaluation evaluation =
-            StringUtils.isBlank(query.getText()) || payloads.isEmpty()
-                ? new AiResourceRelevanceFilter.Evaluation(Collections.emptyMap(), "bypassed")
-                : relevanceFilter.evaluate(query.getNamespaceId(), query.getText(), payloads,
-                    started);
+            evaluateWindow(candidates, query, windowStart, end, started);
         boolean bypassed = "bypassed".equals(evaluation.getStatus());
         // Fallback only consumes the base page, not the entire assessment window.
         if (bypassed) {
@@ -821,11 +896,7 @@ public class AiResourceSearchService {
         }
         String next = null;
         if (consumed > from && consumed < candidates.size()) {
-            Map<String, Object> cursor = new LinkedHashMap<>();
-            cursor.put(CURSOR_DOCUMENT_ID, candidates.get(consumed - 1).getDocument().getId());
-            cursor.put("relevanceV1", fingerprint);
-            next = Base64.getUrlEncoder().withoutPadding().encodeToString(
-                JacksonUtils.toJson(cursor).getBytes(StandardCharsets.UTF_8));
+            next = encodeCursor(candidates.get(consumed - 1).getDocument(), query, fingerprint);
         }
         return new Page(items, next, evaluation.getStatus());
     }
@@ -854,40 +925,43 @@ public class AiResourceSearchService {
     }
     
     private Page page(List<RankedEntry> candidates, Query query) throws NacosException {
-        int fromIndex = cursorIndex(candidates, query.getCursor());
+        int fromIndex = StringUtils.isBlank(query.getCursor()) ? 0
+            : cursorIndex(candidates, decodeCursor(query.getCursor()), query);
         int toIndex = Math.min(fromIndex + query.getLimit(), candidates.size());
         List<AiResourceSearchResult> items = new ArrayList<>();
         for (RankedEntry candidate : candidates.subList(fromIndex, toIndex)) {
             items.add(toResult(candidate));
         }
         String nextCursor = toIndex < candidates.size()
-            ? encodeCursor(candidates.get(toIndex - 1).getDocument().getId()) : null;
+            ? encodeCursor(candidates.get(toIndex - 1).getDocument(), query, null) : null;
         return new Page(items, nextCursor);
     }
     
-    private Page boundedPage(List<RankedEntry> candidates, Query query) {
+    private Page boundedPage(List<RankedEntry> candidates, Query query, int totalMatched) {
         int toIndex = Math.min(query.getLimit(), candidates.size());
         List<AiResourceSearchResult> items = new ArrayList<>();
         for (RankedEntry candidate : candidates.subList(0, toIndex)) {
             items.add(toResult(candidate));
         }
         String nextCursor = toIndex < candidates.size()
-            ? encodeCursor(candidates.get(toIndex - 1).getDocument().getId()) : null;
-        return new Page(items, nextCursor);
+            ? encodeCursor(candidates.get(toIndex - 1).getDocument(), query, null) : null;
+        return new Page(items, nextCursor, "disabled", totalMatched);
     }
     
     private RankedEntry listCursor(Query query) throws NacosException {
         if (StringUtils.isBlank(query.getCursor())) {
             return null;
         }
-        Long documentId = decodeCursor(query.getCursor());
+        Map<String, Object> cursor = decodeCursor(query.getCursor());
+        Long documentId = cursorDocumentId(cursor);
         List<AiResourceSearchDocument> documents =
             repository.findEntriesByIds(Collections.singletonList(documentId));
         if (documents == null || documents.size() != 1) {
             throw invalidCursor();
         }
         AiResourceSearchDocument document = documents.get(0);
-        if (!query.getNamespaceId().equals(document.getNamespaceId())
+        if (!sameAnchor(cursor, document, query)
+            || !query.getNamespaceId().equals(document.getNamespaceId())
             || !query.getResourceTypes().isEmpty()
                 && !query.getResourceTypes().contains(document.getResourceType())
             || !matches(query, document) || !validateCurrentResource(document)) {
@@ -941,33 +1015,49 @@ public class AiResourceSearchService {
         return result;
     }
     
-    private int cursorIndex(List<RankedEntry> candidates, String cursor)
+    private int cursorIndex(List<RankedEntry> candidates, Map<String, Object> cursor, Query query)
         throws NacosException {
-        if (StringUtils.isBlank(cursor)) {
-            return 0;
-        }
-        Long documentId = decodeCursor(cursor);
+        Long documentId = cursorDocumentId(cursor);
         for (int i = 0; i < candidates.size(); i++) {
-            if (documentId.equals(candidates.get(i).getDocument().getId())) {
+            AiResourceSearchDocument doc = candidates.get(i).getDocument();
+            if (documentId.equals(doc.getId()) && sameAnchor(cursor, doc, query)) {
                 return i + 1;
             }
         }
         throw invalidCursor();
     }
     
-    private String encodeCursor(Long documentId) {
+    private boolean sameAnchor(Map<String, Object> cursor, AiResourceSearchDocument doc,
+        Query query) {
+        return query.resourceKey == null
+            || (Objects.equals(doc.getNamespaceId(), cursor.get("namespaceId"))
+                && Objects.equals(doc.getResourceType(), cursor.get("resourceType"))
+                && Objects.equals(doc.getResourceName(), cursor.get("resourceName"))
+                && Objects.equals(doc.getResourceVersion(), cursor.get("resourceVersion")));
+    }
+    
+    private String encodeCursor(AiResourceSearchDocument doc, Query query, String fingerprint) {
         Map<String, Object> cursor = new LinkedHashMap<>();
-        cursor.put(CURSOR_DOCUMENT_ID, documentId);
+        cursor.put(CURSOR_DOCUMENT_ID, doc.getId());
+        if (query.resourceKey != null) {
+            cursor.put("namespaceId", doc.getNamespaceId());
+            cursor.put("resourceType", doc.getResourceType());
+            cursor.put("resourceName", doc.getResourceName());
+            cursor.put("resourceVersion", doc.getResourceVersion());
+        }
+        if (fingerprint != null) {
+            cursor.put("relevanceV1", fingerprint);
+        }
         return Base64.getUrlEncoder().withoutPadding().encodeToString(
             JacksonUtils.toJson(cursor).getBytes(StandardCharsets.UTF_8));
     }
     
-    private Long decodeCursor(String cursor) throws NacosException {
+    private Map<String, Object> decodeCursor(String cursor) throws NacosException {
         Map<String, Object> values = cursorValues(cursor);
         if (values.containsKey("relevanceV1")) {
             throw invalidCursor();
         }
-        return cursorDocumentId(values);
+        return values;
     }
     
     private NacosException invalidCursor() {
@@ -1128,6 +1218,20 @@ public class AiResourceSearchService {
      * Canonical resource discovery query.
      */
     public static class Query {
+        
+        private ResourceKey resourceKey;
+        
+        private final Map<String, Function<AiResourceSearchResult, List<String>>> fields =
+            new LinkedHashMap<>();
+        
+        public void setResourceKey(ResourceKey resourceKey) {
+            this.resourceKey = resourceKey;
+        }
+        
+        /** Register a derived field for both predicates and full-set aggregation. */
+        public void addField(String key, Function<AiResourceSearchResult, List<String>> values) {
+            fields.put(key, values);
+        }
         
         private boolean relevanceRequested;
         
@@ -1383,12 +1487,24 @@ public class AiResourceSearchService {
         
         private final String nextCursor;
         
+        private final Integer totalMatched;
+        
+        public Integer getTotalMatched() {
+            return totalMatched;
+        }
+        
         public Page(List<AiResourceSearchResult> items, String nextCursor) {
             this(items, nextCursor, "disabled");
         }
         
         public Page(List<AiResourceSearchResult> items, String nextCursor,
             String enhancementStatus) {
+            this(items, nextCursor, enhancementStatus, null);
+        }
+        
+        public Page(List<AiResourceSearchResult> items, String nextCursor,
+            String enhancementStatus, Integer totalMatched) {
+            this.totalMatched = totalMatched;
             this.enhancementStatus = enhancementStatus;
             this.items = items;
             this.nextCursor = nextCursor;
@@ -1538,8 +1654,20 @@ public class AiResourceSearchService {
         private final Map<String, Aggregation> aggregations;
         
         public AggregationResult(int totalMatched, Map<String, Aggregation> aggregations) {
+            this(totalMatched, aggregations, "disabled");
+        }
+        
+        private AggregationResult(int totalMatched, Map<String, Aggregation> aggregations,
+            String enhancementStatus) {
             this.totalMatched = totalMatched;
             this.aggregations = aggregations;
+            this.enhancementStatus = enhancementStatus;
+        }
+        
+        private final String enhancementStatus;
+        
+        public String getEnhancementStatus() {
+            return enhancementStatus;
         }
         
         public int getTotalMatched() {
@@ -1549,6 +1677,14 @@ public class AiResourceSearchService {
         public Map<String, Aggregation> getAggregations() {
             return aggregations;
         }
+    }
+    
+    /** Optional caller-defined stable resource ordering, independent of database row IDs. */
+    @FunctionalInterface
+    public interface ResourceKey {
+        
+        /** Format a key from the logical resource coordinates. */
+        String format(String namespaceId, String resourceType, String resourceName);
     }
     
     private static class SearchScore {

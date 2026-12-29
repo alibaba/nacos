@@ -209,13 +209,15 @@ public class ArdAdaptorOpenApiITCase extends AiAdminApiBaseITCase {
         Query listQuery = Query.newInstance().addParam("namespaceId", DEFAULT_NAMESPACE)
             .addParam("filter", "metadata.resourceName = '" + hidden + ',' + name
                 + "' AND type = '" + TYPE_MCP + "'")
-            .addParam("orderBy", "identifier asc").addParam("pageSize", "1");
+            .addParam("orderBy", "displayName asc").addParam("pageSize", "1");
         String listPath = ARD_PATH + "/agents?" + listQuery.toQueryUrl();
         JsonNode adminList = discoveryGet(listPath, AuthIdentity.ADMIN);
         assertEquals(Set.of(hidden), resourceNames(adminList.path("items")), adminList.toString());
+        assertEquals(2, adminList.path("total").asInt(-1));
         assertTrue(adminList.hasNonNull("pageToken"), adminList.toString());
         JsonNode callerList = discoveryGet(listPath, AuthIdentity.CLIENT_READ_WRITE);
         assertEquals(Set.of(name), resourceNames(callerList.path("items")), callerList.toString());
+        assertEquals(1, callerList.path("total").asInt(-1));
         assertFalse(callerList.hasNonNull("pageToken"), callerList.toString());
         JsonNode mixedFacets = ardPostJsonOk(ARD_PATH + "/explore", DEFAULT_NAMESPACE,
             Map.of("query", mixedRequest.get("query"), "resultType",
@@ -283,9 +285,11 @@ public class ArdAdaptorOpenApiITCase extends AiAdminApiBaseITCase {
                 assertEquals(200, response.code(), response.body());
                 JsonNode document = JacksonUtils.toObj(response.body());
                 JsonNode registry = document.path("entries").get(0);
-                String publisher = System.getProperty("nacos.test.ard.trust.publisher", "nacos");
-                assertEquals("urn:air:" + publisher + ":registry:nacos", registry.path("identifier").asText());
-                boolean legacy = !path.endsWith("/ard.json");
+                boolean legacy = path.startsWith(ARD_PATH);
+                String publisher = System.getProperty("nacos.test.ard.trust.publisher", "");
+                String expectedId = publisher.isEmpty() && !legacy ? "urn:nacos:ard:n1_bmFjb3M:registry"
+                    : "urn:air:" + (publisher.isEmpty() ? "nacos" : publisher) + ":registry:nacos";
+                assertEquals(expectedId, registry.path("identifier").asText());
                 assertConfiguredTrust(registry, legacy);
                 if (legacy) {
                     assertLegacyCatalog(document);
@@ -309,12 +313,12 @@ public class ArdAdaptorOpenApiITCase extends AiAdminApiBaseITCase {
         JsonNode result = search.path("results").get(0);
         String prefix = System.getProperty("nacos.test.ard.legacy-prefix", "nacos");
         assertTrue(result.path("identifier").asText().startsWith("urn:air:" + prefix + ':'), result.toString());
-        assertFalse(result.has("trustManifest"), result.toString());
+        assertFalse(result.has("trustManifest") || result.has("trustManifests"), result.toString());
         JsonNode list = discoveryGet(ARD_PATH + "/agents?" + Query.newInstance()
             .addParam("namespaceId", DEFAULT_NAMESPACE).addParam("filter", "displayName = '" + name + "'")
             .toQueryUrl(), identity);
         assertEquals(Set.of(name), resourceNames(list.path("items")));
-        assertFalse(list.path("items").get(0).has("trustManifest"), list.toString());
+        assertFalse(list.path("items").get(0).has("trustManifests"), list.toString());
         assertResponseSchemas("ListResponse", list);
         JsonNode explore = ardPostJsonOk(ARD_PATH + "/explore", DEFAULT_NAMESPACE,
             Map.of("query", searchRequest(name, TYPE_A2A).get("query"),
@@ -333,15 +337,25 @@ public class ArdAdaptorOpenApiITCase extends AiAdminApiBaseITCase {
     }
 
     @Test
-    public void testResourceIdentityDimensionsAreUnsupported() throws Exception {
+    public void testPublisherAndInvalidJsonPaths() throws Exception {
         AuthIdentity identity = AUTH_ENABLED ? AuthIdentity.ADMIN : AuthIdentity.ANONYMOUS;
-        Map<String, String> context = Map.of("p", "https://agenticresourcediscovery.org/ns#publisher",
-            "t", "https://agenticresourcediscovery.org/ns#trustManifest");
-        for (String field : List.of("publisher", "publisherId", "trustManifest.identity",
-            "trustManifest.attestations.type", "p", "t.identity",
-            "https://agenticresourcediscovery.org/ns#publisher")) {
-            Map<String, Object> query = Map.of("text", "unavailable-resource-identity", "@context", context,
-                "filter", Map.of("type", "application/unknown", field, List.of()));
+        String name = randomAiName("ard-publisher");
+        publishPublicAgent(name, "1.0.0");
+        awaitSearch(searchRequest(name, TYPE_A2A), Set.of(name), identity);
+        for (String field : List.of("publisher", "$.publisher.identifier", "$.metadata.primaryArtifactKind",
+            "$.metadata.artifactKinds[*]", "$.metadata.projectionVersion", "$.metadata.versionCatalog[*]")) {
+            Map<String, Object> query = Map.of("text", name, "filter", Map.of(field, "example.com"));
+            assertTrue(ardPostJsonOk(ARD_PATH + "/search", DEFAULT_NAMESPACE, Map.of("query", query), identity)
+                .path("results").isEmpty());
+            JsonNode facets = ardPostJsonOk(ARD_PATH + "/explore", DEFAULT_NAMESPACE, Map.of(
+                "query", Map.of("text", name), "resultType", Map.of("facets", List.of(Map.of("field", field)))),
+                identity).path("facets");
+            assertTrue(facets.has(field));
+            assertTrue(facets.path(field).path("buckets").isEmpty(), facets.toString());
+        }
+        for (String field : List.of("$", "$.", "$.*", "$[*]", "$..tags", "$.tags[0]", "$.tags[0:1]",
+            "$['tags','type']", "$.tags[?@]")) {
+            Map<String, Object> query = Map.of("text", name, "filter", Map.of(field, "test"));
             for (String operation : List.of("search", "explore")) {
                 Map<String, Object> body = new LinkedHashMap<>(Map.of("query", query));
                 if ("explore".equals(operation)) {
@@ -349,10 +363,10 @@ public class ArdAdaptorOpenApiITCase extends AiAdminApiBaseITCase {
                 }
                 assertUnavailableDimension(operation, body, identity);
             }
-            assertUnavailableDimension("explore", Map.of("query", Map.of("@context", context),
+            assertUnavailableDimension("explore", Map.of("query", Map.of("text", name),
                 "resultType", Map.of("facets", List.of(Map.of("field", field)))), identity);
         }
-        for (String field : List.of("publisher", "publisherId", "trustManifest.identity")) {
+        for (String field : List.of("metadata.primaryArtifactKind", "publisherId", "trustManifest.identity")) {
             assertArdInvalid(executeArdRaw(new HttpGet(ardUrl(ARD_PATH + "/agents",
                 Query.newInstance().addParam("filter", field + " = 'example.com'"))), identity));
             assertUnavailableDimension("search", Map.of("query", Map.of("text", "resource",
@@ -372,6 +386,18 @@ public class ArdAdaptorOpenApiITCase extends AiAdminApiBaseITCase {
 
     private void assertConfiguredTrust(JsonNode entry, boolean legacy) {
         String expected = System.getProperty("nacos.test.ard.trust.identity", "");
+        if (!legacy) {
+            assertFalse(entry.has("trustManifest"));
+            if (expected.isBlank()) {
+                assertFalse(entry.has("trustManifests"));
+            } else {
+                JsonNode trusts = entry.path("trustManifests");
+                assertEquals(1, trusts.size());
+                assertEquals(1, trusts.get(0).size());
+                assertEquals(expected, trusts.get(0).path("contributor").asText());
+            }
+            return;
+        }
         if (expected.isBlank()) {
             assertFalse(entry.has("trustManifest"), entry.toString());
             return;
@@ -379,7 +405,7 @@ public class ArdAdaptorOpenApiITCase extends AiAdminApiBaseITCase {
         JsonNode trust = entry.path("trustManifest");
         assertEquals(expected, trust.path("identity").asText());
         String hint = System.getProperty("nacos.test.ard.trust.identity-type", "");
-        if (hint.isBlank() || legacy && !List.of("spiffe", "did", "https", "other").contains(hint)) {
+        if (hint.isBlank() || !List.of("spiffe", "did", "https", "other").contains(hint)) {
             assertFalse(trust.has("identityType"), trust.toString());
         } else {
             assertEquals(hint, trust.path("identityType").asText());
@@ -421,7 +447,13 @@ public class ArdAdaptorOpenApiITCase extends AiAdminApiBaseITCase {
         assertQueryNames(marker, Collections.singletonMap("t", null),
             Map.of("t", "a"), null, Set.of());
         assertQueryNames(marker, Map.of("m", ns + "metadata"),
-            Map.of("m.resourceName", ab), null, Set.of(ab));
+            Map.of("$.m.resourceName", ab), null, Set.of(ab));
+        assertQueryNames(marker, null, Map.of("metadata.resourceName", ab), null, Set.of());
+        assertQueryNames(marker, null, Map.of("$.tags", "a"), null, Set.of());
+        assertQueryNames(marker, null, Map.of("$.tags[*]", "a", "$['tags'].*", "b"), null, Set.of(ab));
+        assertQueryNames(marker, Map.of("ex", ns), Map.of("$['ex:tags'][*]", "a"), null, Set.of(ab, a));
+        assertQueryNames(marker, null, Map.of(), List.of(Map.of("fieldPath", "metadata.resourceName",
+            "values", List.of(ab), "value", b)), Set.of(ab));
         assertQueryNames(marker, Map.of("tags", "https://other.example/tags"),
             Map.of("tags", "a"), null, Set.of());
         assertQueryNames(marker, null, Map.of("tags", "a"),
@@ -494,6 +526,18 @@ public class ArdAdaptorOpenApiITCase extends AiAdminApiBaseITCase {
         }
         assertEquals(expected, names);
 
+        request.put("pageToken", token);
+        HttpPost other = new HttpPost(ARD_BASE_URL + ARD_PATH + "/search?namespaceId=other");
+        other.setEntity(new StringEntity(JacksonUtils.toJson(request), ContentType.APPLICATION_JSON));
+        assertArdInvalid(executeArdRaw(other, AUTH_ENABLED ? AuthIdentity.ADMIN : AuthIdentity.ANONYMOUS));
+        assertArdInvalid(executeExternalRaw(new HttpGet(ardUrl(ARD_PATH + "/agents",
+            Query.newInstance().addParam("pageToken", token)))));
+        request.put("query", Map.of("text", marker, "filter", Map.of("type", TYPE_SKILL)));
+        assertArdInvalid(ardPostJsonRaw(ARD_PATH + "/search", DEFAULT_NAMESPACE, request));
+        request.put("query", searchRequest(marker, TYPE_A2A).get("query"));
+        request.put("pageToken", java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+            "{\"documentId\":1}".getBytes(StandardCharsets.UTF_8)));
+        assertArdInvalid(ardPostJsonRaw(ARD_PATH + "/search", DEFAULT_NAMESPACE, request));
         request.put("pageToken", "not-a-valid-page-token");
         assertArdInvalid(ardPostJsonRaw(ARD_PATH + "/search", DEFAULT_NAMESPACE, request));
         // Recovery is a new query with the original conditions and discarded prior results.
@@ -702,18 +746,37 @@ public class ArdAdaptorOpenApiITCase extends AiAdminApiBaseITCase {
         assertEquals(List.of("Find agents, skills, prompts and MCP servers for a task",
             "Find AI resources by capability, type and tags"),
             JacksonUtils.toObj(registry.path("representativeQueries").toString(), List.class));
-        assertFalse(discoveryGet("/.well-known/ai-catalog.json", identity)
-            .path("entries").get(0).has("representativeQueries"));
+        assertEquals(registry, discoveryGet("/.well-known/ai-catalog.json", identity).path("entries").get(0));
     }
 
     @Test
     public void testWellKnownManifestAndLegacyCatalogIsolation() throws Exception {
         AuthIdentity identity = AUTH_ENABLED ? AuthIdentity.ADMIN : AuthIdentity.ANONYMOUS;
-        JsonNode legacyBefore = discoveryGet("/.well-known/ai-catalog.json", identity);
+        JsonNode legacyBefore = discoveryGet(ARD_PATH + "/ai-catalog.json", identity);
         JsonNode manifest = discoveryGet("/.well-known/ard.json", identity);
         var errors = CONTRACTS.validateEntry("ArdManifest", manifest);
         assertTrue(errors.isEmpty(), errors.toString());
-        assertFalse(manifest.has("specVersion"));
+        assertEquals("0.9", manifest.path("specVersion").asText());
+        try (var client = org.apache.hc.client5.http.impl.classic.HttpClients.createDefault()) {
+            for (String accept : List.of("*/*", "application/json", "application/ai-catalog+json")) {
+                for (String path : List.of("/.well-known/ai-catalog.json", "/.well-known/ard.json")) {
+                    HttpGet get = new HttpGet(ARD_BASE_URL + path);
+                    authHeader(identity).getHeader().forEach(get::setHeader);
+                    get.setHeader("Accept", accept);
+                    client.execute(get, reply -> {
+                        assertEquals(200, reply.getCode());
+                        assertTrue(Arrays.stream(reply.getHeaders("Vary"))
+                            .anyMatch(h -> h.getValue().contains("Accept")));
+                        String expected = "*/*".equals(accept) ? "application/ai-catalog+json" : accept;
+                        assertTrue(reply.getEntity().getContentType().startsWith(expected),
+                            reply.getEntity().getContentType());
+                        String json = org.apache.hc.core5.http.io.entity.EntityUtils.toString(reply.getEntity());
+                        assertEquals(manifest, JacksonUtils.toObj(json));
+                        return null;
+                    });
+                }
+            }
+        }
         assertFalse(manifest.has("host"));
         assertEquals(1, manifest.path("entries").size());
         JsonNode registry = manifest.path("entries").get(0);
@@ -732,23 +795,23 @@ public class ArdAdaptorOpenApiITCase extends AiAdminApiBaseITCase {
         JsonNode result = JacksonUtils.toObj(response.body());
         assertEquals(0, result.path("results").size());
         assertResponseSchemas("SearchResponse", result);
-        JsonNode legacyAfter = discoveryGet("/.well-known/ai-catalog.json", identity);
+        JsonNode legacyAfter = discoveryGet(ARD_PATH + "/ai-catalog.json", identity);
         assertEquals(legacyBefore, legacyAfter);
         assertLegacyCatalog(legacyAfter);
         assertEquals("1.0", legacyAfter.path("specVersion").asText());
         assertTrue(legacyAfter.has("host"));
         assertFalse(legacyAfter.path("entries").get(0).has("@context"));
-        assertEquals(registry.path("identifier"), legacyAfter.path("entries").get(0).path("identifier"));
         assertEquals(404, executeArdRaw(new HttpGet(ARD_BASE_URL + ARD_PATH + "/ard.json"), identity).code());
     }
 
-    @Test
-    public void testDiscoveredRegistryReturnsPublicAgentArtifact() throws Exception {
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"/.well-known/ard.json", "/.well-known/ai-catalog.json"})
+    public void testDiscoveredRegistryReturnsPublicAgentArtifact(String discovery) throws Exception {
         String name = randomAiName("ard-discovered");
         publishPublicAgent(name, "1.0.0");
         AuthIdentity identity = AUTH_ENABLED ? AuthIdentity.ADMIN : AuthIdentity.ANONYMOUS;
         awaitSearch(searchRequest(name, TYPE_NACOS_AGENT), Set.of(name), identity);
-        JsonNode manifest = discoveryGet("/.well-known/ard.json", identity);
+        JsonNode manifest = discoveryGet(discovery, identity);
         var errors = CONTRACTS.validateEntry("ArdManifest", manifest);
         assertTrue(errors.isEmpty(), errors.toString());
         JsonNode registry = manifest.path("entries").get(0);
@@ -855,12 +918,14 @@ public class ArdAdaptorOpenApiITCase extends AiAdminApiBaseITCase {
             if (size != null) { list.addParam("pageSize", size.toString()); }
             JsonNode listed = ardGetJsonOk(ARD_PATH + "/agents", list);
             assertEquals(size == null || size <= 0 ? 20 : Math.min(size, 100), listed.path("items").size());
+            assertEquals(expected.size(), listed.path("total").asInt(-1));
             assertResponseSchemas("ListResponse", listed);
             List<String> ordered = new ArrayList<>(resourceNames(listed.path("items")));
             token = listed.path("pageToken").asText("");
             for (int page = 0; !token.isBlank() && page < 4; page++) {
                 list.addParam("pageToken", token).addParam("pageSize", "51");
                 JsonNode next = ardGetJsonOk(ARD_PATH + "/agents", list);
+                assertEquals(expected.size(), next.path("total").asInt(-1));
                 Set<String> current = resourceNames(next.path("items"));
                 assertTrue(Collections.disjoint(ordered, current));
                 ordered.addAll(current);
@@ -1023,7 +1088,157 @@ public class ArdAdaptorOpenApiITCase extends AiAdminApiBaseITCase {
         assertAgentArtifacts(multiA2a, multiDefault, fixture.multiAgent);
         assertSkillArtifact(findResource(defaultSearch.get("results"), fixture.skillName),
                 fixture, identity);
+        JsonNode prompt = downloadJson(findResource(defaultSearch.path("results"), fixture.promptKey), identity);
+        assertEquals("ARD prompt " + suffix, prompt.path("template").asText());
+        JsonNode mcp = downloadJson(findResource(defaultSearch.path("results"), fixture.mcpName), identity);
+        assertEquals(fixture.mcpName, mcp.path("name").asText());
         assertExternalErrorShape(suffix);
+        assertConvertedFilters(fixture, suffix, identity);
+        assertVersionMatrix(defaultSearch.path("results"), identity);
+        assertLatestDiscovery(fixture.latestCustomAgent, latestCustomDefault, identity);
+    }
+
+    private void assertConvertedFilters(ArdFixture fixture, String suffix, AuthIdentity identity) throws Exception {
+        Map<String, Object> standard = Map.of("text", suffix, "filter", Map.of(
+            "type", TYPE_A2A, "$.metadata.resourceType", "agent"));
+        Map<String, Object> legacy = Map.of("text", suffix, "filter", Map.of("type", TYPE_A2A),
+            "filters", List.of(Map.of("fieldPath", "metadata.resourceType", "value", "skill",
+                "values", List.of("agent"))));
+        Set<String> names = new LinkedHashSet<>();
+        String token = null;
+        for (int page = 0; page < 2; page++) {
+            Map<String, Object> request = new LinkedHashMap<>();
+            request.put("pageSize", 1);
+            if (token != null) {
+                request.put("pageToken", token);
+            }
+            request.put("query", standard);
+            JsonNode result = ardPostJsonOk(ARD_PATH + "/search", DEFAULT_NAMESPACE, request, identity);
+            request.put("query", legacy);
+            JsonNode converted = ardPostJsonOk(ARD_PATH + "/search", DEFAULT_NAMESPACE, request, identity);
+            assertEquals(result.path("results"), converted.path("results"));
+            names.addAll(resourceNames(result.path("results")));
+            assertEquals(page == 0, converted.hasNonNull("pageToken"));
+            token = converted.path("pageToken").asText();
+        }
+        assertEquals(Set.of(fixture.pureA2aAgent, fixture.multiAgent), names);
+        assertEquals(Map.of("1.0.0", 2), versionBuckets(standard, identity));
+        assertEquals(versionBuckets(standard, identity), versionBuckets(legacy, identity));
+        Map<String, Object> both = Map.of("text", fixture.multiAgent, "filter",
+            Map.of("type", List.of(TYPE_A2A, TYPE_NACOS_AGENT)));
+        assertEquals(Map.of("1.0.0", 1), versionBuckets(both, identity));
+        JsonNode matches = ardPostJsonOk(ARD_PATH + "/search", DEFAULT_NAMESPACE,
+            Map.of("query", both), identity).path("results");
+        assertEquals(1, matches.size());
+        assertEquals(TYPE_NACOS_AGENT, matches.get(0).path("type").asText());
+    }
+
+    private void assertVersionMatrix(JsonNode results, AuthIdentity identity) throws Exception {
+        JsonNode entries = discoveryGet(ARD_PATH + "/ai-catalog.json", identity).path("entries");
+        for (JsonNode entry : results) {
+            String name = entry.path("metadata").path("resourceName").asText();
+            String version = entry.path("version").asText();
+            JsonNode legacy = findResource(entries, name);
+            assertEquals(entry.path("identifier"), legacy.path("identifier"));
+            assertEquals(entry.path("version"), legacy.path("version"));
+            Map<String, Object> query = Map.of("text", name, "filter", Map.of("version", version,
+                "$.metadata.resourceName", name, "type", entry.path("type").asText()));
+            assertEquals(Map.of(version, 1), versionBuckets(query, identity));
+            assertVersionList(name, version, 1, identity);
+            assertUnavailableVersion(name, Map.of("version", "0.0.1"), identity);
+        }
+    }
+
+    private void assertLatestLabel(String name, String expected, int count) throws Exception {
+        JsonNode info = getJsonOk(ADMIN_AGENT_PATH, agentIdentityQuery(DEFAULT_NAMESPACE, name))
+            .path("data").path("agent").path("versionInfo");
+        assertEquals(expected, info.path("labels").path("latest").asText(), info.toString());
+        assertEquals(count, info.path("onlineVersions").size(), info.toString());
+    }
+
+    private JsonNode downloadJson(JsonNode result, AuthIdentity identity) throws Exception {
+        ByteResponse response = ardGetBytesOk(result.path("url").asText(), identity);
+        assertTrue(response.contentType().startsWith(result.path("type").asText()));
+        JsonNode artifact = JacksonUtils.toObj(new String(response.body(), StandardCharsets.UTF_8));
+        assertEquals(result.path("version").asText(), artifact.path("version").asText());
+        return artifact;
+    }
+
+    private void assertLatestDiscovery(String name, JsonNode current, AuthIdentity identity) throws Exception {
+        assertLatestLabel(name, "2.0.0", 2);
+        assertVersionList(name, null, 1, identity);
+        assertEquals("2.0.0", current.path("version").asText());
+        assertEquals("2.0.0", downloadJson(current, identity).path("version").asText());
+        for (String field : List.of("primaryArtifactKind", "projectionVersion", "artifactKinds", "versionCatalog")) {
+            assertFalse(current.path("metadata").has(field), field);
+        }
+        for (String key : List.of("version", "$.version", "v")) {
+            Map<String, Object> query = Map.of("text", name, "@context",
+                Map.of("v", "https://agenticresourcediscovery.org/ns#version"), "filter",
+                Map.of("$.metadata.resourceName", name, key, List.of("1.0.0", "2.0.0")));
+            JsonNode result = ardPostJsonOk(ARD_PATH + "/search", DEFAULT_NAMESPACE,
+                Map.of("query", query, "pageSize", 1), identity);
+            assertEquals(1, result.path("results").size(), result.toString());
+            assertEquals(current.path("identifier"), result.path("results").get(0).path("identifier"));
+            assertEquals("2.0.0", result.path("results").get(0).path("version").asText());
+            assertFalse(result.hasNonNull("pageToken"));
+            assertEquals(Map.of("2.0.0", 1), versionBuckets(query, identity));
+        }
+        for (Map<String, String> filter : List.of(Map.of("type", TYPE_A2A), Map.of("version", "1.0.0"))) {
+            assertUnavailableVersion(name, filter, identity);
+        }
+        assertVersionList(name, "1.0.0,2.0.0", 1, identity);
+        assertVersionList(name, "1.0.0", 0, identity);
+        postFormOk(ADMIN_AGENT_PATH + "/offline", agentForm(agentVersionCommand(null, name, "2.0.0")));
+        assertLatestLabel(name, "1.0.0", 1);
+        JsonNode switched = awaitSearch(searchRequest(name, TYPE_A2A), Set.of(name), identity).path("results").get(0);
+        assertEquals("1.0.0", switched.path("version").asText());
+        assertEquals(current.path("identifier"), switched.path("identifier"));
+        assertVersionList(name, "1.0.0", 1, identity);
+        assertUnavailableVersion(name, Map.of("version", "2.0.0"), identity);
+        assertEquals(404, executeArdRaw(new HttpGet(current.path("url").asText()), identity).code());
+        if (AUTH_ENABLED) {
+            putFormOk(ADMIN_AGENT_PATH + "/scope",
+                Query.newInstance().addParam("agentName", name).addParam("scope", "private"));
+            AuthIdentity reader = AuthIdentity.CLIENT_READ_ONLY;
+            Query grant = Query.newInstance().addParam("namespaceId", DEFAULT_NAMESPACE)
+                .addParam("resourceType", "agent").addParam("resourceName", name)
+                .addParam("username", identityUsername(reader)).addParam("action", "r");
+            String visibility = nacosPath("/v3/auth/visibility");
+            postFormOk(visibility, grant);
+            addCleanup(() -> deleteQuietly(visibility, grant));
+            awaitSearch(searchRequest(name, TYPE_A2A), Set.of(name), reader);
+            assertVersionList(name, "1.0.0", 1, reader);
+            assertEquals("1.0.0", downloadJson(switched, reader).path("version").asText());
+            assertEquals(200, deleteRaw(visibility, grant, AuthIdentity.ADMIN).code());
+            assertUnavailableVersion(name, Map.of(), reader);
+            assertVersionList(name, "1.0.0", 0, reader);
+            assertEquals(404, executeArdRaw(new HttpGet(switched.path("url").asText()), reader).code());
+            assertFalse(resourceNames(discoveryGet(ARD_PATH + "/ai-catalog.json", reader).path("entries")).contains(name));
+        }
+    }
+
+    private void assertUnavailableVersion(String name, Map<String, String> filter, AuthIdentity identity)
+        throws Exception {
+        Map<String, Object> query = Map.of("text", name, "filter", filter);
+        JsonNode result = ardPostJsonOk(ARD_PATH + "/search", DEFAULT_NAMESPACE, Map.of("query", query), identity);
+        assertTrue(result.path("results").isEmpty(), result.toString());
+        assertTrue(versionBuckets(query, identity).isEmpty());
+    }
+
+    private Map<String, Integer> versionBuckets(Map<String, Object> query, AuthIdentity identity) throws Exception {
+        JsonNode explore = ardPostJsonOk(ARD_PATH + "/explore", DEFAULT_NAMESPACE, Map.of("query", query,
+            "resultType", Map.of("facets", List.of(Map.of("field", "$.version")))), identity);
+        return facetCounts(explore.path("facets").path("$.version"));
+    }
+
+    private void assertVersionList(String name, String versions, int total, AuthIdentity identity) throws Exception {
+        Query query = Query.newInstance().addParam("pageSize", "1").addParam("filter",
+            "metadata.resourceName = '" + name + "'" + (versions == null ? "" : " AND version = '" + versions + "'"));
+        JsonNode list = ardGetJsonOk(ARD_PATH + "/agents", query, identity);
+        assertEquals(total, list.path("total").asInt(-1), list.toString());
+        assertEquals(total, list.path("items").size());
+        assertFalse(list.hasNonNull("pageToken"));
     }
     
     @org.junit.jupiter.params.ParameterizedTest
@@ -1286,7 +1501,7 @@ public class ArdAdaptorOpenApiITCase extends AiAdminApiBaseITCase {
                 namespaceCatalog.toString());
         JsonNode hostCatalog = ardGetJsonOk("/.well-known/ai-catalog.json",
                 Query.newInstance());
-        assertEquals("1.0", hostCatalog.get("specVersion").asText(), hostCatalog.toString());
+        assertEquals("0.9", hostCatalog.get("specVersion").asText(), hostCatalog.toString());
         assertEquals(1, hostCatalog.get("entries").size(), hostCatalog.toString());
         assertEquals("application/ai-registry+json",
                 hostCatalog.get("entries").get(0).get("type").asText(),

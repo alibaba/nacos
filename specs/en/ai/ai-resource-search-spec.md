@@ -565,9 +565,9 @@ The shared models and schemas follow the agreed endpoint contract. See the [endp
 
 ## Optional online relevance filtering
 
-ARD Search may opt into a protocol-neutral relevance filter after recall, ranking, visibility
-and current-version validation and before cursor pagination. It is disabled by default; other
-search, list, explore, aggregate and numbered-page operations keep their existing behavior.
+ARD Search and Explore with nonblank text may opt into relevance filtering
+after recall, ranking, visibility and current-version validation. The default
+is disabled. List, numbered pages and other callers retain their behavior.
 The first provider is Jev. Providers implement a batch score contract with explicit input limits;
 selection and batch scheduling are shared, while provider request/response formats stay in the
 adapter. Offline index enrichment retains its independent lifecycle and concurrency.
@@ -585,11 +585,16 @@ The prefix `nacos.ai.resource.search.relevance.` defines `provider` (jev), `endp
 Enabled configurations must have a known provider and complete credentials; invalid limits fail
 startup. Per-request concurrency cannot exceed the node limit. Settings require restart.
 
-A request scans one bounded candidate window. Batches may run concurrently in a shared bounded
-executor; there is no unbounded queue or automatic retry. One deadline covers preparation,
-submission, HTTP and result validation. No capacity, HTTP failure, invalid scores or timeout in
-any batch cancels remaining work and discards every score, returning a basic page. Running
-requests occupy capacity until they actually terminate. No partial batch success is applied.
+Search and Explore partition the ordered candidates into windows of `max-candidates`
+starting at the first candidate. Search evaluates only the full window containing the next
+unconsumed candidate. Earlier items in that window participate in scoring again but are
+never returned twice. With unchanged candidates, changing the page size preserves the
+scoring groups. Explore traverses all windows under one deadline and rechecks visibility
+and currentness before counting buckets.
+A shared bounded executor handles concurrent batches without automatic retries.
+If any batch times out, fails or lacks capacity, discard all scores for the request.
+Search returns a basic page. Explore counts the full eligible set. Running requests
+occupy capacity until they terminate.
 
 Enhanced cursors bind a stable document anchor, query and configuration fingerprint. They
 cannot be mixed with basic cursors. Changed query/configuration or a missing anchor is invalid.

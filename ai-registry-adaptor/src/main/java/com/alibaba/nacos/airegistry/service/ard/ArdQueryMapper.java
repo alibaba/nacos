@@ -58,9 +58,8 @@ final class ArdQueryMapper {
                     continue;
                 }
                 String original = filter.getFieldPath();
-                ArdTermPathResolver.validateLiteral(original);
                 Object value = filter.getValues() == null ? filter.getValue() : filter.getValues();
-                add(groups, original, original, values(value, false));
+                add(groups, original, ArdTermPathResolver.legacy(original), values(value, false));
             }
         }
         List<Filter> result = new ArrayList<>();
@@ -71,11 +70,12 @@ final class ArdQueryMapper {
     
     static List<Filter> legacy(Map<String, List<String>> filters) {
         List<Filter> result = new ArrayList<>();
-        filters.forEach((key, value) -> result.add(new Filter(key, key, value)));
+        filters.forEach(
+            (key, value) -> result.add(new Filter(key, ArdTermPathResolver.legacy(key), value)));
         return result;
     }
     
-    private void add(Map<Group, List<String>> groups, String original, String field,
+    private void add(Map<Group, List<String>> groups, String original, ArdFilterPath field,
         List<String> values) {
         groups.computeIfAbsent(new Group(original, field), key -> new ArrayList<>()).addAll(values);
     }
@@ -104,9 +104,13 @@ final class ArdQueryMapper {
             "query.filter values must be strings or arrays of strings");
     }
     
-    record Filter(String original, String field, List<String> values) {
+    record Filter(String original, ArdFilterPath path, List<String> values) {
+        
+        String field() {
+            return path.field();
+        }
     }
     
-    private record Group(String original, String field) {
+    private record Group(String original, ArdFilterPath field) {
     }
 }

@@ -203,6 +203,7 @@ class AiResourceSearchServiceTest {
         firstQuery.setLimit(2);
         
         Page firstPage = service.list(firstQuery);
+        assertEquals(3, firstPage.getTotalMatched());
         
         assertEquals(List.of("three", "two"), List.of(
             firstPage.getItems().get(0).getResourceName(),
@@ -219,6 +220,37 @@ class AiResourceSearchServiceTest {
         
         assertEquals(1, secondPage.getItems().size());
         assertEquals("one", secondPage.getItems().get(0).getResourceName());
+    }
+    
+    @Test
+    void resourceKeyBreaksTiesOnlyWhenRequestedAndAnchorTracksVersion() throws Exception {
+        var service = new AiResourceSearchService(resourceManager, mcpServerOperationService,
+            repository, embeddingService, vectorIndex);
+        var beta = entry(1, "beta");
+        var alpha = entry(2, "alpha");
+        alpha.setGmtModified(beta.getGmtModified());
+        when(repository.scanEnabledEntries("public", List.of("skill"), 0L, 500))
+            .thenReturn(List.of(beta, alpha));
+        mockCurrentResources();
+        Query query = listQuery();
+        query.setLimit(1);
+        assertEquals("beta", service.list(query).getItems().get(0).getResourceName());
+        query.setResourceKey((namespace, type, name) -> name);
+        Page first = service.list(query);
+        assertEquals("alpha", first.getItems().get(0).getResourceName());
+        assertEquals(2, first.getTotalMatched());
+        when(repository.findEntriesByIds(List.of(2L))).thenReturn(List.of(alpha));
+        query.setCursor(first.getNextCursor());
+        Page next = service.list(query);
+        assertEquals("beta", next.getItems().get(0).getResourceName());
+        assertEquals(2, next.getTotalMatched());
+        alpha.setResourceVersion("2.0.0");
+        assertThrows(NacosException.class, () -> service.list(query));
+        query.setCursor(null);
+        alpha.setResourceVersion("1.0.0");
+        alpha.setId(11L);
+        beta.setId(10L);
+        assertEquals("alpha", service.list(query).getItems().get(0).getResourceName());
     }
     
     @Test

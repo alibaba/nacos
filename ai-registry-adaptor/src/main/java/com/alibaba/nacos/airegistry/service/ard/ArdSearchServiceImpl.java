@@ -137,6 +137,8 @@ public class ArdSearchServiceImpl implements ArdSearchService {
     @Override
     public ArdSearchResponse search(ArdSearchRequest request) throws NacosException {
         SearchContext context = validateAndBuildContext(request);
+        ArdPageToken token = token(context);
+        context.pageToken = token.decode(context.pageToken);
         if (!matchesProtocolFilters(context)) {
             ArdSearchResponse response = searchResponse(Collections.emptyList(), null);
             response.setEnhancementStatus(
@@ -152,7 +154,7 @@ public class ArdSearchServiceImpl implements ArdSearchService {
             result.setScore(item.getScore());
             results.add(result);
         }
-        ArdSearchResponse response = searchResponse(results, page.getNextCursor());
+        ArdSearchResponse response = searchResponse(results, token.encode(page.getNextCursor()));
         response.setEnhancementStatus(page.getEnhancementStatus());
         return response;
     }
@@ -179,31 +181,42 @@ public class ArdSearchServiceImpl implements ArdSearchService {
         Integer pageSize, String pageToken) throws NacosException {
         ListContext context = validateAndBuildListContext(namespaceId, filter, orderBy, pageSize,
             pageToken);
+        ArdPageToken token = token(context);
+        context.pageToken = token.decode(context.pageToken);
         if (!matchesProtocolFilters(context)) {
-            return listResponse(Collections.emptyList(), null);
+            return listResponse(Collections.emptyList(), null, 0);
         }
         Page page = searchService.list(toSearchQuery(context));
         List<ArdCatalogEntry> results = new ArrayList<>();
         for (AiResourceSearchResult item : page.getItems()) {
             results.add(toCatalogEntry(item, context.kinds));
         }
-        return listResponse(results, page.getNextCursor());
+        return listResponse(results, token.encode(page.getNextCursor()), page.getTotalMatched());
     }
     
-    @Override
-    public ArdCatalog hostCatalog() {
-        ArdCatalog catalog = new ArdCatalog();
-        catalog.setSpecVersion(ArdProtocolConstants.SPEC_VERSION);
-        catalog.setHost(hostInfo());
-        catalog.setEntries(Collections.singletonList(registryEntry()));
-        return catalog;
+    private ArdPageToken token(SearchContext context) {
+        Map<String, Object> conditions = new LinkedHashMap<>();
+        conditions.put("text", context.text);
+        conditions.put("filter",
+            context.filter.stream()
+                .map(filter -> List.of(filter.field(),
+                    filter.values().stream().distinct().sorted().toList()))
+                .sorted(java.util.Comparator.comparing(Object::toString)).toList());
+        if (context instanceof ListContext list) {
+            conditions.put("order", list.orderBy);
+            conditions.put("descending", list.orderDescending);
+            conditions.put("createdAfter", String.valueOf(list.createdAfter));
+            conditions.put("updatedAfter", String.valueOf(list.updatedAfter));
+        }
+        return ArdPageToken.of(context instanceof ListContext ? "list" : "search",
+            context.namespaceId, conditions);
     }
     
     @Override
     public ArdCatalog catalog(String namespaceId) throws NacosException {
         String resolvedNamespace = normalizeNamespaceId(namespaceId);
         ArdCatalog catalog = new ArdCatalog();
-        catalog.setSpecVersion(ArdProtocolConstants.SPEC_VERSION);
+        catalog.setSpecVersion(ArdProtocolConstants.LEGACY_CATALOG_SPEC_VERSION);
         catalog.setHost(hostInfo());
         List<ArdCatalogEntry> entries = new ArrayList<>();
         entries.add(registryEntry());
@@ -216,7 +229,13 @@ public class ArdSearchServiceImpl implements ArdSearchService {
             query.setCursor(pageToken);
             Page page = searchService.list(query);
             for (AiResourceSearchResult item : page.getItems()) {
-                entries.add(toCatalogEntry(item, Arrays.asList(ResourceKind.values())));
+                ArdCatalogEntry legacy = toCatalogEntry(item, Arrays.asList(ResourceKind.values()));
+                Map<String, Object> metadata = protocolMetadata(item.getMetadata());
+                if (item.getGmtCreate() != null) {
+                    metadata.put("createdAt", formatTimestamp(item.getGmtCreate()));
+                }
+                legacy.setMetadata(metadata);
+                entries.add(legacy);
             }
             pageToken = page.getNextCursor();
         } while (StringUtils.isNotBlank(pageToken));
@@ -227,6 +246,18 @@ public class ArdSearchServiceImpl implements ArdSearchService {
     private Query toSearchQuery(SearchContext context) {
         Query query = new Query();
         query.setNamespaceId(context.namespaceId);
+        String prefix = "urn:air:" + legacyIdentifierPrefix() + ":";
+        query.setResourceKey(
+            (namespace, type, name) -> resourceIdentifier(prefix, namespace, type, name));
+        for (ArdQueryMapper.Filter filter : context.filter) {
+            registerField(query, filter.path(), context.kinds);
+        }
+        if (context instanceof ExploreContext explore) {
+            query.setRelevanceRequested(StringUtils.isNotBlank(context.text));
+            for (ResolvedFacet facet : explore.facets) {
+                registerField(query, facet.path(), context.kinds);
+            }
+        }
         query.setText(context.text);
         query.setResourceTypes(context.resourceTypes);
         query.setPredicates(domainPredicates(context));
@@ -246,22 +277,45 @@ public class ArdSearchServiceImpl implements ArdSearchService {
         return query;
     }
     
+    private void registerField(Query query, ArdFilterPath path, List<ResourceKind> kinds) {
+        String field = path.field();
+        if ("type".equals(field) || "version".equals(field) || "source".equals(field)) {
+            return;
+        }
+        query.addField(field, item -> {
+            Object value = switch (path.root()) {
+                case "metadata" -> ArdPublicFieldPolicy.metadata(item);
+                case "description" -> item.getDescription();
+                case "displayName" -> item.getDisplayName();
+                case "tags" -> item.getTags();
+                case "capabilities" -> item.getCapabilities();
+                case "representativeQueries" ->
+                    ArdEntryRenderer.legacyQueries(item.getRepresentativeQueries());
+                case "updatedAt" -> formatTimestamp(item.getGmtModified());
+                case "identifier" -> buildIdentifier(item);
+                case "publisher" -> ArdIdentifierCodec.publisher(buildIdentifier(item));
+                case "url" -> withBaseUrl(buildResourceUrl(item, selectKind(item, kinds)));
+                default -> null;
+            };
+            return ArdPublicFieldPolicy.values(path, value);
+        });
+    }
+    
     private List<Predicate> domainPredicates(SearchContext context) {
         List<Predicate> result = new ArrayList<>();
         for (ArdQueryMapper.Filter filter : context.filter) {
             String key = filter.field();
             if ("version".equals(key)) {
                 key = "resourceVersion";
-            } else if ("metadata.resourceType".equals(key)) {
-                key = "resourceType";
-            } else if (!"type".equals(key) && !"source".equals(key)) {
-                key = filter.field();
-            } else {
+            } else if ("type".equals(key) || "source".equals(key)) {
                 continue;
             }
-            PredicateOperator operator = "displayName".equals(key)
-                ? PredicateOperator.LITERAL_CONTAINS : PredicateOperator.EXACT_ANY;
-            result.add(new Predicate(key, operator, filter.values(), false));
+            PredicateOperator operator =
+                "displayName".equals(key) && filter.path().selectors() == null
+                    ? PredicateOperator.LITERAL_CONTAINS : PredicateOperator.EXACT_ANY;
+            result.add(new Predicate(key, operator, filter.values(),
+                filter.path().selectors() != null || "resourceVersion".equals(key)
+                    || "identifier".equals(key)));
         }
         if (context.filter.stream().anyMatch(filter -> "type".equals(filter.field()))) {
             List<String> artifactKinds = new ArrayList<>();
@@ -271,7 +325,8 @@ public class ArdSearchServiceImpl implements ArdSearchService {
                 }
             }
             if (!artifactKinds.isEmpty()) {
-                result.add(new Predicate("metadata.artifactKinds", PredicateOperator.EXACT_ANY,
+                // Select the representation before deriving its URL for a path predicate.
+                result.add(0, new Predicate("metadata.artifactKinds", PredicateOperator.EXACT_ANY,
                     artifactKinds, false,
                     Collections.singletonList(Constants.Agent.RESOURCE_TYPE_AGENT)));
             }
@@ -334,7 +389,6 @@ public class ArdSearchServiceImpl implements ArdSearchService {
                 ErrorCode.PARAMETER_VALIDATE_ERROR,
                 e, e.getMessage());
         }
-        validateSupportedFilters(filter);
         SearchContext context = new SearchContext();
         context.namespaceId = StringUtils.isBlank(request.getNamespaceId())
             ? com.alibaba.nacos.api.common.Constants.DEFAULT_NAMESPACE_ID
@@ -364,7 +418,6 @@ public class ArdSearchServiceImpl implements ArdSearchService {
         try {
             ArdTermPathResolver resolver = mapper.resolver(query);
             context.filter = mapper.map(query, resolver);
-            validateSupportedFilters(context.filter);
             context.facets = normalizeFacets(request.getResultType().getFacets(), resolver);
         } catch (IllegalArgumentException e) {
             throw new NacosApiException(NacosException.INVALID_PARAM,
@@ -385,30 +438,18 @@ public class ArdSearchServiceImpl implements ArdSearchService {
         context.namespaceId = normalizeNamespaceId(namespaceId);
         Map<String, List<String>> normalized = normalizeListFilter(filter, context);
         validateFilterKeys(normalized.keySet());
-        context.filter = ArdQueryMapper.legacy(normalized);
-        validateSupportedFilters(context.filter);
+        try {
+            context.filter = ArdQueryMapper.legacy(normalized);
+        } catch (IllegalArgumentException e) {
+            throw new NacosApiException(NacosException.INVALID_PARAM,
+                ErrorCode.PARAMETER_VALIDATE_ERROR, e, e.getMessage());
+        }
         context.kinds = resolveKinds(context.filter);
         context.resourceTypes = resourceTypes(context.kinds);
         context.pageSize = normalizeListPageSize(pageSize);
         context.pageToken = pageToken;
         parseOrderBy(orderBy, context);
         return context;
-    }
-    
-    private void validateSupportedFilters(List<ArdQueryMapper.Filter> filters)
-        throws NacosApiException {
-        for (ArdQueryMapper.Filter filter : filters) {
-            validateResourceField(filter.field());
-        }
-    }
-    
-    private void validateResourceField(String field) throws NacosApiException {
-        if ("publisher".equals(field) || "publisherId".equals(field)
-            || "trustManifest".equals(field) || field.startsWith("trustManifest.")) {
-            throw new NacosApiException(NacosException.INVALID_PARAM,
-                ErrorCode.PARAMETER_VALIDATE_ERROR,
-                "Unsupported ARD resource identity field: " + field);
-        }
     }
     
     private String normalizeNamespaceId(String namespaceId) {
@@ -418,7 +459,7 @@ public class ArdSearchServiceImpl implements ArdSearchService {
     
     private List<ResolvedFacet> normalizeFacets(List<ArdFacetRequest> facets,
         ArdTermPathResolver resolver) throws NacosApiException {
-        List<ResolvedFacet> result = new ArrayList<>();
+        Map<String, ResolvedFacet> result = new LinkedHashMap<>();
         for (ArdFacetRequest facet : facets) {
             if (facet == null || StringUtils.isBlank(facet.getField())) {
                 throw new NacosApiException(NacosException.INVALID_PARAM,
@@ -427,14 +468,14 @@ public class ArdSearchServiceImpl implements ArdSearchService {
             }
             String field = facet.getField().trim();
             ArdFacetRequest normalized = new ArdFacetRequest();
-            normalized.setField(resolver.resolve(field));
-            validateResourceField(normalized.getField());
+            ArdFilterPath path = resolver.resolve(field);
+            normalized.setField(path.field());
             normalized.setLimit(facetLimit(facet.getLimit()));
             normalized.setMinCount(facet.getMinCount() == null ? 1
                 : Math.max(1, facet.getMinCount()));
-            result.add(new ResolvedFacet(field, normalized));
+            result.put(field, new ResolvedFacet(field, normalized, path));
         }
-        return result;
+        return List.copyOf(result.values());
     }
     
     private int facetLimit(Integer limit) {
@@ -650,7 +691,8 @@ public class ArdSearchServiceImpl implements ArdSearchService {
             for (ArdQueryMapper.Filter filter : filters) {
                 if (("type".equals(filter.field())
                     && !equalsIgnoreCase(filter.values(), kind.mediaType))
-                    || ("metadata.resourceType".equals(filter.field())
+                    || ("metadata".equals(filter.path().root())
+                        && List.of("resourceType").equals(filter.path().selectors())
                         && !equalsIgnoreCase(filter.values(), kind.resourceType))) {
                     matches = false;
                     break;
@@ -699,11 +741,7 @@ public class ArdSearchServiceImpl implements ArdSearchService {
             ArdEntryRenderer.legacyQueries(entry.getRepresentativeQueries()));
         result.setVersion(entry.getResourceVersion());
         result.setUpdatedAt(formatTimestamp(entry.getGmtModified()));
-        Map<String, Object> metadata = protocolMetadata(entry.getMetadata());
-        if (entry.getGmtCreate() != null) {
-            metadata.put("createdAt", formatTimestamp(entry.getGmtCreate()));
-        }
-        result.setMetadata(metadata);
+        result.setMetadata(ArdPublicFieldPolicy.metadata(entry));
     }
     
     private ArdHostInfo hostInfo() {
@@ -725,12 +763,22 @@ public class ArdSearchServiceImpl implements ArdSearchService {
     @Override
     public ArdManifest hostManifest() {
         ArdCatalogEntry entry = registryEntry();
-        entry.setTrustManifest(registryTrustManifest(false));
+        if (StringUtils.isBlank(property(KEY_REGISTRY_PUBLISHER, ""))) {
+            entry.setIdentifier("urn:nacos:ard:"
+                + ArdIdentifierCodec.encode(catalogHostIdentifier()) + ":registry");
+        }
+        if (entry.getTrustManifest() != null) {
+            entry.setTrustManifests(
+                List.of(Map.of("contributor", entry.getTrustManifest().get("identity"))));
+            entry.setTrustManifest(null);
+        }
         entry.setRepresentativeQueries(List.of(
             "Find agents, skills, prompts and MCP servers for a task",
             "Find AI resources by capability, type and tags"));
         ArdManifest manifest = new ArdManifest();
         manifest.setEntries(List.of(ArdEntryRenderer.manifestEntry(entry)));
+        ArdEntryRenderer.validateEntries(manifest.getEntries());
+        ArdRfc8785Validator.validate(manifest);
         return manifest;
     }
     
@@ -811,15 +859,14 @@ public class ArdSearchServiceImpl implements ArdSearchService {
             || StringUtils.isBlank(entry.getResourceName())) {
             return null;
         }
-        return "urn:air:" + legacyIdentifierPrefix() + ":"
-            + encodeIdentifierSegment(entry.getNamespaceId()) + ":"
-            + encodeIdentifierSegment(entry.getResourceType()) + ":"
-            + encodeIdentifierSegment(entry.getResourceName());
+        return resourceIdentifier("urn:air:" + legacyIdentifierPrefix() + ":",
+            entry.getNamespaceId(),
+            entry.getResourceType(), entry.getResourceName());
     }
     
-    private String encodeIdentifierSegment(String value) {
-        return "n1_" + Base64.getUrlEncoder().withoutPadding()
-            .encodeToString(value.getBytes(StandardCharsets.UTF_8));
+    private String resourceIdentifier(String prefix, String namespace, String type, String name) {
+        return prefix + ArdIdentifierCodec.encode(namespace) + ":" + ArdIdentifierCodec.encode(type)
+            + ":" + ArdIdentifierCodec.encode(name);
     }
     
     private String buildResourceUrl(AiResourceSearchResult entry, ResourceKind kind) {
@@ -843,10 +890,6 @@ public class ArdSearchServiceImpl implements ArdSearchService {
     }
     
     private Map<String, Object> registryTrustManifest() {
-        return registryTrustManifest(true);
-    }
-    
-    private Map<String, Object> registryTrustManifest(boolean legacy) {
         String identity = property(KEY_CATALOG_TRUST_IDENTITY, "");
         if (StringUtils.isBlank(identity)) {
             return null;
@@ -858,8 +901,7 @@ public class ArdSearchServiceImpl implements ArdSearchService {
         Map<String, Object> trustManifest = new LinkedHashMap<>();
         trustManifest.put("identity", identity);
         String identityType = property(KEY_CATALOG_TRUST_IDENTITY_TYPE, "");
-        if (StringUtils.isNotBlank(identityType) && (!legacy
-            || Arrays.asList("spiffe", "did", "https", "other").contains(identityType))) {
+        if (Arrays.asList("spiffe", "did", "https", "other").contains(identityType)) {
             trustManifest.put("identityType", identityType);
         }
         return trustManifest;
@@ -980,9 +1022,14 @@ public class ArdSearchServiceImpl implements ArdSearchService {
     
     private List<AggregationRequest> aggregationRequests(List<ResolvedFacet> facets) {
         List<AggregationRequest> result = new ArrayList<>();
+        boolean typeRequested = false;
         for (ResolvedFacet resolved : facets) {
             ArdFacetRequest facet = resolved.request();
             if ("type".equals(facet.getField())) {
+                if (typeRequested) {
+                    continue;
+                }
+                typeRequested = true;
                 result.add(new AggregationRequest(AGGREGATION_TYPE_RESOURCE, "resourceType",
                     ResourceKind.values().length, 1));
                 result.add(new AggregationRequest(AGGREGATION_TYPE_AGENT_PRIMARY,
@@ -1000,7 +1047,7 @@ public class ArdSearchServiceImpl implements ArdSearchService {
     }
     
     private String canonicalFacetField(String field) {
-        if ("type".equals(field) || "metadata.resourceType".equals(field)) {
+        if ("type".equals(field)) {
             return "resourceType";
         }
         if ("version".equals(field)) {
@@ -1181,14 +1228,18 @@ public class ArdSearchServiceImpl implements ArdSearchService {
         String nextCursor) {
         ArdSearchResponse response = new ArdSearchResponse();
         response.setReferrals(Collections.emptyList());
+        ArdEntryRenderer.validateEntries(results);
         response.setResults(results);
         response.setPageToken(nextCursor);
         return response;
     }
     
-    private ArdListResponse listResponse(List<ArdCatalogEntry> items, String nextCursor) {
+    private ArdListResponse listResponse(List<ArdCatalogEntry> items, String nextCursor,
+        Integer total) {
         ArdListResponse response = new ArdListResponse();
+        ArdEntryRenderer.validateEntries(items);
         response.setItems(items);
+        response.setTotal(total);
         response.setPageToken(nextCursor);
         return response;
     }
@@ -1269,7 +1320,7 @@ public class ArdSearchServiceImpl implements ArdSearchService {
         String pageToken;
     }
     
-    private record ResolvedFacet(String original, ArdFacetRequest request) {
+    private record ResolvedFacet(String original, ArdFacetRequest request, ArdFilterPath path) {
     }
     
     private static class ExploreContext extends SearchContext {

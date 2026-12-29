@@ -18,12 +18,9 @@
 
 ## 1. 范围
 
-Nacos 支持本地 Agent、Skill、Prompt 和 MCP 资源的 ARD v0.91 发现。
-协议术语和 Schema 遵循 [f073b1ea 对应的上游规范][ard]。
-本文定义 Nacos 的接入契约及支持范围。
-
-[ARD 1.0 适配提案](ard-v1-adaptation-spec.md)说明从实验版本直接升级到 1.0 的
-客户端迁移方式，沿用仅收录 `latest` 的策略。提案尚未实现，以下为当前行为。
+Nacos 支持本地 Agent、Skill、Prompt 和 MCP 的 [ARD 1.0][ard] 发现。
+每个资源只收录当前可见、在线且可导出的 `latest` 版本。
+客户端升级步骤及多版本支持边界见 [ARD 1.0 迁移说明](ard-v1-adaptation-spec.md)。
 
 [AI Registry 适配器](ai-registry-adaptor-spec.md)负责 HTTP 发布和协议映射；
 资源身份、生命周期、权限、索引与检索由 [AI Registry](ai-registry-spec.md)和
@@ -38,23 +35,21 @@ Nacos 支持本地 Agent、Skill、Prompt 和 MCP 资源的 ARD v0.91 发现。
 
 | 方法与路径 | 响应 |
 | --- | --- |
-| `GET /.well-known/ard.json` | `entries` 仅包含本 Registry Entry 的 Manifest。 |
-| `GET /.well-known/ai-catalog.json` | 带 `specVersion=1.0` 和 host 元数据的旧版 host catalog。 |
-| `GET /v3/ai/ard/ai-catalog.json` | namespace catalog，跨页枚举全部符合条件的条目。 |
+| `GET /.well-known/ai-catalog.json` 与 `GET /.well-known/ard.json` | 等价的 AI Catalog，`specVersion="0.9"`，仅含一条 Registry 记录。 |
+| `GET /v3/ai/ard/ai-catalog.json` | 保留 `specVersion="1.0"` 和 host 元数据，跨页枚举 namespace 中全部符合条件的条目。 |
 | `POST /v3/ai/ard/search` | `results` 返回最新 online 资源，`score` 为 0..100 整数，`source` 为 Registry 绝对 URI。 |
 | `POST /v3/ai/ard/explore` | 对完整、可见且当前有效的匹配集聚合 facets。 |
-| `GET /v3/ai/ard/agents` | `items` 返回过滤、分页后的资源。 |
+| `GET /v3/ai/ard/agents` | `items` 返回当前页，`total` 统计应用游标前所有可见的匹配资源。 |
 | `GET /v3/ai/ard/artifacts` | 返回条目引用的精确资源版本及表示。 |
 
-公开域名根路径 `/.well-known/ard.json` 应代理到适配器。
+将公开域名根路径下的两个 well-known 入口代理到适配器。两个入口优先返回
+`application/ai-catalog+json`，兼容 `application/json`，均返回 `Vary: Accept`。
 `nacos.ai.ard.catalog.base-url` 表示适配器公开 origin 和可选代理前缀，不附加主服务 context path。
 Registry Entry 的 URL 是 base URL，消费者追加一次 `/search`。
 
-完整 Entry 包含 `identifier`、`displayName`、`type`，且 `url`/`data` 恰有一个；
-Nacos 使用 URL 发布。Host Manifest 带官方基础 `@context`，不含旧 `specVersion/host`
-和搜索 `score/source`。Catalog、Search、List 使用各自投影，保留现有 `displayName`、
-`type`、`url` 及序列化规则；请求 context 不选择响应版本。
-Identifier 对 Nacos URN 分段使用稳定、无碰撞编码。
+条目必须包含绝对 URI `identifier`、媒体类型 `type` 以及 `url` 或 `data` 中的一项。
+Nacos 使用 URL 发布，有显示名时保留 `displayName`。Registry 条目带官方基础 `@context`。
+Search 结果带 `score` 和 `source`。同一资源跨版本和表示保持相同标识。
 
 Manifest Entry 保留原始 `representativeQueries` 及顺序，数量不在建议的 2–5 条时仅告警，
 不影响可见性或检索资格。Registry 提供两个发现示例。旧 catalog、Search 和 List 最多返回
@@ -64,12 +59,14 @@ Manifest Entry 保留原始 `representativeQueries` 及顺序，数量不在建�
 
 Search 要求非空白 query text；Explore 允许缺省 query 或空 text。
 标准 `query.filter` 值为字符串或字符串数组；同一原始 key 内 OR，不同 key 间 AND，
-两个 key 指向同一字段时仍为独立条件。旧 `query.filters` 保留字面路径、值转换及 `values`
-优先级；仅原始 key 和解析字段均相同的条件合并为 OR。
+两个 key 指向同一字段时仍为独立条件。旧 `query.filters` 转换受支持的字面路径，保留值转换
+和 `values` 优先级。仅原始 key 和目标均相同时合并为 OR，无法转换的条件返回 400。
 
 JSON-LD 1.1 先应用内置基础 context，再应用请求 `@context`（URI、对象或数组）。
-完整 IRI、compact IRI 和别名先于路径拆分解析；`type` 映射到媒体类型 IRI。
-仅 `metadata`、`trustManifest`、`data` 根允许字面 JSON 成员后缀，保留成员名大小写。
+普通术语按完整名称展开，包括带点名称。以 `$` 开头的路径只展开首个命名子节点，
+后续成员按字面区分大小写。嵌套字段使用 `$.metadata.resourceType`。
+`tags` 和 `$.tags[*]` 可匹配元素，`$.tags` 指向数组本身。数字和布尔值不匹配字符串。
+仅支持按名称或通配符选择子节点。
 数组 reset 清除请求别名、恢复基础 context，再处理后续定义；定义为 null 的 term 保持移除。
 非法 context 或路径返回 400 / `INVALID_ARGUMENT`。
 
@@ -84,10 +81,10 @@ JSON-LD 1.1 先应用内置基础 context，再应用请求 `@context`（URI、�
 外部文档仅在单次解析内缓存。拒绝访问、不可达、非法或超限 context 返回 400，
 不回退成无 context 查询。
 
-解析后的字段映射到既有资源类型/版本、tags、capabilities、displayName、Registry source
-及受支持的 metadata predicate。合法但未支持的字段或缺失值对非空约束无匹配，facet 返回空桶。
-资源 `publisher`、`publisherId`、`trustManifest` 维度的 filter/facet 则返回 400，
-包括别名、IRI、旧 filter 和 List。
+过滤与分桶仅使用公开投影，缺失字段无匹配或返回空桶。内部表示和版本目录不公开。
+`publisher` 仅从符合附录 C 的 URN 派生，本地资源未绑定发布域。
+`$.publisher.identifier` 读取 JSON 成员。版本按完整字符串精确匹配，保留构建后缀。
+过滤条件不会将旧版本纳入发现结果。
 
 Explore 共用字段解析，对完整匹配集聚合。Facet key 保留请求的原始拼写并 trim；不同别名
 独立应用选项，重复原 key 以后者为准。Facet limit 默认 20、上限 100，minCount 最小 1。
@@ -104,10 +101,9 @@ Search 默认 10 条，List 默认 20 条，`pageSize` 上限均为 100。
 GET List 的非空 `pageSize` 须能绑定为 32 位整数；小数、布尔值、非数字文本或整数越界
 返回 400 / `INVALID_ARGUMENT`，显式无效凭据仍优先返回 401 / `UNAUTHENTICATED`。
 
-Token 不透明，复用共享 Search Core：基础 token 标识锚点，增强 token 额外绑定查询/配置指纹。
-进入分页校验后，解码失败、锚点无效或不可见、增强指纹不匹配、token 模式混用均返回
-400 / `INVALID_ARGUMENT`。鉴权与请求校验优先，协议空匹配短路可能先于 token 校验返回。
-服务端不会静默重新开始分页。
+Token 绑定 ARD 1.0、操作、namespace、查询条件和最后消费的资源精确版本，增强模式额外
+绑定 Provider 配置。排序相同时按完整标识及版本确定顺序。鉴权和请求校验通过后，
+旧协议 token、条件变化、锚点失效或不可见、混用分页模式均返回 400 / `INVALID_ARGUMENT`。
 
 确认分页状态失效后，调用方丢弃 token 和已累计结果，用原有过滤、context、namespace、
 选项和有效身份重新查询，之后只使用新返回的 token。其他 400 不作为自动重试信号；
@@ -117,8 +113,8 @@ Token 不透明，复用共享 Search Core：基础 token 标识锚点，增强 
 
 `nacos.ai.ard.registry.publisher` 仅标识 Registry 自身的发布方，显式值必须是 ASCII FQDN
 （支持 punycode），归一为小写并去掉一个末尾根点。
-`nacos.ai.ard.catalog.trust.identity` 要求显式配置该 publisher；identity 缺省或空白时
-省略 `trustManifest`，`identity-type` 仅为提示。
+配置 `nacos.ai.ard.catalog.trust.identity` 时必须显式配置 publisher。将合法绝对 URI 映射为
+`trustManifests[]` 中唯一的 `contributor`，未配置时省略数组。
 
 已识别身份接受离线 authority 一致性检查：HTTPS host 和 `did:web` DNS authority 须与
 publisher 匹配；SPIFFE 使用小写 trust domain。HTTPS 拒绝 userinfo、非法 host/端口；
@@ -126,13 +122,12 @@ SPIFFE 另拒绝端口、query 和 fragment。`did:web` 接受 DNS 名称、可�
 不接受 IP。HTTPS/did:web 比较忽略大小写、一个末尾根点和有效端口；SPIFFE 保留域名点号。
 未知 scheme 保持未验证声明。这些检查不证明域名所有权、委托或签名有效性。
 
-Publisher 无效或已识别 identity 畸形/冲突时，Manifest 和两个包含 Registry 的 catalog
-返回 500 / `INTERNAL_ERROR`，鉴权优先。服务仍可启动，普通 Search/List/Explore/Artifact
-继续可用。修正配置并重启后恢复 Registry 文档。Manifest 保留自定义 identity-type 提示，
-旧投影使用 `spiffe`、`did`、`https` 或 `other`。
+发布域无效、身份格式错误或 authority 冲突时，含 Registry 的文档返回 500 / `INTERNAL_ERROR`。
+鉴权优先，资源查询与制品下载继续可用。只有 namespace 目录保留单数信任字段及受支持的类型提示。
 
-资源不继承 Registry 的 publisher/trust。现有资源标识（含 `nacos.ai.ard.catalog.host.identifier`
-前缀）仍是兼容标识，修改此前缀会改变资源 ID。Registry 未配置 publisher/trust 时也保留旧标识。
+无发布域时 Registry 使用 `urn:nacos:ard:<E(host-id)>:registry`，E 为 `n1_` 拼接无填充的 UTF-8 Base64URL。
+资源保留原有标识，不继承 Registry 的发布域和信任。修改 `nacos.ai.ard.catalog.host.identifier`
+会改变资源 ID 前缀。
 资源 owner、author、provider、请求 Host 和制品 URL 均不能建立发布方身份。
 Search score 只表示相关度。
 
@@ -160,19 +155,15 @@ Agent 的 common latest 版本含完整合法 A2A Card 时支持 `application/a2
 管理尚不支持，因此不声明完整 Registry 一致性。Federation 的 `auto`（默认）、`referrals`、
 `none` 当前均执行本地检索，referrals 为空。
 
-可选 Jev 相关性过滤仅作用于 Search，增强 Search 与 Explore 不共享相关性 cutoff。
-`X-Nacos-ARD-Enhancement` 返回 `disabled`、`applied`、`partial` 或 `bypassed`，原始 score 不变，
+Search 与带文本的 Explore 可选用相同 Jev 阈值。Explore 在统一时限内遍历全部候选窗口，
+任一窗口失败时丢弃整次评分。Search 响应头 `X-Nacos-ARD-Enhancement` 返回
+`disabled`、`applied`、`partial` 或 `bypassed`。原始 score 不变，
 默认关闭。共享运行时契约见 [AI 资源检索规范](ai-resource-search-spec.md)。
 
 ## 8. 兼容说明
 
-此前适配器基于 ARD v0.9，本次更新后在上述范围内支持 v0.91。
-已有 catalog 路径和资源标识继续保留，旧 catalog 的 `specVersion=1.0` 不是 ARD 协议版本。
+发现与查询应同步切换，升级或回滚后刷新缓存并重新分页。仅 namespace 目录保留原有格式。
+详细场景和验证记录见[测试设计](../../../test/openapi-test/ARD_V1_TEST_DESIGN.md)。
 
-客户端应在标准 filter 数组中使用字符串；如依赖旧页上限，显式设置 `pageSize=50`；声明 Registry
-trust 时配置 `registry.publisher`。带 context 的查询只发往已升级节点，版本切换后重新开始分页。
-详细场景与迁移证据见[测试设计](../../../test/openapi-test/ARD_V091_TEST_DESIGN.md)和
-[兼容审计](../../../test/openapi-test/ARD_V091_COMPATIBILITY_REVIEW.md)。
-
-[ard]: https://github.com/ards-project/ard-spec/blob/f073b1ea9b01a5f068d0b0986426f2ea49fa30b2/spec/ard.md
+[ard]: https://github.com/ards-project/ard-spec/blob/26273d71ca20f8147d769b11477f3b135199ea25/spec/ard.md
 [agent-artifact]: ../../schemas/ai/agent/agent-artifact.schema.json#/$defs/NacosAgentArtifact

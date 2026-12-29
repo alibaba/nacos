@@ -80,11 +80,16 @@ class ArdQueryMapperTest {
     @Test
     void shouldResolveOpaqueRootsAndPreserveLiteralMemberCase() throws Exception {
         var groups = mapper.map(query("{\"@context\":{\"m\":\"" + NS + "metadata\","
-            + "\"d\":\"" + NS + "data\",\"t\":\"" + NS + "trustManifest\"},"
-            + "\"filter\":{\"m.resourceType\":\"skill\",\"d.Member\":\"value\",\"t.attestations.type\":\"SOC2\"}}"));
+            + "\"d\":\"" + NS + "data\",\"t\":\"" + NS + "trustManifests\"},"
+            + "\"filter\":{\"$.m.resourceType\":\"skill\",\"$.d.Member\":\"value\","
+            + "\"$.t[*].attestations[*].type\":\"SOC2\",\"metadata.resourceType\":\"skill\"}}"));
+        assertEquals(new ArdFilterPath("metadata", List.of("resourceType")), groups.get(0).path());
+        assertEquals(new ArdFilterPath("data", List.of("Member")), groups.get(1).path());
         assertEquals(
-            List.of("metadata.resourceType", "data.Member", "trustManifest.attestations.type"),
-            groups.stream().map(ArdQueryMapper.Filter::field).toList());
+            new ArdFilterPath("trustManifests",
+                java.util.Arrays.asList(null, "attestations", null, "type")),
+            groups.get(2).path());
+        assertNotEquals(groups.get(0).field(), groups.get(3).field());
     }
     
     @Test
@@ -102,10 +107,26 @@ class ArdQueryMapperTest {
     }
     
     @ParameterizedTest
-    @ValueSource(strings = {"metadata..x", "metadata.", ".tags", "bad key", ""})
+    @ValueSource(strings = {"$", "$.", "$..tags", "$[*]", "$.*", "$.tags[0]", "$.tags[:]",
+        "$.tags[?@]", "$['tags','a']", "$.a-b", "$['bad\\x']", "bad key", ""})
     void shouldRejectMalformedPaths(String field) {
         ArdSearchQuery query = query("{\"filter\":{" + JacksonUtils.toJson(field) + ":\"x\"}}");
         assertThrows(IllegalArgumentException.class, () -> mapper.map(query));
+    }
+    
+    @Test
+    void pathsKeepEscapedMemberNamesAndDistinguishTermsFromExactPaths() {
+        var resolver = mapper.resolver(new ArdSearchQuery());
+        assertEquals(new ArdFilterPath("metadata", List.of("x.y", "*")),
+            resolver.resolve("$ ['metadata'] [ 'x.y' ] [\"*\"]"));
+        assertEquals(List.of("a'b"), resolver.resolve("$.metadata['a\\'b']").selectors());
+        assertEquals(List.of("中文"), resolver.resolve("$.metadata['\\u4e2d\\u6587']").selectors());
+        assertThrows(IllegalArgumentException.class,
+            () -> resolver.resolve("$.metadata['\\ud800']"));
+        assertNotEquals(resolver.resolve("displayName").field(),
+            resolver.resolve("$.displayName").field());
+        assertNotEquals(resolver.resolve("publisher").field(),
+            resolver.resolve("$.publisher").field());
     }
     
     @Test

@@ -30,6 +30,9 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -41,6 +44,41 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * @author nacos
  */
 class ArdEntryRendererTest {
+    
+    @Test
+    void rejectsConflictingVersionsAndInvalidTrust() {
+        ArdEntry first = inline("1.0");
+        ArdEntry second = inline("1.0.0");
+        ArdEntryRenderer.validateEntries(List.of(first, second));
+        assertThrows(IllegalStateException.class,
+            () -> ArdEntryRenderer.validateEntries(List.of(first, inline("1.0"))));
+        assertThrows(IllegalStateException.class,
+            () -> ArdEntryRenderer.validateEntries(List.of(first, inline(null))));
+        assertThrows(IllegalStateException.class,
+            () -> ArdEntryRenderer.validateEntries(List.of(inline("latest"))));
+        first.setTrustManifests(List.of(Map.of("contributor", "did:key:z", "subject",
+            Map.of("url", "https://example.com/x", "version", "1.0"))));
+        ArdEntryRenderer.validateEntries(List.of(first));
+        for (Map<String, Object> invalid : List.<Map<String, Object>>of(
+            Map.of("contributor", "/id"),
+            Map.of("contributor", "urn:example:x", "identityType", "other"),
+            Map.of("contributor", "urn:example:x", "subject", Map.of("version", "1.0.0")),
+            Map.of("contributor", "urn:example:x", "subject",
+                Map.of("url", "https://example.com/x")))) {
+            first.setTrustManifests(List.of(invalid));
+            assertThrows(IllegalStateException.class,
+                () -> ArdEntryRenderer.validateEntries(List.of(first)));
+        }
+    }
+    
+    private ArdEntry inline(String version) {
+        ArdEntry entry = new ArdEntry();
+        entry.setIdentifier("urn:example:agent");
+        entry.setType("application/json");
+        entry.setData(Map.of());
+        entry.setVersion(version);
+        return entry;
+    }
     
     @ParameterizedTest
     @ValueSource(ints = {-1, 0, 1, 2, 5, 6})

@@ -42,7 +42,7 @@ public class ArdContextResolver {
     
     private static final String CONTEXT = "@context";
     private static final String BASE_RESOURCE =
-        "/ard-spec/f073b1ea9b01a5f068d0b0986426f2ea49fa30b2/ard.context.jsonld";
+        "/ard-spec/26273d71ca20f8147d769b11477f3b135199ea25/ard.context.jsonld";
     private static final JsonObject BASE_DOCUMENT = readBase();
     private final ArdContextLoader loader;
     

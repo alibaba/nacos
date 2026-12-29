@@ -27,7 +27,11 @@ public final class ArdProtocolConstants {
     
     public static final String WELL_KNOWN_PATH = "/.well-known";
     
-    public static final String SPEC_VERSION = "1.0";
+    public static final String LEGACY_CATALOG_SPEC_VERSION = "1.0";
+    
+    public static final String DISCOVERY_SPEC_VERSION = "0.9";
+    
+    public static final String MEDIA_TYPE_AI_CATALOG = "application/ai-catalog+json";
     
     public static final String BASE_CONTEXT = "https://agenticresourcediscovery.org/context/v1";
     

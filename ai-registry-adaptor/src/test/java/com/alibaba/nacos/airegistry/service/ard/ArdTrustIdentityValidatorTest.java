@@ -81,7 +81,8 @@ class ArdTrustIdentityValidatorTest {
     
     @Test
     void shouldRejectMalformedRecognizedIdentities() {
-        for (String identity : List.of(" https://example.com", "https://example.com ", "https:",
+        for (String identity : List.of("/id", "relative", " https://example.com",
+            "https://example.com ", "https:",
             "https:example.com", "https:///example.com",
             "https://user@example.com/id", "https://example.com:bad/id",
             "https://example.com:/id", "https://example.com:65536/id", "https://exa mple.com",
