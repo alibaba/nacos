@@ -299,6 +299,7 @@ public class AiResourceManager {
                     nv.setDesc(latest.getDesc());
                     nv.setBizTags(latest.getBizTags());
                     nv.setExt(latest.getExt());
+                    nv.setVersionInfo(latest.getVersionInfo());
                 });
         handleStrictCasResult(result);
         String operation =
