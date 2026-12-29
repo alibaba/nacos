@@ -311,6 +311,30 @@ class LdapAuthenticationProviderTest {
     }
     
     @Test
+    void testAuthenticateRejectsDisabledAdminAndLdapUser() {
+        User disabledAdmin = createUser(adminUserName, PasswordEncoderUtil.encode(defaultPassWord));
+        disabledAdmin.setEnabled(false);
+        when(userDetailsService.loadUserByUsername(adminUserName))
+            .thenReturn(new NacosUserDetails(disabledAdmin));
+        
+        Authentication adminResult = ldapAuthenticationProvider.authenticate(
+            new UsernamePasswordAuthenticationToken(adminUserName, defaultPassWord));
+        org.junit.jupiter.api.Assertions.assertNull(adminResult);
+        
+        String ldapUsername = LDAP_PREFIX + normalUserName;
+        User disabledLdap = createUser(ldapUsername, AuthConstants.LDAP_DEFAULT_ENCODED_PASSWORD);
+        disabledLdap.setEnabled(false);
+        when(ldapTemplate.authenticate("", "(" + filterPrefix + "=" + normalUserName + ")",
+            defaultPassWord)).thenReturn(true);
+        when(userDetailsService.loadUserByUsername(ldapUsername))
+            .thenReturn(new NacosUserDetails(disabledLdap));
+        
+        Authentication ldapResult = ldapAuthenticationProvider.authenticate(
+            new UsernamePasswordAuthenticationToken(normalUserName, defaultPassWord));
+        org.junit.jupiter.api.Assertions.assertNull(ldapResult);
+    }
+    
+    @Test
     void testSupportsOnlyUsernamePasswordAuthenticationToken() {
         assertTrue(ldapAuthenticationProvider.supports(UsernamePasswordAuthenticationToken.class));
         assertFalse(ldapAuthenticationProvider.supports(Authentication.class));
