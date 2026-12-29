@@ -119,6 +119,10 @@ public class LdapAuthenticationManager extends AbstractAuthenticationManager {
             throw new AccessException("user not found");
         }
         
+        if (!userDetails.isEnabled()) {
+            throw new AccessException(AuthConstants.INVALID_CREDENTIALS_MESSAGE);
+        }
+        
         return new NacosUser(userDetails.getUsername(),
             jwtTokenManager.createToken(userDetails.getUsername()));
     }
