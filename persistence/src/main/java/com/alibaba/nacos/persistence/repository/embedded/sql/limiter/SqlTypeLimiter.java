@@ -24,6 +24,7 @@ import com.alibaba.nacos.sys.env.EnvUtil;
 import java.sql.SQLException;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -109,7 +110,7 @@ public class SqlTypeLimiter implements SqlLimiter {
         if (-1 == firstTokenIndex) {
             throwException(trimmedSql);
         }
-        String firstToken = trimmedSql.substring(0, firstTokenIndex).toUpperCase();
+        String firstToken = trimmedSql.substring(0, firstTokenIndex).toUpperCase(Locale.ROOT);
         if (allowedDmlSqls.contains(firstToken)) {
             return;
         }
@@ -141,7 +142,7 @@ public class SqlTypeLimiter implements SqlLimiter {
             secondTokenIndex = trimmedSql.length();
         }
         String secondToken =
-            trimmedSql.substring(firstTokenIndex + 1, secondTokenIndex).toUpperCase();
+            trimmedSql.substring(firstTokenIndex + 1, secondTokenIndex).toUpperCase(Locale.ROOT);
         if (!allowedDdlScopes.contains(secondToken)) {
             throwException(trimmedSql);
         }
