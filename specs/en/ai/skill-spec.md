@@ -207,6 +207,16 @@ including replacements and snapshots. The manifest, `files`, `resourceMetadata`,
 `format` retain per-file access. Legacy `storageVersion` overrides the logical
 version when locating physical objects.
 
+The upload policy applies at ingestion. Internal archives use stable bounds of
+2,048 entries including `SKILL.md` and 128 MiB of expanded content including
+Base64 text. Lowering the upload limits must allow existing archives to be
+read, searched and repacked for publication within those bounds.
+
+Archive writes remove standalone `.` directory segments before building ZIP
+entries, logical paths, resource metadata and the content digest. Reject
+collisions before saving the object. Keep path safety checks and the existing
+per-file layout unchanged.
+
 Search reads only the first ZIP entry, which must be `SKILL.md`, directly from
 storage. Full reads validate paths, uniqueness, file membership and expanded
 size, preserving empty files and Base64 markers. Ordinary reads may cache an

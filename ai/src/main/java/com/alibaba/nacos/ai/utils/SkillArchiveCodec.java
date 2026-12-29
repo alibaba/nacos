@@ -42,6 +42,12 @@ public final class SkillArchiveCodec {
     
     private static final String MAIN = "SKILL.md";
     
+    // Persisted bundles must remain readable and publishable after upload settings change.
+    private static final int MAX_ENTRIES = 2048;
+    
+    // Includes Base64 expansion of binary resources in the stored representation.
+    private static final long MAX_EXPANDED_BYTES = 128L * 1024 * 1024;
+    
     private SkillArchiveCodec() {
     }
     
@@ -49,15 +55,18 @@ public final class SkillArchiveCodec {
      * Pack normalized files in descriptor order, with SKILL.md first.
      */
     public static byte[] encode(Map<String, String> files) throws NacosException {
-        if (StringUtils.isBlank(files.get(MAIN))
-            || files.size() > SkillZipParser.resolveMaxZipEntries()) {
-            throw invalidArchive("missing SKILL.md or too many entries");
+        if (StringUtils.isBlank(files.get(MAIN))) {
+            throw invalidArchive("missing SKILL.md");
+        }
+        if (files.size() > MAX_ENTRIES) {
+            throw new NacosException(NacosException.INVALID_PARAM,
+                "Too many Skill archive entries");
         }
         if (!MAIN.equals(files.keySet().iterator().next())) {
             throw invalidArchive("SKILL.md must be first");
         }
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        long remaining = expandedLimit();
+        long remaining = MAX_EXPANDED_BYTES;
         try (ZipOutputStream out = new ZipOutputStream(bytes)) {
             out.setLevel(Deflater.BEST_SPEED);
             for (Map.Entry<String, String> file : files.entrySet()) {
@@ -66,7 +75,8 @@ public final class SkillArchiveCodec {
                 byte[] content = file.getValue().getBytes(StandardCharsets.UTF_8);
                 remaining -= content.length;
                 if (remaining < 0) {
-                    throw invalidArchive("expanded size limit exceeded");
+                    throw new NacosException(NacosException.INVALID_PARAM,
+                        "Skill archive expanded size limit exceeded");
                 }
                 out.putNextEntry(new ZipEntry(path));
                 out.write(content);
@@ -83,12 +93,12 @@ public final class SkillArchiveCodec {
      */
     public static Map<String, byte[]> decode(byte[] archive, List<String> files)
         throws NacosException {
-        if (files.size() > SkillZipParser.resolveMaxZipEntries()) {
+        if (files.size() > MAX_ENTRIES) {
             throw invalidArchive("too many entries");
         }
         Map<String, byte[]> contents = new HashMap<>();
         try (ZipInputStream in = open(archive)) {
-            long remaining = expandedLimit();
+            long remaining = MAX_EXPANDED_BYTES;
             ZipEntry entry;
             while ((entry = in.getNextEntry()) != null) {
                 String path = entry.getName();
@@ -122,7 +132,7 @@ public final class SkillArchiveCodec {
             if (entry == null || !MAIN.equals(entry.getName())) {
                 throw invalidArchive("expected SKILL.md first");
             }
-            byte[] bytes = readEntry(in, expandedLimit());
+            byte[] bytes = readEntry(in, MAX_EXPANDED_BYTES);
             if (bytes.length == 0) {
                 throw invalidArchive("empty SKILL.md");
             }
@@ -156,12 +166,6 @@ public final class SkillArchiveCodec {
             bytes.write(buffer, 0, count);
         }
         return bytes.toByteArray();
-    }
-    
-    private static long expandedLimit() {
-        // Base64 uses four bytes for each three input bytes, with padding per resource.
-        return (SkillZipParser.resolveMaxUncompressedBytes() / 3
-            + SkillZipParser.resolveMaxZipEntries()) * 4;
     }
     
     private static void validatePath(String path) throws NacosException {

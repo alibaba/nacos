@@ -38,6 +38,7 @@ import com.alibaba.nacos.ai.storage.AiResourceStorageProviderRouter;
 import com.alibaba.nacos.ai.utils.AiResourceVersionStorageJsonUtil;
 import com.alibaba.nacos.ai.utils.SkillArchiveCodec;
 import com.alibaba.nacos.ai.utils.SkillContentDigestUtils;
+import com.alibaba.nacos.ai.utils.SkillZipParser;
 import com.alibaba.nacos.api.ai.model.skills.BatchUploadItemResult;
 import com.alibaba.nacos.api.ai.model.skills.BatchUploadResult;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
@@ -95,6 +96,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
@@ -763,6 +765,60 @@ class SkillOperationServiceImplExtensionTest {
         assertEquals("public:demo:draft:" + file, key.getValue().getKey());
         verify(mockStorage, never()).save(any(), any());
         assertEquals(1, decisions.get());
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"./docs/a.txt", "docs/./a.txt", "./docs/././a.txt", "docs/a.txt"})
+    void testArchiveNormalizesRelativePathsBeforeMetadataAndDigest(String path) throws Exception {
+        byte[] zip = buildZip(Map.of("SKILL.md", "---\nname: demo\ndescription: test\n---\nbody",
+            path, "hello"));
+        Skill single = SkillZipParser.parseSkillFromZip(zip, NS);
+        Skill batch = SkillZipParser.parseMultipleSkillsFromZip(zip, NS).getSkills().get(0);
+        SkillDraftSupport support =
+            (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
+        AiResourceStorage binary = mock(AiResourceStorage.class);
+        when(binary.type()).thenReturn("binary");
+        AiResourceStorageRouter.join(binary);
+        Map<String, byte[]> objects = new HashMap<>();
+        doAnswer(call -> {
+            objects.put(call.<StorageKey>getArgument(0).getKey(), call.getArgument(1));
+            return null;
+        }).when(binary).save(any(), any());
+        when(binary.get(any()))
+            .thenAnswer(call -> objects.get(call.<StorageKey>getArgument(0).getKey()));
+        
+        for (Skill skill : List.of(single, batch)) {
+            skill.getResource().values().iterator().next().setMetadata(Map.of("author", "alice"));
+            String json = support.writeSkillArchiveToStorage(NS, skill, "v2", "binary");
+            Map<?, ?> descriptor = JacksonUtils.toObj(json, Map.class);
+            assertEquals(List.of("SKILL.md", "docs/a.txt"), descriptor.get("files"));
+            assertEquals(Map.of("docs/a.txt", Map.of("author", "alice")),
+                descriptor.get("resourceMetadata"));
+            Skill result = support.loadSkillFromStorage(NS, "demo", "v2", json);
+            SkillResource resource =
+                result.getResource().get(SkillUtils.generateResourceId("docs", "a.txt"));
+            assertEquals("hello", resource.getContent());
+            assertEquals(Map.of("author", "alice"), resource.getMetadata());
+            assertEquals(SkillContentDigestUtils.computeContentMd5(result),
+                descriptor.get("contentMd5"));
+        }
+        assertEquals(List.of("SKILL.md", path),
+            support.writeSkillToStorage(NS, single, "v1", "nacos_config"));
+    }
+    
+    @Test
+    void testArchiveRejectsCollisionsBeforeSaving() throws Exception {
+        byte[] zip = buildZip(Map.of("SKILL.md", "---\nname: demo\ndescription: test\n---\nbody",
+            "docs/a.txt", "first", "docs/./a.txt", "second"));
+        Skill skill = SkillZipParser.parseSkillFromZip(zip, NS);
+        SkillDraftSupport support =
+            (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
+        AiResourceStorage binary = mock(AiResourceStorage.class);
+        when(binary.type()).thenReturn("binary");
+        AiResourceStorageRouter.join(binary);
+        assertEquals(NacosException.INVALID_PARAM, assertThrows(NacosException.class,
+            () -> support.writeSkillArchiveToStorage(NS, skill, "v1", "binary")).getErrCode());
+        verify(binary, never()).save(any(), any());
     }
     
     @Test

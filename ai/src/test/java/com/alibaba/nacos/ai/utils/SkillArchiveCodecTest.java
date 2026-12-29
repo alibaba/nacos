@@ -60,13 +60,13 @@ class SkillArchiveCodecTest {
     }
     
     @Test
-    void configuredEntryLimitIncludesTheMainFile() throws Exception {
+    void persistedEntriesSurviveLowerUploadLimitAndCanBeRepacked() throws Exception {
         ConfigurableEnvironment original = EnvUtil.getEnvironment();
         try {
             EnvUtil.setEnvironment(new MockEnvironment().withProperty(
                 SkillZipParser.CONFIG_MAX_ZIP_ENTRIES, "1000"));
             Map<String, String> files = new LinkedHashMap<>();
-            files.put("SKILL.md", "body");
+            files.put("SKILL.md", "---\nname: demo\ndescription: test\n---\nbody");
             for (int count : List.of(50, 200, 1000)) {
                 while (files.size() < count) {
                     files.put("assets/" + files.size() + ".txt", "");
@@ -75,27 +75,63 @@ class SkillArchiveCodecTest {
                 assertEquals(count,
                     SkillArchiveCodec.decode(archive, List.copyOf(files.keySet())).size());
             }
-            files.put("assets/1000.txt", "");
-            assertThrows(NacosException.class, () -> SkillArchiveCodec.encode(files));
+            byte[] archive = SkillArchiveCodec.encode(files);
+            assertEquals(999,
+                SkillZipParser.parseSkillFromZip(archive, "public").getResource().size());
+            EnvUtil.setEnvironment(new MockEnvironment());
+            assertEquals(1000,
+                SkillArchiveCodec.decode(archive, List.copyOf(files.keySet())).size());
+            assertThrows(NacosException.class,
+                () -> SkillZipParser.parseSkillFromZip(archive, "public"));
+            assertEquals(1000, SkillArchiveCodec.decode(SkillArchiveCodec.encode(files),
+                List.copyOf(files.keySet())).size());
         } finally {
             EnvUtil.setEnvironment(original);
         }
     }
     
     @Test
-    void searchStopsAtFirstEntryAndFullReadBoundsExpansion() throws Exception {
+    void persistedContentAndSearchSurviveLowerUploadSizeLimit() throws Exception {
         ConfigurableEnvironment original = EnvUtil.getEnvironment();
         try {
+            String large = "x".repeat(1_500_000);
+            byte[] bytes = large.getBytes(StandardCharsets.UTF_8);
+            EnvUtil.setEnvironment(new MockEnvironment().withProperty(
+                SkillZipParser.CONFIG_MAX_UNCOMPRESSED_SIZE_MB, "2"));
+            Map<String, String> files = new LinkedHashMap<>();
+            files.put("SKILL.md", "body");
+            files.put("large.txt", large);
+            byte[] archive = SkillArchiveCodec.encode(files);
+            byte[] largeMain = SkillArchiveCodec.encode(Map.of("SKILL.md", large));
             EnvUtil.setEnvironment(new MockEnvironment().withProperty(
                 SkillZipParser.CONFIG_MAX_UNCOMPRESSED_SIZE_MB, "1"));
-            byte[] archive = archive("SKILL.md", "large.txt");
-            assertArrayEquals("SKILL.md".getBytes(StandardCharsets.UTF_8),
-                SkillArchiveCodec.readMain(archive));
-            assertThrows(NacosException.class,
-                () -> SkillArchiveCodec.decode(archive, List.of("SKILL.md", "large.txt")));
+            assertArrayEquals(bytes, SkillArchiveCodec.decode(archive,
+                List.copyOf(files.keySet())).get("large.txt"));
+            assertArrayEquals(bytes, SkillArchiveCodec.readMain(largeMain));
+            assertArrayEquals(bytes, SkillArchiveCodec.readMain(
+                SkillArchiveCodec.encode(Map.of("SKILL.md", large))));
         } finally {
             EnvUtil.setEnvironment(original);
         }
+    }
+    
+    @Test
+    void storageLimitsAreBoundedAndSearchStopsAtTheFirstEntry() throws Exception {
+        Map<String, String> files = new LinkedHashMap<>();
+        files.put("SKILL.md", "body");
+        for (int i = 0; i < 2048; i++) {
+            files.put("docs/" + i, "");
+        }
+        assertEquals(NacosException.INVALID_PARAM, assertThrows(NacosException.class,
+            () -> SkillArchiveCodec.encode(files)).getErrCode());
+        byte[] archive = archive("SKILL.md", "large.txt");
+        assertArrayEquals("SKILL.md".getBytes(StandardCharsets.UTF_8),
+            SkillArchiveCodec.readMain(archive));
+        assertEquals("Invalid Skill archive: too many entries", assertThrows(NacosException.class,
+            () -> SkillArchiveCodec.decode(archive, List.copyOf(files.keySet()))).getErrMsg());
+        assertEquals("Invalid Skill archive: expanded size limit exceeded",
+            assertThrows(NacosException.class, () -> SkillArchiveCodec.decode(archive,
+                List.of("SKILL.md", "large.txt"))).getErrMsg());
     }
     
     private byte[] archive(String... names) throws Exception {
@@ -103,8 +139,14 @@ class SkillArchiveCodecTest {
         try (ZipOutputStream out = new ZipOutputStream(bytes)) {
             for (String name : names) {
                 out.putNextEntry(new ZipEntry(name));
-                out.write("large.txt".equals(name) ? new byte[2 * 1024 * 1024]
-                    : name.getBytes(StandardCharsets.UTF_8));
+                if ("large.txt".equals(name)) {
+                    byte[] block = new byte[1024 * 1024];
+                    for (int i = 0; i < 128; i++) {
+                        out.write(block);
+                    }
+                } else {
+                    out.write(name.getBytes(StandardCharsets.UTF_8));
+                }
                 out.closeEntry();
             }
         }

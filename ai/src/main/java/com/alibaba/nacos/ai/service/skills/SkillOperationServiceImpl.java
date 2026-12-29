@@ -165,6 +165,9 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     private static final Pattern SHORT_SEMVER_VERSION_PATTERN =
         Pattern.compile("\\d+(\\.\\d+){0,2}");
     
+    // Remove only standalone "." directories. Leave unsafe paths for the codec to reject.
+    private static final Pattern ARCHIVE_DOT_DIRECTORY = Pattern.compile("(^|/)(?:\\./)+");
+    
     private final AiResourceStorageRouter storageRouter;
     
     private final AiResourcePersistService aiResourcePersistService;
@@ -1919,10 +1922,29 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         normalizeResources(skill);
         Map<String, String> contents = new LinkedHashMap<>();
         contents.put(SKILL_MD_RESOURCE_NAME, skill.getSkillMd());
+        Map<String, SkillResource> resources = new LinkedHashMap<>();
         if (skill.getResource() != null) {
             for (SkillResource resource : skill.getResource().values()) {
-                if (resource != null && contents.putIfAbsent(buildResourceFilePath(resource),
-                    Objects.toString(resource.getContent(), "")) != null) {
+                if (resource == null) {
+                    continue;
+                }
+                if (StringUtils.isBlank(resource.getName())) {
+                    throw new NacosException(NacosException.INVALID_PARAM,
+                        "Missing Skill archive file name");
+                }
+                String path = ARCHIVE_DOT_DIRECTORY.matcher(buildResourceFilePath(resource))
+                    .replaceAll("$1");
+                // Use the reader's type/name split for the digest, without changing the input paths.
+                SkillResource stored = buildResourceFromStoredFile(path, resource.getContent(),
+                    Collections.emptyMap());
+                stored.setMetadata(resource.getMetadata());
+                String id = SkillUtils.generateResourceId(stored.getType(), stored.getName());
+                if (resources.putIfAbsent(id, stored) != null
+                    || contents.putIfAbsent(path,
+                        Objects.toString(stored.getContent(), "")) != null) {
+                    LOGGER.warn(
+                        "Rejected duplicate Skill archive path, namespace={}, skill={}, version={}",
+                        namespaceId, skill.getName(), version);
                     throw new NacosException(NacosException.INVALID_PARAM,
                         "Duplicate Skill archive path");
                 }
@@ -1933,8 +1955,13 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             + ".zip";
         StorageKey key = NacosConfigAiResourceStorage.buildStorageKey(provider, namespaceId,
             skill.getName(), version, file);
-        Map<String, Object> descriptor = buildStorageDescriptor(namespaceId, skill, version,
-            new ArrayList<>(contents.keySet()), SkillContentDigestUtils.computeContentMd5(skill),
+        Skill storedSkill = new Skill();
+        storedSkill.setName(skill.getName());
+        storedSkill.setSkillMd(skill.getSkillMd());
+        storedSkill.setResource(resources);
+        Map<String, Object> descriptor = buildStorageDescriptor(namespaceId, storedSkill, version,
+            new ArrayList<>(contents.keySet()),
+            SkillContentDigestUtils.computeContentMd5(storedSkill),
             provider, skill.getSkillMd());
         descriptor.put("format", AiResourceVersionStorageJsonUtil.ARCHIVE_FORMAT);
         descriptor.put(AiResourceVersionStorageJsonUtil.ARCHIVE_FILE, file);
