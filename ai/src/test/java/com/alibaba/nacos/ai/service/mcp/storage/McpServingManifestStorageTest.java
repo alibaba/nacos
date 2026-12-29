@@ -45,6 +45,7 @@ import java.util.Arrays;
 import java.util.Collections;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -53,6 +54,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.ArgumentMatchers.same;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -108,6 +110,32 @@ class McpServingManifestStorageTest {
         when(configQueryChainService.handle(any(ConfigQueryChainRequest.class)))
             .thenReturn(response);
         assertNull(storage.get("public", MCP_ID));
+    }
+    
+    @Test
+    void testGetRetriesConflictUntilManifestIsFound() throws Exception {
+        ConfigQueryChainResponse conflict = conflictResponse();
+        ConfigQueryChainResponse found = foundResponse(JacksonUtils.toJson(manifest()));
+        when(configQueryChainService.handle(any(ConfigQueryChainRequest.class)))
+            .thenReturn(conflict, found);
+        
+        McpServerVersionInfo result = storage.get("public", MCP_ID);
+        
+        assertNotNull(result);
+        assertEquals(MCP_ID, result.getId());
+        verify(configQueryChainService, times(2)).handle(any(ConfigQueryChainRequest.class));
+    }
+    
+    @Test
+    void testGetRetriesConflictUntilManifestIsAbsent() throws Exception {
+        ConfigQueryChainResponse conflict = conflictResponse();
+        ConfigQueryChainResponse notFound = new ConfigQueryChainResponse();
+        notFound.setStatus(ConfigQueryChainResponse.ConfigQueryStatus.CONFIG_NOT_FOUND);
+        when(configQueryChainService.handle(any(ConfigQueryChainRequest.class)))
+            .thenReturn(conflict, notFound);
+        
+        assertNull(storage.get("public", MCP_ID));
+        verify(configQueryChainService, times(2)).handle(any(ConfigQueryChainRequest.class));
     }
     
     @Test
@@ -337,6 +365,13 @@ class McpServingManifestStorageTest {
         McpServerVersionInfo result = new McpServerVersionInfo();
         result.setId(MCP_ID);
         result.setName("demo");
+        return result;
+    }
+    
+    private ConfigQueryChainResponse conflictResponse() {
+        ConfigQueryChainResponse result = new ConfigQueryChainResponse();
+        result.setStatus(ConfigQueryChainResponse.ConfigQueryStatus.CONFIG_QUERY_CONFLICT);
+        result.setMessage("conflict");
         return result;
     }
     
