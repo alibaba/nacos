@@ -668,6 +668,13 @@ public class ConfigControllerV3 {
                 failedData.put("succCount", 0);
                 return Result.failure(ErrorCode.METADATA_ILLEGAL, failedData);
             }
+            try {
+                configExportItem.setConfigTags(
+                    ParamUtils.normalizeImportConfigTags(configExportItem.getConfigTags()));
+            } catch (NacosException e) {
+                failedData.put("succCount", 0);
+                return Result.failure(ErrorCode.METADATA_ILLEGAL, failedData);
+            }
         }
         
         List<ZipUtils.ZipItem> zipItemList = unziped.getZipItemList();
@@ -724,6 +731,7 @@ public class ConfigControllerV3 {
             ci.setType(configExportItem.getType());
             ci.setDesc(configExportItem.getDesc());
             ci.setAppName(configExportItem.getAppName());
+            ci.setConfigTags(configExportItem.getConfigTags());
             ci.setTenant(namespaceId);
             ci.setEncryptedDataKey(pair.getFirst());
             ci.setCreateUser(srcUser);
@@ -760,6 +768,8 @@ public class ConfigControllerV3 {
             configMetadataItem.setDesc(ci.getDesc());
             configMetadataItem.setGroup(ci.getGroup());
             configMetadataItem.setType(ci.getType());
+            configMetadataItem
+                .setConfigTags(ci.getConfigTags() == null ? StringUtils.EMPTY : ci.getConfigTags());
             configMetadataItems.add(configMetadataItem);
             Pair<String, String> pair =
                 EncryptionHandler.decryptHandler(ci.getDataId(), ci.getEncryptedDataKey(),

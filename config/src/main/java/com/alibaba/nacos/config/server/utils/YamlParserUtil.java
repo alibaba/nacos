@@ -131,7 +131,13 @@ public class YamlParserUtil {
                     propertyValues.forEach(metadata -> {
                         ScalarNode keyNode = (ScalarNode) metadata.getKeyNode();
                         ScalarNode valueNode = (ScalarNode) metadata.getValueNode();
-                        metadataMap.put(keyNode.getValue(), valueNode.getValue());
+                        String propertyName = keyNode.getValue();
+                        String propertyValue = valueNode.getValue();
+                        if ("configTags".equals(propertyName)
+                            && Tag.NULL.equals(valueNode.getTag())) {
+                            propertyValue = null;
+                        }
+                        metadataMap.put(propertyName, propertyValue);
                     });
                     configExportItem.setDataId(metadataMap.get("dataId"));
                     configExportItem.setGroup(metadataMap.get("group"));
