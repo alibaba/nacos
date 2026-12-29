@@ -155,6 +155,23 @@ class McpServerValidationServiceTest {
     }
     
     @Test
+    void validateServersWithIllegalVersion() throws NacosException {
+        McpServerDetailInfo illegal = createValidServer();
+        illegal.getVersionDetail().setVersion("1.1.0+build.5");
+        
+        McpServerImportValidationResult result = mcpServerValidationService
+            .validateServers("test-namespace", List.of(createValidServer(), illegal));
+        
+        assertFalse(result.isValid());
+        assertEquals(1, result.getValidCount());
+        assertEquals(1, result.getInvalidCount());
+        McpServerValidationItem item = result.getServers().get(1);
+        assertEquals(McpServerValidationConstants.STATUS_INVALID, item.getStatus());
+        assertEquals(1, item.getErrors().size());
+        assertTrue(item.getErrors().get(0).contains("1.1.0+build.5"));
+    }
+    
+    @Test
     void validateServersWithDuplicateServerInBatch() throws NacosException {
         final String namespaceId = "test-namespace";
         List<McpServerDetailInfo> servers = new ArrayList<>();

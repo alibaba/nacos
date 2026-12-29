@@ -1693,6 +1693,10 @@ public class McpLifecycleOperationService implements McpOperationService {
             throw invalidParameter("MCP server name must not be blank", null);
         }
         ServerVersionDetail versionDetail = requireVersionDetail(serverSpecification);
+        if (!McpConfigUtils.isValidVersion(versionDetail.getVersion())) {
+            throw invalidParameter("MCP server version `" + versionDetail.getVersion()
+                + "` is illegal, only letters, digits and `_-.:` are allowed", null);
+        }
         return new VersionIdentity(serverSpecification.getName(), versionDetail.getVersion());
     }
     

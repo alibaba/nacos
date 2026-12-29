@@ -269,6 +269,13 @@ class LegacyMcpOperationServiceTest {
         NacosException invalidIdError = assertThrows(NacosException.class,
             () -> service.createMcpServer(NAMESPACE_ID, invalid, null, null, null));
         assertTrue(invalidIdError.getMessage().contains("uuid pattern"));
+        
+        NacosException illegalVersion = assertThrows(NacosException.class,
+            () -> service.updateMcpServer(NAMESPACE_ID, true,
+                specification("1.0.0+build.5", "illegal"), null, null, null, false));
+        assertEquals(NacosException.INVALID_PARAM, illegalVersion.getErrCode());
+        assertTrue(illegalVersion.getMessage().contains("1.0.0+build.5"));
+        verify(versionStorageService, never()).save(any(), any());
     }
     
     @Test
