@@ -134,9 +134,10 @@ class DatasourceMapperDefaultMethodTest {
         assertTrue(result.getSql().contains("type IN (?"));
         assertEquals(Arrays.asList("namespace", "resource", "tag", "skill", "prompt"),
             result.getParamList());
-        assertEquals(" ORDER BY download_count DESC", mapper.resolveOrderByClause(context));
+        assertEquals(" ORDER BY download_count DESC, id DESC",
+            mapper.resolveOrderByClause(context));
         context.putWhereParameter(FieldConstant.ORDER_BY, "unknown");
-        assertEquals(" ORDER BY gmt_modified DESC", mapper.resolveOrderByClause(context));
+        assertEquals(" ORDER BY gmt_modified DESC, id DESC", mapper.resolveOrderByClause(context));
     }
     
     @Test

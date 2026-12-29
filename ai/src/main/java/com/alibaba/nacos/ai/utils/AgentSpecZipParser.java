@@ -22,7 +22,7 @@ import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpecResource;
 import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpecUtils;
 import com.alibaba.nacos.api.ai.model.skills.SkillUtils;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
-import com.alibaba.nacos.api.exception.runtime.NacosRuntimeException;
+import com.alibaba.nacos.api.exception.runtime.NacosDeserializationException;
 import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.common.utils.StringUtils;
@@ -137,13 +137,12 @@ public class AgentSpecZipParser {
                 throw manifestNotFoundException();
             }
             return parseAgentSpec(entries, manifestEntry, namespaceId);
-        } catch (NacosApiException e) {
-            throw e;
-        } catch (Exception e) {
-            LOGGER.error("Failed to parse AgentSpec zip file", e);
+        } catch (ZipValidationException e) {
+            throw e.asApiException();
+        } catch (IOException e) {
+            LOGGER.warn("Failed to parse AgentSpec zip file", e);
             throw new NacosApiException(NacosApiException.INVALID_PARAM,
-                ErrorCode.PARSING_DATA_FAILED,
-                "Failed to parse zip file: " + e.getMessage());
+                ErrorCode.PARSING_DATA_FAILED, e, "Failed to parse zip file");
         }
     }
     
@@ -179,18 +178,12 @@ public class AgentSpecZipParser {
                 result.add(agentSpec);
             }
             return result;
-        } catch (NacosApiException e) {
-            throw e;
+        } catch (ZipValidationException e) {
+            throw e.asApiException();
         } catch (IOException e) {
-            LOGGER.error("Failed to read multi-AgentSpec zip file", e);
+            LOGGER.warn("Failed to parse multi-AgentSpec zip file", e);
             throw new NacosApiException(NacosApiException.INVALID_PARAM,
-                ErrorCode.PARAMETER_VALIDATE_ERROR, e,
-                "Failed to read agentspec zip archive");
-        } catch (Exception e) {
-            LOGGER.error("Failed to parse multi-AgentSpec zip file", e);
-            throw new NacosApiException(NacosApiException.INVALID_PARAM,
-                ErrorCode.PARSING_DATA_FAILED,
-                "Failed to parse zip file: " + e.getMessage());
+                ErrorCode.PARSING_DATA_FAILED, e, "Failed to parse zip file");
         }
     }
     
@@ -310,10 +303,10 @@ public class AgentSpecZipParser {
         Map<String, Object> root;
         try {
             root = JacksonUtils.toObj(manifestContent, Map.class);
-        } catch (Exception e) {
+        } catch (NacosDeserializationException e) {
             return null;
         }
-        Object workerObj = root.get("worker");
+        Object workerObj = root == null ? null : root.get("worker");
         if (!(workerObj instanceof Map)) {
             return null;
         }
@@ -420,7 +413,8 @@ public class AgentSpecZipParser {
         ZipEntryData manifestEntry, String namespaceId) throws NacosApiException {
         String manifestContent = new String(manifestEntry.data, StandardCharsets.UTF_8);
         if (StringUtils.isBlank(manifestContent)) {
-            throw manifestNotFoundException();
+            throw new NacosApiException(NacosApiException.INVALID_PARAM,
+                ErrorCode.PARAMETER_VALIDATE_ERROR, "manifest.json content is empty");
         }
         AgentSpec agentSpec = parseManifest(manifestContent, namespaceId);
         List<ZipEntryData> resourceEntries =
@@ -452,13 +446,17 @@ public class AgentSpecZipParser {
      *       to prevent entry-count flooding attacks</li>
      * </ul>
      *
-     * <p>Security-limit violations are reported as {@link NacosRuntimeException} (not {@link IOException})
+     * <p>Security-limit violations are reported as {@link ZipValidationException} (not {@link IOException})
      * because they represent invalid user input rather than an underlying I/O failure. The caller
      * {@link #parseAgentSpecFromZip(byte[], String)} and
      * {@link #parseMultipleAgentSpecsFromZip(byte[], String)} translate them into a
      * {@link NacosApiException} for the HTTP layer.
      */
     private static List<ZipEntryData> unzipToEntries(byte[] zipBytes) throws IOException {
+        // A short stream may be treated as an empty archive by the streaming reader.
+        if (zipBytes.length < 22 || !ZipArchiveInputStream.matches(zipBytes, zipBytes.length)) {
+            throw new IOException("Invalid ZIP header");
+        }
         final int maxEntries = resolveMaxZipEntries();
         final long maxUncompressedBytes = resolveMaxUncompressedBytes();
         List<ZipEntryData> result = new ArrayList<>();
@@ -473,14 +471,14 @@ public class AgentSpecZipParser {
             while ((entry = zis.getNextEntry()) != null) {
                 entryCount++;
                 if (entryCount > maxEntries) {
-                    throw new NacosRuntimeException(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(),
+                    throw new ZipValidationException(
                         "ZIP file contains too many entries (max " + maxEntries + ")");
                 }
                 String normalizedName = normalizeEntryName(entry.getName());
-                SkillUtils.validatePathSafety(normalizedName);
+                ZipValidationException.validatePath(normalizedName);
                 if (StringUtils.isNotBlank(normalizedName)
                     && !seenEntryNames.add(normalizedName)) {
-                    throw new NacosRuntimeException(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(),
+                    throw new ZipValidationException(
                         "ZIP file contains duplicate entry path: " + normalizedName);
                 }
                 boolean shouldStore = !entry.isDirectory()
@@ -491,10 +489,8 @@ public class AgentSpecZipParser {
                 while ((n = zis.read(buffer)) != -1) {
                     totalSize += n;
                     if (totalSize > maxUncompressedBytes) {
-                        throw new NacosRuntimeException(
-                            ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(),
-                            "ZIP decompressed size exceeds limit ("
-                                + (maxUncompressedBytes / 1024 / 1024) + "MB)");
+                        throw new ZipValidationException("ZIP decompressed size exceeds limit ("
+                            + (maxUncompressedBytes / 1024 / 1024) + "MB)");
                     }
                     if (out != null) {
                         out.write(buffer, 0, n);
@@ -575,14 +571,14 @@ public class AgentSpecZipParser {
         Map<String, Object> root;
         try {
             root = JacksonUtils.toObj(manifestContent, Map.class);
-        } catch (Exception e) {
+        } catch (NacosDeserializationException e) {
             throw new NacosApiException(NacosApiException.INVALID_PARAM,
                 ErrorCode.PARAMETER_VALIDATE_ERROR,
                 "manifest.json is not valid JSON: " + e.getMessage());
         }
         
         String suggestedName = null;
-        Object workerObj = root.get("worker");
+        Object workerObj = root == null ? null : root.get("worker");
         if (workerObj instanceof Map) {
             Map<String, Object> workerMap = (Map<String, Object>) workerObj;
             Object nameObj = workerMap.get("suggested_name");

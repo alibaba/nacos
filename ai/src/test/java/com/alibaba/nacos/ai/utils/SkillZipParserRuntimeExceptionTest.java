@@ -119,8 +119,7 @@ class SkillZipParserRuntimeExceptionTest {
             SkillZipParser.parseSkillFromZip(zipBytes, NAMESPACE_ID);
             fail("Expected the too-many-entries zip to be rejected, but parsing succeeded");
         } catch (NacosApiException e) {
-            // The outer catch (Exception e) inside parseSkillFromZip must still catch the runtime
-            // exception and translate it into NacosApiException, so the HTTP layer is unaffected.
+            assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), e.getDetailErrCode());
             assertTrue(e.getMessage().contains("too many entries"),
                 "NacosApiException should propagate the underlying message, got: "
                     + e.getMessage());
@@ -136,6 +135,7 @@ class SkillZipParserRuntimeExceptionTest {
             SkillZipParser.parseSkillFromZip(zipBytes, NAMESPACE_ID);
             fail("Expected the zip-bomb zip to be rejected, but parsing succeeded");
         } catch (NacosApiException e) {
+            assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), e.getDetailErrCode());
             assertTrue(e.getMessage().contains("decompressed size exceeds limit"),
                 "NacosApiException should propagate the underlying message, got: "
                     + e.getMessage());
@@ -154,6 +154,7 @@ class SkillZipParserRuntimeExceptionTest {
             SkillZipParser.parseSkillFromZip(baos.toByteArray(), NAMESPACE_ID);
             fail("Expected the Windows-drive-path zip to be rejected, but parsing succeeded");
         } catch (NacosApiException e) {
+            assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), e.getDetailErrCode());
             assertTrue(e.getMessage().contains("Absolute path"));
         }
     }
@@ -171,6 +172,7 @@ class SkillZipParserRuntimeExceptionTest {
             SkillZipParser.parseSkillFromZip(baos.toByteArray(), NAMESPACE_ID);
             fail("Expected duplicate normalized entry paths to be rejected, but parsing succeeded");
         } catch (NacosApiException e) {
+            assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), e.getDetailErrCode());
             assertTrue(e.getMessage().contains("duplicate entry path"));
         }
     }

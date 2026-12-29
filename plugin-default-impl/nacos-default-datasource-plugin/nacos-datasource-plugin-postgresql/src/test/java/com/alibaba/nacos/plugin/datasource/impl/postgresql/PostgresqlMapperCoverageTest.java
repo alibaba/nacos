@@ -239,7 +239,7 @@ class PostgresqlMapperCoverageTest {
                 + "ext,c_from,version_info,meta_version,scope,owner,download_count "
                 + "FROM ai_resource WHERE namespace_id = ? AND name LIKE ? "
                 + "AND biz_tags LIKE ? AND type = ? AND scope = ? AND owner = ? "
-                + "ORDER BY download_count DESC LIMIT 7 OFFSET 3",
+                + "ORDER BY download_count DESC, id DESC LIMIT 7 OFFSET 3",
             namespaceId, "nacos", "tag", "mcp", "public", "owner");
         
         MapperContext alwaysEmptyContext = new MapperContext(startRow, pageSize);
@@ -249,7 +249,7 @@ class PostgresqlMapperCoverageTest {
             "SELECT id,gmt_create,gmt_modified,name,type,c_desc,status,namespace_id,biz_tags,"
                 + "ext,c_from,version_info,meta_version,scope,owner,download_count "
                 + "FROM ai_resource WHERE namespace_id = ? AND 1 = ? "
-                + "ORDER BY gmt_modified DESC LIMIT 7 OFFSET 3",
+                + "ORDER BY gmt_modified DESC, id DESC LIMIT 7 OFFSET 3",
             namespaceId, 0);
         
         MapperContext orContext = new MapperContext(startRow, pageSize);
@@ -262,7 +262,7 @@ class PostgresqlMapperCoverageTest {
             "SELECT id,gmt_create,gmt_modified,name,type,c_desc,status,namespace_id,biz_tags,"
                 + "ext,c_from,version_info,meta_version,scope,owner,download_count "
                 + "FROM ai_resource WHERE namespace_id = ? AND ( status = ? OR type IN (?, ?) ) "
-                + "ORDER BY gmt_modified DESC LIMIT 7 OFFSET 3",
+                + "ORDER BY gmt_modified DESC, id DESC LIMIT 7 OFFSET 3",
             namespaceId, "stable", "mcp", "a2a");
     }
     
@@ -276,7 +276,7 @@ class PostgresqlMapperCoverageTest {
             "SELECT id,gmt_create,gmt_modified,type,author,name,c_desc,status,version,namespace_id,"
                 + "storage,publish_pipeline_info,download_count FROM ai_resource_version "
                 + "WHERE namespace_id = ? AND name = ? AND type = ? AND status = ? "
-                + "AND version = ? ORDER BY gmt_modified DESC LIMIT 7 OFFSET 3",
+                + "AND version = ? ORDER BY gmt_modified DESC, id DESC LIMIT 7 OFFSET 3",
             namespaceId, "nacos", "mcp", "stable", "1.0.0");
         
         MapperContext minimalContext = new MapperContext(startRow, pageSize);
@@ -288,7 +288,7 @@ class PostgresqlMapperCoverageTest {
         assertResult(mapper.findAiResourceVersionFetchRows(minimalContext),
             "SELECT id,gmt_create,gmt_modified,type,author,name,c_desc,status,version,namespace_id,"
                 + "storage,publish_pipeline_info,download_count FROM ai_resource_version "
-                + "WHERE namespace_id = ? AND name = ? ORDER BY gmt_modified DESC LIMIT 7 OFFSET 3",
+                + "WHERE namespace_id = ? AND name = ? ORDER BY gmt_modified DESC, id DESC LIMIT 7 OFFSET 3",
             namespaceId, "nacos");
     }
     

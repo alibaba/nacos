@@ -62,15 +62,15 @@ public interface AiResourceMapper extends Mapper {
      * prevent SQL injection.
      *
      * @param context mapper context that may contain an {@link FieldConstant#ORDER_BY} parameter
-     * @return SQL ORDER BY clause, e.g. {@code " ORDER BY download_count DESC"} or {@code " ORDER BY gmt_modified DESC"}
+     * @return SQL ORDER BY clause, e.g. {@code " ORDER BY download_count DESC, id DESC"} or {@code " ORDER BY gmt_modified DESC, id DESC"}
      */
     default String resolveOrderByClause(MapperContext context) {
         Object orderBy = context.getWhereParameter(FieldConstant.ORDER_BY);
         if (orderBy != null
             && FieldConstant.ORDER_BY_DOWNLOAD_COUNT.equals(String.valueOf(orderBy))) {
-            return " ORDER BY download_count DESC";
+            return " ORDER BY download_count DESC, id DESC";
         }
-        return " ORDER BY gmt_modified DESC";
+        return " ORDER BY gmt_modified DESC, id DESC";
     }
     
     /**

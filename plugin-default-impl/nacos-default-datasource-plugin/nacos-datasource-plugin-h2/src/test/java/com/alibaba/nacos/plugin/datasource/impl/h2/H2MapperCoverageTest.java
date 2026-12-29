@@ -193,7 +193,7 @@ class H2MapperCoverageTest {
             namespaceId, "nacos", "tag", "mcp", "public", "owner");
         assertSqlContains(mapper.findAiResourceFetchRows(context),
             "name LIKE ? ESCAPE '\\'", "biz_tags LIKE ? ESCAPE '\\'",
-            "ORDER BY download_count DESC OFFSET 3 ROWS FETCH NEXT 7 ROWS ONLY");
+            "ORDER BY download_count DESC, id DESC OFFSET 3 ROWS FETCH NEXT 7 ROWS ONLY");
         
         MapperContext orContext = new MapperContext(startRow, pageSize);
         orContext.putWhereParameter(FieldConstant.NAMESPACE_ID, namespaceId);

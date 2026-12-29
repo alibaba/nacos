@@ -56,9 +56,10 @@ public class AiResourceVersionMapperByPostgresql extends AbstractMapper
         }
         
         MapperResult built = where.build();
-        String sql = built.getSql() + " ORDER BY gmt_modified DESC LIMIT " + context.getPageSize()
-            + " OFFSET "
-            + context.getStartRow();
+        String sql =
+            built.getSql() + " ORDER BY gmt_modified DESC, id DESC LIMIT " + context.getPageSize()
+                + " OFFSET "
+                + context.getStartRow();
         return new MapperResult(sql, built.getParamList());
     }
     

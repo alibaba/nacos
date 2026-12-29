@@ -225,14 +225,45 @@ class AgentSpecZipParserTest {
     }
     
     @Test
-    void testParseMultipleAgentSpecsFromInvalidZipPreservesUploadValidationError() {
+    void testInvalidZipIsNotAValidationError() {
         byte[] invalidZip = "not a zip".getBytes(StandardCharsets.UTF_8);
         
         NacosApiException exception = assertThrows(NacosApiException.class,
             () -> AgentSpecZipParser.parseMultipleAgentSpecsFromZip(invalidZip, NAMESPACE_ID));
         
-        assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), exception.getDetailErrCode());
-        assertEquals("Failed to read agentspec zip archive", exception.getErrMsg());
+        assertEquals(ErrorCode.PARSING_DATA_FAILED.getCode(), exception.getDetailErrCode());
+        assertEquals("Failed to parse zip file", exception.getErrMsg());
+        assertEquals(exception.getDetailErrCode(), assertThrows(NacosApiException.class,
+            () -> SkillZipParser.parseMultipleSkillsFromZip(invalidZip, NAMESPACE_ID))
+            .getDetailErrCode());
+    }
+    
+    @Test
+    void testBlankManifestIsNotMissing() throws IOException {
+        byte[] zip = createZipWithManifest("  ");
+        NacosApiException error = assertThrows(NacosApiException.class,
+            () -> AgentSpecZipParser.parseAgentSpecFromZip(zip, NAMESPACE_ID));
+        assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), error.getDetailErrCode());
+        assertEquals("manifest.json content is empty", error.getErrMsg());
+        assertEquals(error.getErrMsg(), assertThrows(NacosApiException.class,
+            () -> AgentSpecZipParser.parseMultipleAgentSpecsFromZip(zip, NAMESPACE_ID))
+            .getErrMsg());
+    }
+    
+    @Test
+    void testArchiveRulesPreserveReasonAcrossBatchParsers() throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(bytes, StandardCharsets.UTF_8)) {
+            addZipEntry(zos, "data", new byte[0]);
+            addZipEntry(zos, "./data", new byte[0]);
+        }
+        byte[] zip = bytes.toByteArray();
+        NacosApiException error = assertThrows(NacosApiException.class,
+            () -> AgentSpecZipParser.parseMultipleAgentSpecsFromZip(zip, NAMESPACE_ID));
+        assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), error.getDetailErrCode());
+        assertEquals("ZIP file contains duplicate entry path: data", error.getErrMsg());
+        assertEquals(error.getErrMsg(), assertThrows(NacosApiException.class,
+            () -> SkillZipParser.parseMultipleSkillsFromZip(zip, NAMESPACE_ID)).getErrMsg());
     }
     
     // ---- Helper methods ----
