@@ -35,14 +35,22 @@ import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UsernameNotFoundException;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.LongAdder;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -162,6 +170,19 @@ public class AbstractAuthenticationManagerTest {
     }
     
     @Test
+    void testAuthenticateTokenUsesStoredHashForOtherUserDetails() throws AccessException {
+        UserDetails details = mock(UserDetails.class);
+        when(details.getPassword()).thenReturn(user.getPassword());
+        when(userDetailsService.loadUserByUsername("nacos")).thenReturn(details);
+        NacosUser current = tokenUser(user.getPasswordFingerprint());
+        when(jwtTokenManager.parseToken("token")).thenReturn(current);
+        
+        assertSame(current, abstractAuthenticationManager.authenticate("token"));
+        verify(details).getPassword();
+        verify(userDetailsService, never()).reloadUserByUsername(anyString());
+    }
+    
+    @Test
     void testAuthenticateTokenRejectsDeletedUser() throws AccessException {
         when(jwtTokenManager.parseToken("token"))
             .thenReturn(tokenUser(user.getPasswordFingerprint()));
@@ -242,6 +263,24 @@ public class AbstractAuthenticationManagerTest {
         assertSame(legacy, abstractAuthenticationManager.authenticate("token"));
         assertSame(legacy, abstractAuthenticationManager.authenticate("token"));
         verify(userDetailsService, never()).reloadUserByUsername(anyString());
+    }
+    
+    @Test
+    void testLegacyTokenCountIsRetainedWhenAnotherThreadWinsWarning() throws AccessException {
+        // Simulate losing the warning slot without racing threads or waiting for the interval.
+        AtomicLong lastWarning = mock(AtomicLong.class);
+        when(lastWarning.compareAndSet(eq(0L), anyLong())).thenReturn(false);
+        ReflectionTestUtils.setField(abstractAuthenticationManager, "lastLegacyTokenWarnMillis",
+            lastWarning);
+        NacosUser legacy = tokenUser(null);
+        when(jwtTokenManager.parseToken("token")).thenReturn(legacy);
+        when(userDetailsService.loadUserByUsername("nacos")).thenReturn(new NacosUserDetails(user));
+        
+        assertSame(legacy, abstractAuthenticationManager.authenticate("token"));
+        verify(lastWarning).compareAndSet(eq(0L), anyLong());
+        LongAdder accepted = (LongAdder) ReflectionTestUtils.getField(
+            abstractAuthenticationManager, "acceptedLegacyTokens");
+        assertEquals(1L, accepted.sum());
     }
     
     @Test

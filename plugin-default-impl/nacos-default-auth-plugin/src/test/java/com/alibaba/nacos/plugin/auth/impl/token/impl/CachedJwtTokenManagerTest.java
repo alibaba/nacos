@@ -23,6 +23,8 @@ import com.alibaba.nacos.plugin.auth.impl.users.NacosUser;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
@@ -344,10 +346,27 @@ class CachedJwtTokenManagerTest {
     }
     
     @Test
-    void testCreateTokenWithFingerprintDoesNotReuseTokenWithoutFingerprint()
+    void testRefreshKeepsPreviousTokenForSameFingerprint() throws AccessException {
+        // The second refresh window (20 s) exceeds the entire initial lifetime (10 s).
+        when(config.getTokenExpireSeconds()).thenReturn(10L, 200L);
+        when(jwtTokenManager.createToken("nacos", "fp")).thenReturn("first", "second");
+        NacosUser issued = userWithFingerprint("fp");
+        when(jwtTokenManager.parseToken("first")).thenReturn(issued);
+        when(jwtTokenManager.parseToken("second")).thenReturn(userWithFingerprint("fp"));
+        
+        assertEquals("first", cachedJwtTokenManager.createToken("nacos", "fp"));
+        assertEquals("second", cachedJwtTokenManager.createToken("nacos", "fp"));
+        assertSame(issued, cachedJwtTokenManager.parseToken("first"));
+        verify(jwtTokenManager).parseToken("first");
+    }
+    
+    @ParameterizedTest(name = "missingUser={0}")
+    @ValueSource(booleans = {false, true})
+    void testFingerprintRequiresNewTokenWhenCachedFingerprintIsAbsent(boolean missingUser)
         throws AccessException {
         when(jwtTokenManager.createToken("nacos")).thenReturn("legacy-token");
-        when(jwtTokenManager.parseToken("legacy-token")).thenReturn(userWithFingerprint(null));
+        when(jwtTokenManager.parseToken("legacy-token"))
+            .thenReturn(missingUser ? null : userWithFingerprint(null));
         when(jwtTokenManager.createToken("nacos", "fp-1")).thenReturn("token-1");
         when(jwtTokenManager.parseToken("token-1")).thenReturn(userWithFingerprint("fp-1"));
         

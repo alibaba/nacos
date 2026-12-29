@@ -19,12 +19,19 @@ package com.alibaba.nacos.plugin.auth.impl.utils;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.plugin.auth.impl.persistence.User;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mockStatic;
 
 class PasswordFingerprintUtilTest {
     
@@ -53,11 +60,24 @@ class PasswordFingerprintUtilTest {
     }
     
     @Test
+    void testUnavailableDigestPreservesCause() {
+        NoSuchAlgorithmException cause = new NoSuchAlgorithmException("missing digest");
+        try (MockedStatic<MessageDigest> digest = mockStatic(MessageDigest.class)) {
+            digest.when(() -> MessageDigest.getInstance("SHA-256")).thenThrow(cause);
+            IllegalStateException error = assertThrows(IllegalStateException.class,
+                () -> PasswordFingerprintUtil.fingerprint("stored-hash"));
+            assertSame(cause, error.getCause());
+            assertTrue(error.getMessage().contains("SHA-256"));
+        }
+    }
+    
+    @Test
     void testMatches() {
         String fingerprint = PasswordFingerprintUtil.fingerprint("hash");
         assertTrue(PasswordFingerprintUtil.matches(fingerprint, fingerprint));
         assertFalse(PasswordFingerprintUtil.matches(fingerprint,
             PasswordFingerprintUtil.fingerprint("other")));
+        assertFalse(PasswordFingerprintUtil.matches(fingerprint, fingerprint + "x"));
         assertFalse(PasswordFingerprintUtil.matches(fingerprint, null));
         assertFalse(PasswordFingerprintUtil.matches(null, fingerprint));
         assertFalse(PasswordFingerprintUtil.matches("", ""));
@@ -73,6 +93,19 @@ class PasswordFingerprintUtilTest {
         assertEquals(PasswordFingerprintUtil.fingerprint("hash-1"), first);
         user.setPassword("hash-2");
         assertEquals(PasswordFingerprintUtil.fingerprint("hash-2"), user.getPasswordFingerprint());
+    }
+    
+    @Test
+    void testUserReplacesMemoForDifferentStoredHash() {
+        User user = new User();
+        user.setPassword("current");
+        // An earlier calculation can publish its result after the password setter clears it.
+        ReflectionTestUtils.setField(user, "passwordFingerprintMemo",
+            new String[] {"previous", PasswordFingerprintUtil.fingerprint("previous")});
+        
+        String current = user.getPasswordFingerprint();
+        assertEquals(PasswordFingerprintUtil.fingerprint("current"), current);
+        assertSame(current, user.getPasswordFingerprint());
     }
     
     @Test
