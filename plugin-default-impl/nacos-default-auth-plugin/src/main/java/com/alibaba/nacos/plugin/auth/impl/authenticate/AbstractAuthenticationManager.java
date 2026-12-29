@@ -65,7 +65,7 @@ public class AbstractAuthenticationManager implements IAuthenticationManager {
         } catch (UsernameNotFoundException ignored) {
             throw new AccessException(AuthConstants.INVALID_CREDENTIALS_MESSAGE);
         }
-        if (nacosUserDetails == null
+        if (nacosUserDetails == null || !nacosUserDetails.isEnabled()
             || !PasswordEncoderUtil.matches(rawPassword, nacosUserDetails.getPassword())) {
             throw new AccessException(AuthConstants.INVALID_CREDENTIALS_MESSAGE);
         }
