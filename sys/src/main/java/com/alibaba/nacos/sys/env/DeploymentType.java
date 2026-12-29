@@ -16,6 +16,8 @@
 
 package com.alibaba.nacos.sys.env;
 
+import java.util.Locale;
+
 /**
  * Nacos deployment type enum.
  *
@@ -60,7 +62,7 @@ public enum DeploymentType {
     
     public static DeploymentType getType(String type) {
         try {
-            return DeploymentType.valueOf(type.toUpperCase());
+            return DeploymentType.valueOf(type.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
             return ILLEGAL;
         }
