@@ -387,8 +387,10 @@ class NacosNativeBuildTest {
     @ValueSource(strings = {"-cp", "--class-path=/x", "-p", "--module-path=/x",
         "--module=java.base/x", "-m", "-o", "--output=out", "-H:Name=nacos", "-H:Path=/tmp",
         "--shared", "-H:+SharedLibrary", "--dry-run", "--exclude-config", "--exclude-config=.*",
-        "--no-fallback", "--fallback", "--main-class=com.example.Main",
-        "-H:MainClass=com.example.Main", "-H:ConfigurationFileDirectories=/tmp/meta",
+        "--print-options", "--print-options=json", "--no-fallback", "--fallback",
+        "--main-class=com.example.Main", "-H:MainClass=com.example.Main", "-H:Class",
+        "-H:Class=com.example.Main", "-H:Method=main", "-H:Module=java.base",
+        "-H:ConfigurationFileDirectories=/tmp/meta",
         "-H:ReflectionConfigurationFiles=/tmp/x", "com.example.Main"})
     void shouldRejectConflictingAdditionalOptions(String content) throws Exception {
         Path options = writeOptions("conflict.args", content + "\n");

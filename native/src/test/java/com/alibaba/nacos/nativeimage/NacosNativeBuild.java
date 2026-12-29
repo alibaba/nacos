@@ -267,12 +267,16 @@ public final class NacosNativeBuild {
             case "-shared":
             case "-H:+SharedLibrary":
             case "--dry-run":
+            case "--print-options":
             case "--fallback":
             case "--no-fallback":
             case "--main-class":
             case "-H:MainClass":
-                return "image output, entry point and packaging options are managed by the "
-                    + "Nacos build";
+            case "-H:Class":
+            case "-H:Method":
+            case "-H:Module":
+                return "image output, entry point, option reporting and packaging options are "
+                    + "managed by the Nacos build";
             default:
                 if (option.startsWith("-H:") && option.contains("ConfigurationFile")) {
                     return "reachability metadata configuration is managed by the Nacos build; "

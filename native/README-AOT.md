@@ -168,8 +168,9 @@ Precedence and restrictions:
   classpath, module and metadata exclusion options (`-cp`, `-classpath`, `--class-path`, `-p`,
   `--module-path`, `--module`, `-m`, `--add-modules`, `--limit-modules`, `--exclude-config`),
   output and packaging options (`-o`, `--output`, `-H:Name`, `-H:Path`, `--shared`,
-  `-H:+SharedLibrary`, `--dry-run`, `--fallback`, `--no-fallback`), entry point options
-  (`--main-class`, `-H:MainClass`) and reachability metadata configuration files
+  `-H:+SharedLibrary`, `--dry-run`, `--print-options`, `--fallback`, `--no-fallback`),
+  entry point options (`--main-class`, `-H:MainClass`, `-H:Class`, `-H:Method`, `-H:Module`)
+  and reachability metadata configuration files
   (`-H:*ConfigurationFile*`). Add extra metadata directories through `nacos.native.metadata`.
 - The file is appended after the default build arguments. A repeated tuning option therefore takes
   precedence, including `-J-Xmx` (default `-J-Xmx8g`) and `--parallelism` (default
