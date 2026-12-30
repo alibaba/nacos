@@ -37,6 +37,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.context.ConfigurableApplicationContext;
 
+import java.util.Arrays;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 
@@ -46,6 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -179,6 +181,18 @@ class ClientBeatCheckTaskV2Test {
         assertFalse(
             client.getInstancePublishInfo(Service.newService(NAMESPACE, GROUP_NAME, SERVICE_NAME))
                 .isHealthy());
+    }
+    
+    @Test
+    void testDoHealthCheckContinuesAfterServiceRemoval() {
+        HealthCheckInstancePublishInfo stale = injectInstance(true, 0);
+        Service removed = Service.newService(NAMESPACE, GROUP_NAME, "removed");
+        Service remaining = Service.newService(NAMESPACE, GROUP_NAME, SERVICE_NAME);
+        IpPortBasedClient changingClient = spy(client);
+        // The first service was removed between iteration and the publish-info lookup.
+        when(changingClient.getAllPublishedService()).thenReturn(Arrays.asList(removed, remaining));
+        new ClientBeatCheckTaskV2(changingClient).doHealthCheck();
+        assertFalse(stale.isHealthy());
     }
     
     @Test
