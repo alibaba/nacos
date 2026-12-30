@@ -18,6 +18,7 @@ package com.alibaba.nacos.ai.storage;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -28,7 +29,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 class AiResourceStorageProviderRouterTest {
     
     private final AiResourceStorageContext context = new AiResourceStorageContext("ns", "skill",
-        "example", "v1", null, AiResourceStorageOperation.CREATE_RESOURCE);
+        "example", "v1", null, AiResourceStorageOperation.CREATE_RESOURCE, null);
     
     @Test
     void firstNonBlankDecisionWinsInAscendingOrder() {
@@ -51,6 +52,15 @@ class AiResourceStorageProviderRouterTest {
             List.of(ignored -> fail("unexpected second decision"), first));
         assertEquals("external", router.resolve(context, "configured"));
         assertEquals(1, calls.get());
+    }
+    
+    @Test
+    void missingPoliciesAreIgnored() {
+        assertEquals("configured", new AiResourceStorageProviderRouter(null)
+            .resolve(context, "configured"));
+        AiResourceStorageProviderRouter router = new AiResourceStorageProviderRouter(
+            Arrays.asList(null, ignored -> "external"));
+        assertEquals("external", router.resolve(context, "configured"));
     }
     
     @Test

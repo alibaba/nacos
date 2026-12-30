@@ -257,14 +257,18 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         this.draftSupport = new DefaultSkillDraftSupport();
     }
     
-    @Autowired
+    @Autowired(required = false)
     void setProviderRouter(AiResourceStorageProviderRouter providerRouter) {
-        this.providerRouter = providerRouter;
+        if (providerRouter != null) {
+            this.providerRouter = providerRouter;
+        }
     }
     
     @Autowired(required = false)
     void setArchiveReader(SkillArchiveContentReader archiveReader) {
-        this.archiveReader = archiveReader;
+        if (archiveReader != null) {
+            this.archiveReader = archiveReader;
+        }
     }
     
     @Autowired(required = false)
@@ -2313,7 +2317,10 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         
         @Override
         public String resolveStorageProvider(AiResourceStorageContext context) {
-            return providerRouter.resolve(context, resolveStorageProvider());
+            String current = context == null ? null : context.currentProvider();
+            String defaultProvider = StringUtils.isNotBlank(current) ? current.trim()
+                : resolveStorageProvider();
+            return providerRouter.resolve(context, defaultProvider);
         }
         
         @Override

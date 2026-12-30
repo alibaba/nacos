@@ -17,9 +17,19 @@
 package com.alibaba.nacos.ai.storage;
 
 /**
- * Target of a storage decision. The caller knows whether the resource and version already exist.
- * A new resource has no current provider.
+ * Target of a storage decision.
+ *
+ * @param namespaceId namespace of the target resource
+ * @param resourceType target resource type
+ * @param resourceName target resource name
+ * @param version target logical version
+ * @param currentProvider provider persisted for the target version on overwrite or migration,
+ *     or {@code null} for a new resource or version, including a fork
+ * @param operation write operation determined by the caller
+ * @param lifecycleMode mode of the handler performing the write, including delegated writes,
+ *     or {@code null} for resources without lifecycle modes
  */
 public record AiResourceStorageContext(String namespaceId, String resourceType, String resourceName,
-    String version, String currentProvider, AiResourceStorageOperation operation) {
+    String version, String currentProvider, AiResourceStorageOperation operation,
+    String lifecycleMode) {
 }

@@ -167,8 +167,14 @@ through plugin management while the server depends on it.
 
 A resource lifecycle may call `AiResourceStorageProviderRouter` before writing.
 The caller supplies its default provider and a context with namespace, resource
-type, name, target version, current provider and operation. The caller distinguishes
-resource creation, version creation, replacement and explicit migration.
+type, name, target version, current provider, operation and lifecycle mode.
+`lifecycleMode` identifies the handler performing the write, including delegated
+writes. Resources without a lifecycle mode pass `null`. For `CREATE_RESOURCE`
+and `CREATE_VERSION` (including a fork), `currentProvider` is `null`. For
+`OVERWRITE_VERSION` and `MIGRATE`, it is the provider already persisted for the
+target version. The caller uses that provider as the default when present and
+otherwise resolves the configured default for new writes.
+
 Spring-managed `AiResourceStorageProviderDecider` policies run in ascending
 `order()`. The first non-blank result wins. If all abstain, the caller's default
 applies. Select once per write and use that provider for all objects and the

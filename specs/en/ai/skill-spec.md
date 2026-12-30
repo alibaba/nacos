@@ -198,7 +198,13 @@ JSON objects. Report a storage error for any other type, including `null`.
 A missing path or an empty object `{}` means the resource has no metadata
 (`null`), even if its file name would otherwise imply Base64 encoding.
 
-Per-file storage remains the default for numbered drafts and built-in initialization.
+Numbered drafts select a provider once through `AiResourceStorageProviderRouter`
+with lifecycle mode `VERSIONED` when creating a resource or version, including
+forks. If no policy selects a provider, use the configured default. When replacing
+a draft with a different version, select the new provider before deleting the
+old draft. In-place updates keep the persisted provider. Built-in initialization
+uses the configured default directly. Both paths retain per-file storage.
+
 A lifecycle extension may explicitly store a normalized version as one immutable
 ZIP on a binary provider. The descriptor records `format=archive` and a unique
 `archiveFile` named `bundle_<16 lowercase hex digits>.zip` for each write,

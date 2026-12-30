@@ -704,6 +704,62 @@ class SkillOperationServiceImplExtensionTest {
     }
     
     @Test
+    void testVersionedUploadSelectsOneProviderForFilesAndDescriptor() throws Exception {
+        AiResourceStorage external = mock(AiResourceStorage.class);
+        when(external.type()).thenReturn("external");
+        AiResourceStorageRouter.join(external);
+        AtomicInteger decisions = new AtomicInteger();
+        service.setProviderRouter(new AiResourceStorageProviderRouter(List.of(context -> {
+            decisions.incrementAndGet();
+            assertEquals(new AiResourceStorageContext(NS, TYPE, "demo", "1.0.0", null,
+                AiResourceStorageOperation.CREATE_RESOURCE, "VERSIONED"), context);
+            return "external";
+        })));
+        byte[] zip = buildZip(Map.of("SKILL.md",
+            "---\nname: demo\ndescription: test\nversion: 1.0.0\n---\nbody", "docs/a.txt",
+            "hello"));
+        service
+            .uploadSkillFromZip(SkillUploadRequest.builder().namespaceId(NS).zipBytes(zip).build());
+        
+        assertEquals(1, decisions.get());
+        ArgumentCaptor<StorageKey> keys = ArgumentCaptor.forClass(StorageKey.class);
+        verify(external, times(2)).save(keys.capture(), any());
+        assertTrue(
+            keys.getAllValues().stream().allMatch(key -> "external".equals(key.getProvider())));
+        assertEquals(List.of("public:demo:1.0.0:SKILL.md", "public:demo:1.0.0:docs/a.txt"),
+            keys.getAllValues().stream().map(StorageKey::getKey).sorted().toList());
+        verify(mockStorage, never()).save(any(), any());
+        ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
+        verify(resourceManager).insertVersionRow(eq(NS), eq("demo"), eq(TYPE), anyString(),
+            eq(AiResourceConstants.VERSION_STATUS_DRAFT), eq("1.0.0"), anyString(), json.capture());
+        Map<?, ?> descriptor = JacksonUtils.toObj(json.getValue(), Map.class);
+        assertEquals("external", descriptor.get("provider"));
+        assertEquals(List.of("SKILL.md", "docs/a.txt"), descriptor.get("files"));
+        assertNull(descriptor.get("format"));
+        assertNull(descriptor.get("archiveFile"));
+    }
+    
+    @Test
+    void testAbstainingPolicyKeepsCurrentProviderOrUsesConfiguredDefault() {
+        MockEnvironment env = new MockEnvironment()
+            .withProperty(Constants.AI_STORAGE_PROVIDER_CONFIG_KEY, "global");
+        EnvUtil.setEnvironment(env);
+        SkillDraftSupport support =
+            (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
+        service.setProviderRouter(new AiResourceStorageProviderRouter(List.of(context -> null)));
+        AiResourceStorageContext target = new AiResourceStorageContext(NS, TYPE, "demo", "1.0.0",
+            null, AiResourceStorageOperation.CREATE_VERSION, "VERSIONED");
+        assertEquals("global", support.resolveStorageProvider(target));
+        env.setProperty(Constants.Skills.SKILL_STORAGE_PROVIDER_CONFIG_KEY, "configured");
+        assertEquals("configured", support.resolveStorageProvider(target));
+        for (AiResourceStorageOperation operation : List.of(AiResourceStorageOperation.MIGRATE,
+            AiResourceStorageOperation.OVERWRITE_VERSION)) {
+            assertEquals("existing", support.resolveStorageProvider(new AiResourceStorageContext(
+                NS, TYPE, "demo", "1.0.0", " existing ", operation, "VERSIONED")));
+        }
+    }
+    
+    @Test
     void testArchiveRoundTripUsesOneObjectAndPreservesLogicalDigest() throws Exception {
         AiResourceStorage binary = mock(AiResourceStorage.class);
         when(binary.type()).thenReturn("binary");
@@ -717,7 +773,7 @@ class SkillOperationServiceImplExtensionTest {
             (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
         assertEquals("nacos_config", support.resolveStorageProvider());
         String provider = support.resolveStorageProvider(new AiResourceStorageContext(NS, TYPE,
-            "demo", "draft", null, AiResourceStorageOperation.CREATE_RESOURCE));
+            "demo", "draft", null, AiResourceStorageOperation.CREATE_RESOURCE, "CUSTOM"));
         Skill skill = new Skill();
         skill.setName("demo");
         skill.setSkillMd("---\nname: demo\ndescription: example\n---\nbody");

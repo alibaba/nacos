@@ -154,7 +154,12 @@ AI 存储保存。默认存储为 `nacos_config`，但它只是实现后端。
 对应值为 `{}` 时，视为该资源无元数据（`null`），即使按文件名会推断出 Base64 编码，
 也不补充编码标记。
 
-默认按文件存储。编号草稿和内置初始化仍走原有写入路径。生命周期扩展可显式选择支持二进制的
+编号草稿新建资源或创建版本（含派生草稿）时，以 `VERSIONED` 模式通过
+`AiResourceStorageProviderRouter` 选择一次 provider。所有策略均未决策时沿用配置默认值。
+删除旧草稿并创建不同版本时，先选择新版本的 provider，再删除旧草稿。同版本覆盖沿用
+已持久化的 provider。内置初始化直接使用配置默认值。编号草稿和内置初始化均保持逐文件写入。
+
+生命周期扩展可显式选择支持二进制的
 provider，将规范化后的整个版本作为一个不可变 ZIP 写入。描述符标记 `format=archive`，
 `archiveFile` 为本次写入唯一的 `bundle_<16 位小写十六进制>.zip`。每次覆盖或创建快照都使用新对象。
 `files`、索引、`resourceMetadata`、`frontMatter` 和 `contentMd5` 仍描述逻辑内容。缺少

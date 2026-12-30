@@ -21,6 +21,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Selects one provider per write. Plugin availability is checked by the storage router.
@@ -31,7 +32,8 @@ public class AiResourceStorageProviderRouter {
     private final List<AiResourceStorageProviderDecider> deciders;
     
     public AiResourceStorageProviderRouter(List<AiResourceStorageProviderDecider> deciders) {
-        this.deciders = deciders.stream()
+        this.deciders = deciders == null ? List.of() : deciders.stream()
+            .filter(Objects::nonNull)
             .sorted(Comparator.comparingInt(AiResourceStorageProviderDecider::order)).toList();
     }
     
