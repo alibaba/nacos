@@ -247,9 +247,11 @@ public class SkillUploadAdminApiOpenApiITCase extends AiAdminApiBaseITCase {
         JsonNode partialPrecheck = assertUploadResult(postMultipartRaw(ADMIN_SKILL_PATH
                         + "/upload/precheck", precheckQuery(), "file", "partial.zip",
                 "application/zip", partialZip)).get("data");
-        assertEquals(3, partialPrecheck.size(), partialPrecheck.toString());
+        assertEquals(4, partialPrecheck.size(), partialPrecheck.toString());
         assertPrecheckFailure(partialPrecheck, "INVALID_SKILL", "invalid-skill/",
                 "YAML front matter");
+        assertPrecheckFailure(partialPrecheck, "INVALID_SKILL", "lone-quote/",
+                "Invalid YAML front matter in SKILL.md");
         assertPrecheckFailure(partialPrecheck, "NOT_A_SKILL", "not-a-skill/",
                 "SKILL.md not found");
         HttpResponse partial = postMultipartRaw(ADMIN_SKILL_PATH + "/upload/batch",
@@ -257,12 +259,14 @@ public class SkillUploadAdminApiOpenApiITCase extends AiAdminApiBaseITCase {
                 partialZip);
         JsonNode partialData = assertUploadResult(partial).get("data");
         assertArrayContains(partialData.get("succeeded"), validSkill);
-        assertEquals(2, partialData.get("failed").size(), partialData.toString());
+        assertEquals(3, partialData.get("failed").size(), partialData.toString());
         assertLegacyBatchFailure(partialData.get("failed"), "invalid-skill");
+        assertLegacyBatchFailure(partialData.get("failed"), "lone-quote");
         assertLegacyBatchFailure(partialData.get("failed"), "not-a-skill");
-        assertEquals(3, partialData.get("results").size(), partialData.toString());
+        assertEquals(4, partialData.get("results").size(), partialData.toString());
         assertBatchSuccess(partialData.get("results"), validSkill);
         assertBatchFailure(partialData.get("results"), "invalid-skill", "INVALID_SKILL");
+        assertBatchFailure(partialData.get("results"), "lone-quote", "INVALID_SKILL");
         assertBatchFailure(partialData.get("results"), "not-a-skill", "NOT_A_SKILL");
         addCleanup(() -> deleteSkillQuietly(validSkill));
     }

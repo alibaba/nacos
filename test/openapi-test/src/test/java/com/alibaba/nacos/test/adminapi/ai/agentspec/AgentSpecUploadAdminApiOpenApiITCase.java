@@ -40,8 +40,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *     <li>Boundary/validation: namespace defaults to public; upload-created versions use the service-managed
  *     {@code 0.0.x} sequence; duplicate working drafts require overwrite; seed archive upload returns the imported
  *     names summary.</li>
- *     <li>Exception/error handling: empty files, malformed ZIP files, and archives without {@code manifest.json}
- *     return controlled HTTP 400 Result bodies instead of HTTP 500.</li>
+ *     <li>Exception/error handling: HTTP 400 distinguishes empty files, unreadable ZIP archives,
+ *     and missing or blank {@code manifest.json} files.</li>
  * </ul>
  *
  * @author xiweng.yy
@@ -122,7 +122,10 @@ public class AgentSpecUploadAdminApiOpenApiITCase extends AiAdminApiBaseITCase {
                 ErrorCode.DATA_EMPTY, "File is required");
         assertError(postMultipartRaw(ADMIN_AGENT_SPEC_PATH + "/upload", uploadQuery(false),
                 "file", "plain.zip", "application/zip", "not a zip".getBytes()), 400,
-                ErrorCode.PARAMETER_VALIDATE_ERROR, "Failed to read agentspec zip archive");
+                ErrorCode.PARSING_DATA_FAILED, "Failed to parse zip file");
+        assertError(postMultipartRaw(ADMIN_AGENT_SPEC_PATH + "/upload", uploadQuery(false),
+                "file", "blank-manifest.zip", "application/zip", buildZipWithBlankAgentSpecManifest()),
+                400, ErrorCode.PARAMETER_VALIDATE_ERROR, "manifest.json content is empty");
         assertError(postMultipartRaw(ADMIN_AGENT_SPEC_PATH + "/upload", uploadQuery(false),
                 "file", "no-manifest.zip", "application/zip", buildZipWithoutAgentSpecManifest()),
                 400, ErrorCode.PARAMETER_VALIDATE_ERROR, "manifest.json file not found");

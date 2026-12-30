@@ -1114,6 +1114,9 @@ public class SkillZipParser {
         if (value == null) {
             return null;
         }
+        if (DOUBLE_QUOTE.equals(value) || SINGLE_QUOTE.equals(value)) {
+            throw new YAMLException("Unterminated quoted scalar");
+        }
         String result = value;
         boolean hasDoubleQuotes = result.startsWith(DOUBLE_QUOTE) && result.endsWith(DOUBLE_QUOTE);
         boolean hasSingleQuotes = result.startsWith(SINGLE_QUOTE) && result.endsWith(SINGLE_QUOTE);
