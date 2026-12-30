@@ -38,6 +38,10 @@ import java.util.Map;
  */
 public final class AiResourceVersionStorageJsonUtil {
     
+    public static final String ARCHIVE_FORMAT = "archive";
+    
+    public static final String ARCHIVE_FILE = "archiveFile";
+    
     private AiResourceVersionStorageJsonUtil() {
     }
     
@@ -113,7 +117,18 @@ public final class AiResourceVersionStorageJsonUtil {
      * @throws NacosException when the descriptor is missing or invalid
      */
     public static List<String> requireFiles(String storageJson) throws NacosException {
-        Object files = requireDescriptor(storageJson).get("files");
+        return resolveLogicalFiles(storageJson);
+    }
+    
+    /**
+     * Resolve the logical paths used for package contents and manifest indexing.
+     */
+    public static List<String> resolveLogicalFiles(String storageJson) throws NacosException {
+        return logicalFiles(requireDescriptor(storageJson));
+    }
+    
+    private static List<String> logicalFiles(Map<String, Object> descriptor) throws NacosException {
+        Object files = descriptor.get("files");
         if (!(files instanceof List) || ((List<?>) files).isEmpty()) {
             throw invalidDescriptor("files are missing");
         }
@@ -125,6 +140,44 @@ public final class AiResourceVersionStorageJsonUtil {
             result.add((String) file);
         }
         return result;
+    }
+    
+    /**
+     * Resolve the objects to copy or delete without interpreting logical archive entries as keys.
+     */
+    public static List<String> resolvePhysicalStoragePaths(String storageJson)
+        throws NacosException {
+        Map<String, Object> descriptor = requireDescriptor(storageJson);
+        if (isArchive(descriptor)) {
+            return List.of(requireArchiveFile(descriptor));
+        }
+        return logicalFiles(descriptor);
+    }
+    
+    /**
+     * Only an explicit archive descriptor switches the historical per-file layout.
+     */
+    public static boolean isArchive(Map<String, Object> descriptor) {
+        return ARCHIVE_FORMAT.equals(descriptor.get("format"));
+    }
+    
+    /**
+     * Require a single immutable bundle name, never a path supplied by a logical entry.
+     */
+    public static String requireArchiveFile(Map<String, Object> descriptor) throws NacosException {
+        if (!(descriptor.get(ARCHIVE_FILE) instanceof String file)
+            || !file.matches("bundle_[0-9a-f]{16}\\.zip")) {
+            throw invalidDescriptor("archiveFile is missing or invalid");
+        }
+        return file;
+    }
+    
+    /**
+     * Older versions may reference a different physical version in the same namespace.
+     */
+    public static String resolveStorageVersion(Map<String, Object> descriptor, String version) {
+        Object physical = descriptor.get("storageVersion");
+        return physical instanceof String value && StringUtils.isNotBlank(value) ? value : version;
     }
     
     private static Map<String, Object> requireDescriptor(String storageJson)

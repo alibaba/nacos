@@ -31,6 +31,8 @@ import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillCreateDraftCon
 import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillUploadContext;
 import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillUploadVersionCandidate;
 import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillVersionDraftContext;
+import com.alibaba.nacos.ai.storage.AiResourceStorageContext;
+import com.alibaba.nacos.ai.storage.AiResourceStorageOperation;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
 import com.alibaba.nacos.api.ai.model.skills.SkillUploadPrecheckResult;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
@@ -61,6 +63,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -100,7 +103,8 @@ class VersionedSkillDraftLifecycleHandlerTest {
         lenient().when(support.publishPipelineExecutor()).thenReturn(pipelineExecutor);
         lenient().when(support.governanceExtension())
             .thenReturn(SkillDraftGovernanceExtension.NOOP);
-        lenient().when(support.resolveStorageProvider()).thenReturn("nacos_config");
+        lenient().when(support.resolveStorageProvider(any(AiResourceStorageContext.class)))
+            .thenReturn("nacos_config");
         lenient().when(support.parseStorageProvider(any())).thenReturn("nacos_config");
         lenient().when(support.writeSkillToStorage(anyString(), any(), anyString(), anyString()))
             .thenReturn(Collections.singletonList("SKILL.md"));
@@ -126,6 +130,8 @@ class VersionedSkillDraftLifecycleHandlerTest {
         SkillUploadContext createAction = new SkillUploadContext(NS, skill, null, null, candidates,
             false, SkillUploadPrecheckResult.ACTION_CREATE_DRAFT, "msg", false);
         assertEquals(SKILL_NAME, handler.uploadSkill(createAction, support));
+        verify(support).resolveStorageProvider(new AiResourceStorageContext(NS, TYPE, SKILL_NAME,
+            "1.0.0", null, AiResourceStorageOperation.CREATE_RESOURCE, "VERSIONED"));
         
         // ACTION_OVERWRITE_DRAFT when meta == null -> CONFLICT
         SkillUploadContext overwriteNoMeta = new SkillUploadContext(NS, skill, null, null,
@@ -163,6 +169,8 @@ class VersionedSkillDraftLifecycleHandlerTest {
         SkillUploadContext overwriteExistingNoDraft = new SkillUploadContext(NS, skill, noDraftMeta,
             buildVersionInfo(null, null), candidates, true, null, "next", false);
         assertEquals(SKILL_NAME, handler.uploadSkill(overwriteExistingNoDraft, support));
+        verify(support).resolveStorageProvider(new AiResourceStorageContext(NS, TYPE, SKILL_NAME,
+            "1.0.1", null, AiResourceStorageOperation.CREATE_VERSION, "VERSIONED"));
         
         // ACTION_DELETE_DRAFT_AND_CREATE replaces editing draft when targetVersion differs
         AiResource editingMeta = buildMeta(SKILL_NAME, "1.0.0", null);
@@ -190,6 +198,8 @@ class VersionedSkillDraftLifecycleHandlerTest {
             SkillUploadPrecheckResult.ACTION_DELETE_DRAFT_AND_CREATE, "replace", false);
         assertEquals(SKILL_NAME, handler.uploadSkill(deleteAndCreate, support));
         verify(support).deleteStoredSkillVersion(NS, SKILL_NAME, "1.0.0", "{}");
+        verify(support).resolveStorageProvider(new AiResourceStorageContext(NS, TYPE, SKILL_NAME,
+            "2.0.0", null, AiResourceStorageOperation.CREATE_VERSION, "VERSIONED"));
         
         // deleteDraftAndCreateUploadedSkill when latestMeta disappears -> NOT_FOUND
         when(resourceManager.findMeta(NS, SKILL_NAME, TYPE)).thenReturn(null);
@@ -209,6 +219,41 @@ class VersionedSkillDraftLifecycleHandlerTest {
         assertEquals(SKILL_NAME, handler.uploadSkill(overwriteSame, support));
         verify(resourceManager).updateVersionStorageAndDesc(eq(NS), eq(SKILL_NAME), eq(TYPE),
             eq("1.0.0"), anyString(), eq("upd"));
+    }
+    
+    @Test
+    void testSelectionFailureKeepsEditingDraft() throws Exception {
+        AiResource meta = buildMeta(SKILL_NAME, "1.0.0", null);
+        List<SkillUploadVersionCandidate> candidates =
+            List.of(new SkillUploadVersionCandidate("2.0.0", "frontmatter"));
+        when(support.resolveUploadTargetVersion(NS, SKILL_NAME, meta, candidates))
+            .thenReturn("2.0.0");
+        when(support.resolveOverwriteDraftVersion(NS, SKILL_NAME, "2.0.0", "1.0.0"))
+            .thenReturn("2.0.0");
+        when(support.resolveStorageProvider(new AiResourceStorageContext(NS, TYPE, SKILL_NAME,
+            "2.0.0", null, AiResourceStorageOperation.CREATE_VERSION, "VERSIONED")))
+            .thenThrow(new IllegalStateException("selection failed"));
+        SkillUploadContext context = new SkillUploadContext(NS, buildSkill(SKILL_NAME), meta,
+            buildVersionInfo("1.0.0", null), candidates, false,
+            SkillUploadPrecheckResult.ACTION_DELETE_DRAFT_AND_CREATE, "replace", false);
+        assertThrows(IllegalStateException.class, () -> handler.uploadSkill(context, support));
+        verify(resourceManager, never()).doDeleteDraft(any(), any(), any(),
+            any(AiResourceCasContext.class), any());
+        verify(support, never()).writeSkillToStorage(any(), any(), any(), any());
+    }
+    
+    @Test
+    void testOverwriteUsesPersistedProviderWithoutSelection() throws Exception {
+        AiResourceVersion draft = new AiResourceVersion();
+        draft.setStorage("{\"provider\":\"existing\"}");
+        when(resourceManager.requireDraftVersion(NS, SKILL_NAME, TYPE, "1.0.0")).thenReturn(draft);
+        when(support.parseStorageProvider(draft.getStorage())).thenReturn("existing");
+        Skill skill = buildSkill(SKILL_NAME);
+        handler.overwriteEditingDraft(NS, skill, buildMeta(SKILL_NAME, "1.0.0", null),
+            "1.0.0", null, support);
+        verify(support).writeSkillToStorage(NS, skill, "1.0.0", "existing");
+        verify(support, never()).resolveStorageProvider(any());
+        verify(support, never()).resolveStorageProvider();
     }
     
     @Test
@@ -239,6 +284,9 @@ class VersionedSkillDraftLifecycleHandlerTest {
         SkillCreateDraftContext existingBlankBaseWithContent = new SkillCreateDraftContext(NS,
             SKILL_NAME, null, "1.0.0", skill, "msg", meta, buildVersionInfo(null, null));
         assertEquals("1.0.0", handler.createDraft(existingBlankBaseWithContent, support));
+        AiResourceStorageContext target = new AiResourceStorageContext(NS, TYPE, SKILL_NAME,
+            "1.0.0", null, AiResourceStorageOperation.CREATE_VERSION, "VERSIONED");
+        verify(support).resolveStorageProvider(target);
         
         // Existing meta with non-blank base + initialContent -> INVALID_PARAM
         when(resourceManager.resolveBaseVersion(NS, SKILL_NAME, TYPE, meta, "0.0.1"))
@@ -252,10 +300,11 @@ class VersionedSkillDraftLifecycleHandlerTest {
         
         // Existing meta with non-blank base + null baseVersionRow + commitMsg
         when(resourceManager.findVersion(NS, SKILL_NAME, TYPE, "0.0.1")).thenReturn(null);
-        when(support.loadSkillFromStorage(NS, SKILL_NAME, "0.0.1", null)).thenReturn(skill);
+        when(support.loadSkillFromStorage(NS, SKILL_NAME, "0.0.1", null, false)).thenReturn(skill);
         SkillCreateDraftContext forkNullRow = new SkillCreateDraftContext(NS, SKILL_NAME, "0.0.1",
             "1.0.0", null, "forked", meta, buildVersionInfo(null, null));
         assertEquals("1.0.0", handler.createDraft(forkNullRow, support));
+        verify(support, times(2)).resolveStorageProvider(target);
         verify(resourceManager).insertVersionRow(eq(NS), eq(SKILL_NAME), eq(TYPE), anyString(),
             eq(AiResourceConstants.VERSION_STATUS_DRAFT), eq("1.0.0"), eq("forked"),
             anyString());
@@ -275,7 +324,7 @@ class VersionedSkillDraftLifecycleHandlerTest {
             .thenReturn("1.0.0");
         when(resourceManager.prepareSubmitVersion(NS, SKILL_NAME, TYPE, "1.0.0"))
             .thenReturn(draftRow);
-        when(support.loadSkillFromStorage(NS, SKILL_NAME, "1.0.0", "{}")).thenReturn(skill);
+        when(support.loadSkillFromStorage(NS, SKILL_NAME, "1.0.0", "{}", false)).thenReturn(skill);
         when(pipelineExecutor.isPipelineAvailable(PublishPipelineResourceType.SKILL))
             .thenReturn(true);
         

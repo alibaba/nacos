@@ -32,6 +32,13 @@ import com.alibaba.nacos.ai.service.skills.lifecycle.SkillDraftGovernanceExtensi
 import com.alibaba.nacos.ai.service.skills.lifecycle.SkillDraftSupport;
 import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillUploadVersionCandidate;
 import com.alibaba.nacos.ai.service.skills.mode.SkillDraftModeRouter;
+import com.alibaba.nacos.ai.storage.AiResourceStorageContext;
+import com.alibaba.nacos.ai.storage.AiResourceStorageOperation;
+import com.alibaba.nacos.ai.storage.AiResourceStorageProviderRouter;
+import com.alibaba.nacos.ai.utils.AiResourceVersionStorageJsonUtil;
+import com.alibaba.nacos.ai.utils.SkillArchiveCodec;
+import com.alibaba.nacos.ai.utils.SkillContentDigestUtils;
+import com.alibaba.nacos.ai.utils.SkillZipParser;
 import com.alibaba.nacos.api.ai.model.skills.BatchUploadItemResult;
 import com.alibaba.nacos.api.ai.model.skills.BatchUploadResult;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
@@ -55,6 +62,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
@@ -72,11 +80,13 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Supplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -86,8 +96,12 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -687,6 +701,245 @@ class SkillOperationServiceImplExtensionTest {
         Skill reloaded = support.loadSkillFromStorage(NS, "s", "2.0.0", json);
         assertNull(reloaded.getResource().get(binaryId).getMetadata());
         assertEquals(encoded, reloaded.getResource().get(textId).getMetadata());
+    }
+    
+    @Test
+    void testVersionedUploadSelectsOneProviderForFilesAndDescriptor() throws Exception {
+        AiResourceStorage external = mock(AiResourceStorage.class);
+        when(external.type()).thenReturn("external");
+        AiResourceStorageRouter.join(external);
+        AtomicInteger decisions = new AtomicInteger();
+        service.setProviderRouter(new AiResourceStorageProviderRouter(List.of(context -> {
+            decisions.incrementAndGet();
+            assertEquals(new AiResourceStorageContext(NS, TYPE, "demo", "1.0.0", null,
+                AiResourceStorageOperation.CREATE_RESOURCE, "VERSIONED"), context);
+            return "external";
+        })));
+        byte[] zip = buildZip(Map.of("SKILL.md",
+            "---\nname: demo\ndescription: test\nversion: 1.0.0\n---\nbody", "docs/a.txt",
+            "hello"));
+        service
+            .uploadSkillFromZip(SkillUploadRequest.builder().namespaceId(NS).zipBytes(zip).build());
+        
+        assertEquals(1, decisions.get());
+        ArgumentCaptor<StorageKey> keys = ArgumentCaptor.forClass(StorageKey.class);
+        verify(external, times(2)).save(keys.capture(), any());
+        assertTrue(
+            keys.getAllValues().stream().allMatch(key -> "external".equals(key.getProvider())));
+        assertEquals(List.of("public:demo:1.0.0:SKILL.md", "public:demo:1.0.0:docs/a.txt"),
+            keys.getAllValues().stream().map(StorageKey::getKey).sorted().toList());
+        verify(mockStorage, never()).save(any(), any());
+        ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
+        verify(resourceManager).insertVersionRow(eq(NS), eq("demo"), eq(TYPE), anyString(),
+            eq(AiResourceConstants.VERSION_STATUS_DRAFT), eq("1.0.0"), anyString(), json.capture());
+        Map<?, ?> descriptor = JacksonUtils.toObj(json.getValue(), Map.class);
+        assertEquals("external", descriptor.get("provider"));
+        assertEquals(List.of("SKILL.md", "docs/a.txt"), descriptor.get("files"));
+        assertNull(descriptor.get("format"));
+        assertNull(descriptor.get("archiveFile"));
+    }
+    
+    @Test
+    void testAbstainingPolicyKeepsCurrentProviderOrUsesConfiguredDefault() {
+        MockEnvironment env = new MockEnvironment()
+            .withProperty(Constants.AI_STORAGE_PROVIDER_CONFIG_KEY, "global");
+        EnvUtil.setEnvironment(env);
+        SkillDraftSupport support =
+            (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
+        service.setProviderRouter(new AiResourceStorageProviderRouter(List.of(context -> null)));
+        AiResourceStorageContext target = new AiResourceStorageContext(NS, TYPE, "demo", "1.0.0",
+            null, AiResourceStorageOperation.CREATE_VERSION, "VERSIONED");
+        assertEquals("global", support.resolveStorageProvider(target));
+        env.setProperty(Constants.Skills.SKILL_STORAGE_PROVIDER_CONFIG_KEY, "configured");
+        assertEquals("configured", support.resolveStorageProvider(target));
+        for (AiResourceStorageOperation operation : List.of(AiResourceStorageOperation.MIGRATE,
+            AiResourceStorageOperation.OVERWRITE_VERSION)) {
+            assertEquals("existing", support.resolveStorageProvider(new AiResourceStorageContext(
+                NS, TYPE, "demo", "1.0.0", " existing ", operation, "VERSIONED")));
+        }
+    }
+    
+    @Test
+    void testArchiveRoundTripUsesOneObjectAndPreservesLogicalDigest() throws Exception {
+        AiResourceStorage binary = mock(AiResourceStorage.class);
+        when(binary.type()).thenReturn("binary");
+        AiResourceStorageRouter.join(binary);
+        AtomicInteger decisions = new AtomicInteger();
+        service.setProviderRouter(new AiResourceStorageProviderRouter(List.of(context -> {
+            decisions.incrementAndGet();
+            return "binary";
+        })));
+        SkillDraftSupport support =
+            (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
+        assertEquals("nacos_config", support.resolveStorageProvider());
+        String provider = support.resolveStorageProvider(new AiResourceStorageContext(NS, TYPE,
+            "demo", "draft", null, AiResourceStorageOperation.CREATE_RESOURCE, "CUSTOM"));
+        Skill skill = new Skill();
+        skill.setName("demo");
+        skill.setSkillMd("---\nname: demo\ndescription: example\n---\nbody");
+        SkillResource image = new SkillResource();
+        image.setType("assets");
+        image.setName("icon.png");
+        image.setContent("AAH/");
+        image.setMetadata(Map.of("encoding", "base64", "author", "alice"));
+        SkillResource empty = new SkillResource();
+        empty.setName("empty.md");
+        empty.setContent("");
+        skill.setResource(Map.of("icon", image, "empty", empty));
+        String json = support.writeSkillArchiveToStorage(NS, skill, "draft", provider);
+        Map<?, ?> descriptor = JacksonUtils.toObj(json, Map.class);
+        assertEquals("binary", descriptor.get("provider"));
+        assertEquals("archive", descriptor.get("format"));
+        assertEquals("public:demo:draft", descriptor.get("scope"));
+        assertEquals("example", ((Map<?, ?>) descriptor.get("frontMatter")).get("description"));
+        assertEquals(3, support.parseStorageFiles(json).size());
+        String file = (String) descriptor.get("archiveFile");
+        assertTrue(file.matches("bundle_[0-9a-f]{16}\\.zip"));
+        assertEquals(List.of(file),
+            AiResourceVersionStorageJsonUtil.resolvePhysicalStoragePaths(json));
+        ArgumentCaptor<StorageKey> key = ArgumentCaptor.forClass(StorageKey.class);
+        ArgumentCaptor<byte[]> bytes = ArgumentCaptor.forClass(byte[].class);
+        verify(binary).save(key.capture(), bytes.capture());
+        assertEquals("public:demo:draft:" + file, key.getValue().getKey());
+        when(binary.get(any())).thenReturn(bytes.getValue());
+        Skill result = support.loadSkillFromStorage(NS, "demo", "draft", json);
+        verify(binary).get(key.capture());
+        assertEquals("public:demo:draft:" + file, key.getValue().getKey());
+        assertEquals(skill.getSkillMd(), result.getSkillMd());
+        SkillResource restored =
+            result.getResource().get(SkillUtils.generateResourceId("assets", "icon.png"));
+        assertEquals(image.getMetadata(), restored.getMetadata());
+        assertEquals("AAH/", restored.getContent());
+        assertEquals("",
+            result.getResource().get(SkillUtils.generateResourceId("", "empty.md")).getContent());
+        assertEquals(SkillContentDigestUtils.computeContentMd5(result),
+            descriptor.get("contentMd5"));
+        String replacement = support.writeSkillArchiveToStorage(NS, skill, "draft", provider);
+        assertNotEquals(file, JacksonUtils.toObj(replacement, Map.class).get("archiveFile"));
+        support.deleteStoredSkillVersion(NS, "demo", "draft", json);
+        verify(binary).delete(key.capture());
+        assertEquals("public:demo:draft:" + file, key.getValue().getKey());
+        verify(mockStorage, never()).save(any(), any());
+        assertEquals(1, decisions.get());
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"./docs/a.txt", "docs/./a.txt", "./docs/././a.txt", "docs/a.txt"})
+    void testArchiveNormalizesRelativePathsBeforeMetadataAndDigest(String path) throws Exception {
+        byte[] zip = buildZip(Map.of("SKILL.md", "---\nname: demo\ndescription: test\n---\nbody",
+            path, "hello"));
+        Skill single = SkillZipParser.parseSkillFromZip(zip, NS);
+        Skill batch = SkillZipParser.parseMultipleSkillsFromZip(zip, NS).getSkills().get(0);
+        SkillDraftSupport support =
+            (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
+        AiResourceStorage binary = mock(AiResourceStorage.class);
+        when(binary.type()).thenReturn("binary");
+        AiResourceStorageRouter.join(binary);
+        Map<String, byte[]> objects = new HashMap<>();
+        doAnswer(call -> {
+            objects.put(call.<StorageKey>getArgument(0).getKey(), call.getArgument(1));
+            return null;
+        }).when(binary).save(any(), any());
+        when(binary.get(any()))
+            .thenAnswer(call -> objects.get(call.<StorageKey>getArgument(0).getKey()));
+        
+        for (Skill skill : List.of(single, batch)) {
+            skill.getResource().values().iterator().next().setMetadata(Map.of("author", "alice"));
+            String json = support.writeSkillArchiveToStorage(NS, skill, "v2", "binary");
+            Map<?, ?> descriptor = JacksonUtils.toObj(json, Map.class);
+            assertEquals(List.of("SKILL.md", "docs/a.txt"), descriptor.get("files"));
+            assertEquals(Map.of("docs/a.txt", Map.of("author", "alice")),
+                descriptor.get("resourceMetadata"));
+            Skill result = support.loadSkillFromStorage(NS, "demo", "v2", json);
+            SkillResource resource =
+                result.getResource().get(SkillUtils.generateResourceId("docs", "a.txt"));
+            assertEquals("hello", resource.getContent());
+            assertEquals(Map.of("author", "alice"), resource.getMetadata());
+            assertEquals(SkillContentDigestUtils.computeContentMd5(result),
+                descriptor.get("contentMd5"));
+        }
+        assertEquals(List.of("SKILL.md", path),
+            support.writeSkillToStorage(NS, single, "v1", "nacos_config"));
+    }
+    
+    @Test
+    void testArchiveRejectsCollisionsBeforeSaving() throws Exception {
+        byte[] zip = buildZip(Map.of("SKILL.md", "---\nname: demo\ndescription: test\n---\nbody",
+            "docs/a.txt", "first", "docs/./a.txt", "second"));
+        Skill skill = SkillZipParser.parseSkillFromZip(zip, NS);
+        SkillDraftSupport support =
+            (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
+        AiResourceStorage binary = mock(AiResourceStorage.class);
+        when(binary.type()).thenReturn("binary");
+        AiResourceStorageRouter.join(binary);
+        assertEquals(NacosException.INVALID_PARAM, assertThrows(NacosException.class,
+            () -> support.writeSkillArchiveToStorage(NS, skill, "v1", "binary")).getErrCode());
+        verify(binary, never()).save(any(), any());
+    }
+    
+    @Test
+    void testArchiveWriteFailureDoesNotFallBackToConfig() throws Exception {
+        AiResourceStorage binary = mock(AiResourceStorage.class);
+        when(binary.type()).thenReturn("binary");
+        AiResourceStorageRouter.join(binary);
+        SkillDraftSupport support =
+            (SkillDraftSupport) ReflectionTestUtils.getField(service, "draftSupport");
+        Skill skill = new Skill();
+        skill.setName("demo");
+        skill.setSkillMd("body");
+        NacosException failure = new NacosException(NacosException.SERVER_ERROR, "save failed");
+        doThrow(failure).when(binary).save(any(), any());
+        assertSame(failure, assertThrows(NacosException.class,
+            () -> support.writeSkillArchiveToStorage(NS, skill, "v1", "binary")));
+        assertThrows(IllegalStateException.class,
+            () -> support.writeSkillArchiveToStorage(NS, skill, "v1", "missing"));
+        verify(mockStorage, never()).save(any(), any());
+    }
+    
+    @Test
+    void testArchiveMissingRecoveryUsesRefreshedDescriptorOnlyForOrdinaryReads() throws Exception {
+        String file = "bundle_1234567890abcdef.zip";
+        String current = JacksonUtils.toJson(Map.of("format", "archive", "archiveFile", file,
+            "storageVersion", "physical", "files", List.of("SKILL.md"), "provider", "binary"));
+        String previous = current.replace("1234567890abcdef", "abcdef1234567890");
+        AtomicInteger recoveries = new AtomicInteger();
+        SkillDraftGovernanceExtension governance = new SkillDraftGovernanceExtension() {
+            
+            @Override
+            public void validateStorageFile(StorageKey key, byte[] bytes) throws NacosException {
+                if (bytes == null) {
+                    throw new NacosException(NacosException.NOT_FOUND, "missing");
+                }
+            }
+            
+            @Override
+            public Skill recoverOnStorageFileNotFound(String namespaceId, String skillName,
+                String version, String old, NacosException cause, SkillStorageLoader loader)
+                throws NacosException {
+                recoveries.incrementAndGet();
+                return loader.load(version, "binary", List.of("SKILL.md"), current);
+            }
+        };
+        SkillOperationServiceImpl extended = new SkillOperationServiceImpl(aiResourcePersistService,
+            aiResourceVersionPersistService, publishPipelineExecutor, manifestService,
+            resourceManager,
+            SkillDraftModeRouter.createDefault(), SkillModelExtension.DEFAULT, governance,
+            SkillRuntimeQueryExtension.NOOP);
+        SkillDraftSupport support =
+            (SkillDraftSupport) ReflectionTestUtils.getField(extended, "draftSupport");
+        SkillArchiveContentReader reader = mock(SkillArchiveContentReader.class);
+        extended.setArchiveReader(reader);
+        byte[] archive = SkillArchiveCodec.encode(Map.of("SKILL.md", "new revision"));
+        when(reader.read(any(), eq(true))).thenAnswer(call -> ("public:demo:physical:" + file)
+            .equals(call.<StorageKey>getArgument(0).getKey()) ? archive : null);
+        assertEquals("new revision",
+            support.loadSkillFromStorage(NS, "demo", "draft", previous).getSkillMd());
+        verify(reader, times(2)).read(any(), eq(true));
+        assertEquals(NacosException.NOT_FOUND, assertThrows(NacosException.class,
+            () -> support.loadSkillFromStorage(NS, "demo", "draft", previous, false)).getErrCode());
+        verify(reader).read(any(), eq(false));
+        assertEquals(1, recoveries.get());
+        verify(mockStorage, never()).get(any());
     }
     
     @Test

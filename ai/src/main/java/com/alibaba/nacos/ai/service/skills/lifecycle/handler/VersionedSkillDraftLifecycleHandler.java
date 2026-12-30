@@ -34,6 +34,8 @@ import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillUploadVersionC
 import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillVersionDraftContext;
 import com.alibaba.nacos.ai.service.skills.mode.SkillDraftMode;
 import com.alibaba.nacos.ai.service.trace.AiResourceTraceService;
+import com.alibaba.nacos.ai.storage.AiResourceStorageContext;
+import com.alibaba.nacos.ai.storage.AiResourceStorageOperation;
 import com.alibaba.nacos.ai.utils.SkillContentDigestUtils;
 import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecutionResult;
 import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecutionStatus;
@@ -231,8 +233,9 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
             AiResourceVersion baseVersionRow = support.resourceManager()
                 .findVersion(namespaceId, name, RESOURCE_TYPE_SKILL, base);
             Skill baseSkill = support.loadSkillFromStorage(namespaceId, name, base,
-                baseVersionRow != null ? baseVersionRow.getStorage() : null);
-            String provider = support.resolveStorageProvider();
+                baseVersionRow != null ? baseVersionRow.getStorage() : null, false);
+            String provider = resolveNewStorageProvider(namespaceId, name, newVersion,
+                AiResourceStorageOperation.CREATE_VERSION, support);
             List<String> files = support.writeSkillToStorage(namespaceId, baseSkill, newVersion,
                 provider);
             
@@ -313,7 +316,7 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
         support.refreshFrontMatter(namespaceId, name, null);
         
         Skill skill = support.loadSkillFromStorage(namespaceId, name, target,
-            versionRow.getStorage());
+            versionRow.getStorage(), false);
         SkillPipelineContext pipelineCtx = new SkillPipelineContext();
         pipelineCtx.setNamespaceId(namespaceId);
         pipelineCtx.setResourceName(name);
@@ -493,6 +496,9 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
         String commitMsg, SkillDraftSupport support)
         throws NacosException {
         String name = skill.getName();
+        // A policy failure must leave the editing draft intact.
+        String provider = resolveNewStorageProvider(namespaceId, name, targetVersion,
+            AiResourceStorageOperation.CREATE_VERSION, support);
         AiResourceCasContext casContext =
             AiResourceCasContext.forEditingDraft(expectedResourceId, expectedEditingVersion);
         support.resourceManager().doDeleteDraft(namespaceId, name, RESOURCE_TYPE_SKILL, casContext,
@@ -504,7 +510,7 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
                 "Skill not found after deleting draft: " + name);
         }
-        createVersionedDraftWithSkill(namespaceId, skill, targetVersion, latestMeta, false,
+        persistVersionedDraft(namespaceId, skill, targetVersion, latestMeta, provider,
             commitMsg, support);
         return name;
     }
@@ -512,13 +518,44 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
     private void createVersionedDraftWithSkill(String namespaceId, Skill skill, String version,
         AiResource existedMeta, boolean isNewSkill, String commitMsg, SkillDraftSupport support)
         throws NacosException {
+        AiResourceStorageOperation operation = isNewSkill
+            ? AiResourceStorageOperation.CREATE_RESOURCE
+            : AiResourceStorageOperation.CREATE_VERSION;
+        String provider = resolveNewStorageProvider(namespaceId, skill.getName(), version,
+            operation, support);
+        persistVersionedDraft(namespaceId, skill, version, existedMeta, provider, commitMsg,
+            support);
+    }
+    
+    private String resolveNewStorageProvider(String namespaceId, String name, String version,
+        AiResourceStorageOperation operation, SkillDraftSupport support) {
+        AiResourceStorageContext context = new AiResourceStorageContext(namespaceId,
+            RESOURCE_TYPE_SKILL, name, version, null, operation, mode().name());
+        String provider;
+        try {
+            provider = support.resolveStorageProvider(context);
+        } catch (RuntimeException e) {
+            LOGGER.warn("Skill storage selection failed, namespace={}, skill={}, version={}, "
+                + "mode={}, operation={}, cause={}", namespaceId, name, version,
+                context.lifecycleMode(), operation, e.getClass().getSimpleName());
+            throw e;
+        }
+        LOGGER.info("Selected Skill storage provider, namespace={}, skill={}, version={}, "
+            + "mode={}, operation={}, provider={}", namespaceId, name, version,
+            context.lifecycleMode(), operation, provider);
+        return provider;
+    }
+    
+    private void persistVersionedDraft(String namespaceId, Skill skill, String version,
+        AiResource existedMeta, String provider, String commitMsg, SkillDraftSupport support)
+        throws NacosException {
         String skillName = skill.getName();
+        boolean isNewSkill = existedMeta == null;
         String currentUser = VisibilityHelper.resolveCurrentIdentity();
         
-        support.normalizeFrontmatter(skill, skillName, version, existedMeta == null);
+        support.normalizeFrontmatter(skill, skillName, version, isNewSkill);
         support.requireSameSkillName(skillName, skill.getName());
         
-        String provider = support.resolveStorageProvider();
         List<String> files = support.writeSkillToStorage(namespaceId, skill, version, provider);
         
         String versionDesc = StringUtils.isNotBlank(commitMsg) ? commitMsg : "";

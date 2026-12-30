@@ -44,11 +44,14 @@ import com.alibaba.nacos.ai.service.skills.mode.SkillDraftMode;
 import com.alibaba.nacos.ai.service.skills.mode.SkillDraftModeContext;
 import com.alibaba.nacos.ai.service.skills.mode.SkillDraftModeRouter;
 import com.alibaba.nacos.ai.service.trace.AiResourceTraceService;
+import com.alibaba.nacos.ai.storage.AiResourceStorageContext;
+import com.alibaba.nacos.ai.storage.AiResourceStorageProviderRouter;
 import com.alibaba.nacos.ai.storage.AiResourceStorageUtils;
 import com.alibaba.nacos.ai.storage.NacosConfigAiResourceStorage;
 import com.alibaba.nacos.ai.utils.AiResourceVersionStorageJsonUtil;
 import com.alibaba.nacos.ai.utils.ExecutorUtils;
 import com.alibaba.nacos.ai.utils.ResourceContentEncoder;
+import com.alibaba.nacos.ai.utils.SkillArchiveCodec;
 import com.alibaba.nacos.ai.utils.SkillContentDigestUtils;
 import com.alibaba.nacos.ai.utils.SkillRequestUtil;
 import com.alibaba.nacos.ai.utils.SkillZipParser;
@@ -94,6 +97,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
@@ -161,6 +165,9 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     private static final Pattern SHORT_SEMVER_VERSION_PATTERN =
         Pattern.compile("\\d+(\\.\\d+){0,2}");
     
+    // Remove only standalone "." directories. Leave unsafe paths for the codec to reject.
+    private static final Pattern ARCHIVE_DOT_DIRECTORY = Pattern.compile("(^|/)(?:\\./)+");
+    
     private final AiResourceStorageRouter storageRouter;
     
     private final AiResourcePersistService aiResourcePersistService;
@@ -182,6 +189,11 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     private final SkillRuntimeQueryExtension runtimeQueryExtension;
     
     private final SkillDraftSupport draftSupport;
+    
+    private AiResourceStorageProviderRouter providerRouter =
+        new AiResourceStorageProviderRouter(Collections.emptyList());
+    
+    private SkillArchiveContentReader archiveReader;
     
     private AiResourceIndexMaintenanceService resourceIndexMaintenanceService =
         AiResourceIndexMaintenanceService.NOOP;
@@ -228,6 +240,7 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         SkillDraftGovernanceExtension governanceExtension,
         SkillRuntimeQueryExtension runtimeQueryExtension) {
         this.storageRouter = AiResourceStorageRouter.getInstance();
+        this.archiveReader = (key, allowCache) -> storageRouter.route(key).get(key);
         this.aiResourcePersistService = aiResourcePersistService;
         this.aiResourceVersionPersistService = aiResourceVersionPersistService;
         this.publishPipelineExecutor = publishPipelineExecutor;
@@ -242,6 +255,20 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         this.runtimeQueryExtension = runtimeQueryExtension != null ? runtimeQueryExtension
             : SkillRuntimeQueryExtension.NOOP;
         this.draftSupport = new DefaultSkillDraftSupport();
+    }
+    
+    @Autowired(required = false)
+    void setProviderRouter(AiResourceStorageProviderRouter providerRouter) {
+        if (providerRouter != null) {
+            this.providerRouter = providerRouter;
+        }
+    }
+    
+    @Autowired(required = false)
+    void setArchiveReader(SkillArchiveContentReader archiveReader) {
+        if (archiveReader != null) {
+            this.archiveReader = archiveReader;
+        }
     }
     
     @Autowired(required = false)
@@ -1456,6 +1483,12 @@ public class SkillOperationServiceImpl implements SkillOperationService {
      */
     private static String buildStorageJson(String namespaceId, Skill skill, String version,
         List<String> files, String contentMd5, String provider, String skillMd) {
+        return JacksonUtils.toJson(buildStorageDescriptor(namespaceId, skill, version, files,
+            contentMd5, provider, skillMd));
+    }
+    
+    private static Map<String, Object> buildStorageDescriptor(String namespaceId, Skill skill,
+        String version, List<String> files, String contentMd5, String provider, String skillMd) {
         Map<String, Object> json = new LinkedHashMap<>(8);
         json.put("provider", provider);
         json.put("scope", namespaceId + ":" + skill.getName() + ":" + version);
@@ -1473,7 +1506,7 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         if (StringUtils.isNotBlank(contentMd5)) {
             json.put(Constants.Skills.STORAGE_KEY_CONTENT_MD5, contentMd5);
         }
-        return JacksonUtils.toJson(json);
+        return json;
     }
     
     /**
@@ -1873,9 +1906,8 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         }
     }
     
-    private List<String> writeSkillToStorage(String namespaceId, Skill skill, String version,
-        String provider) throws NacosException {
-        // The version digest is computed from this same Skill after the storage writes.
+    private static void normalizeResources(Skill skill) throws NacosException {
+        // Both layouts compute the digest from these normalized resources.
         if (skill.getResource() != null) {
             for (SkillResource resource : skill.getResource().values()) {
                 if (resource != null) {
@@ -1883,6 +1915,78 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                 }
             }
         }
+    }
+    
+    private String writeSkillArchiveToStorage(String namespaceId, Skill skill, String version,
+        String provider) throws NacosException {
+        if (STORAGE_PROVIDER_NACOS_CONFIG.equals(provider)) {
+            throw new NacosException(NacosException.INVALID_PARAM,
+                "Skill archives require binary storage");
+        }
+        normalizeResources(skill);
+        Map<String, String> contents = new LinkedHashMap<>();
+        contents.put(SKILL_MD_RESOURCE_NAME, skill.getSkillMd());
+        Map<String, SkillResource> resources = new LinkedHashMap<>();
+        if (skill.getResource() != null) {
+            for (SkillResource resource : skill.getResource().values()) {
+                if (resource == null) {
+                    continue;
+                }
+                if (StringUtils.isBlank(resource.getName())) {
+                    throw new NacosException(NacosException.INVALID_PARAM,
+                        "Missing Skill archive file name");
+                }
+                String path = ARCHIVE_DOT_DIRECTORY.matcher(buildResourceFilePath(resource))
+                    .replaceAll("$1");
+                // Use the reader's type/name split for the digest, without changing the input paths.
+                SkillResource stored = buildResourceFromStoredFile(path, resource.getContent(),
+                    Collections.emptyMap());
+                stored.setMetadata(resource.getMetadata());
+                String id = SkillUtils.generateResourceId(stored.getType(), stored.getName());
+                if (resources.putIfAbsent(id, stored) != null
+                    || contents.putIfAbsent(path,
+                        Objects.toString(stored.getContent(), "")) != null) {
+                    LOGGER.warn(
+                        "Rejected duplicate Skill archive path, namespace={}, skill={}, version={}",
+                        namespaceId, skill.getName(), version);
+                    throw new NacosException(NacosException.INVALID_PARAM,
+                        "Duplicate Skill archive path");
+                }
+            }
+        }
+        byte[] bytes = SkillArchiveCodec.encode(contents);
+        String file = "bundle_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16)
+            + ".zip";
+        StorageKey key = NacosConfigAiResourceStorage.buildStorageKey(provider, namespaceId,
+            skill.getName(), version, file);
+        Skill storedSkill = new Skill();
+        storedSkill.setName(skill.getName());
+        storedSkill.setSkillMd(skill.getSkillMd());
+        storedSkill.setResource(resources);
+        Map<String, Object> descriptor = buildStorageDescriptor(namespaceId, storedSkill, version,
+            new ArrayList<>(contents.keySet()),
+            SkillContentDigestUtils.computeContentMd5(storedSkill),
+            provider, skill.getSkillMd());
+        descriptor.put("format", AiResourceVersionStorageJsonUtil.ARCHIVE_FORMAT);
+        descriptor.put(AiResourceVersionStorageJsonUtil.ARCHIVE_FILE, file);
+        String storageJson = JacksonUtils.toJson(descriptor);
+        long start = System.currentTimeMillis();
+        try {
+            storageRouter.route(key).save(key, bytes);
+        } catch (NacosException | RuntimeException e) {
+            LOGGER.warn("Skill archive write failed, provider={}, key={}, elapsedMs={}, reason={}",
+                provider, key.getKey(), System.currentTimeMillis() - start, e.getMessage());
+            throw e;
+        }
+        LOGGER.info("Stored Skill archive provider={}, key={}, files={}, bytes={}, elapsedMs={}",
+            provider, key.getKey(), contents.size(), bytes.length,
+            System.currentTimeMillis() - start);
+        return storageJson;
+    }
+    
+    private List<String> writeSkillToStorage(String namespaceId, Skill skill, String version,
+        String provider) throws NacosException {
+        normalizeResources(skill);
         String skillName = skill.getName();
         List<String> files = new ArrayList<>();
         
@@ -1968,6 +2072,11 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     
     private Skill loadSkillFromStorage(String namespaceId, String skillName, String version,
         String storageJson) throws NacosException {
+        return loadSkillFromStorage(namespaceId, skillName, version, storageJson, true);
+    }
+    
+    private Skill loadSkillFromStorage(String namespaceId, String skillName, String version,
+        String storageJson, boolean allowCache) throws NacosException {
         Map<String, Object> descriptor = parseMetadata(storageJson);
         List<String> files = storageFiles(descriptor);
         if (files == null || files.isEmpty()) {
@@ -1976,32 +2085,66 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         }
         String physicalVersion =
             governanceExtension.resolvePhysicalStorageVersion(version, storageJson);
-        String provider = storageProvider(descriptor);
         try {
-            return loadSkillFromFiles(namespaceId, skillName, physicalVersion, provider, files,
-                descriptor);
+            return loadSkillByDescriptor(namespaceId, skillName, physicalVersion,
+                storageProvider(descriptor),
+                files, descriptor, allowCache);
         } catch (NacosException ex) {
-            if (ex.getErrCode() != NacosException.NOT_FOUND) {
+            if (!allowCache || ex.getErrCode() != NacosException.NOT_FOUND) {
                 throw ex;
             }
             return governanceExtension.recoverOnStorageFileNotFound(namespaceId, skillName, version,
-                storageJson, ex, (pv, p, fs, sj) -> loadSkillFromFiles(namespaceId, skillName,
-                    pv, p, fs, parseMetadata(sj)));
+                storageJson, ex, (pv, p, fs, sj) -> {
+                    LOGGER.warn(
+                        "Retrying missing Skill content with refreshed descriptor, namespace={}, "
+                            + "skill={}, version={}, physicalVersion={}, provider={}",
+                        namespaceId, skillName,
+                        version, pv, p);
+                    return loadSkillByDescriptor(namespaceId, skillName, pv, p, fs,
+                        parseMetadata(sj), true);
+                });
         }
     }
     
-    private Skill loadSkillFromFiles(String namespaceId, String skillName, String version,
-        String provider, List<String> files, Map<String, Object> descriptor) throws NacosException {
+    private Skill loadSkillByDescriptor(String namespaceId, String skillName,
+        String physicalVersion,
+        String provider, List<String> files, Map<String, Object> descriptor, boolean allowCache)
+        throws NacosException {
         Skill skill = new Skill();
         skill.setNamespaceId(namespaceId);
         Map<String, Map<String, Object>> resourceMetadata = storageResourceMetadata(descriptor);
         Map<String, SkillResource> resourceMap = new HashMap<>(files.size());
+        String version =
+            AiResourceVersionStorageJsonUtil.resolveStorageVersion(descriptor, physicalVersion);
+        Map<String, byte[]> archive = null;
+        if (AiResourceVersionStorageJsonUtil.isArchive(descriptor)) {
+            String file = AiResourceVersionStorageJsonUtil.requireArchiveFile(descriptor);
+            StorageKey key = NacosConfigAiResourceStorage.buildStorageKey(provider, namespaceId,
+                skillName, version, file);
+            long start = System.currentTimeMillis();
+            byte[] content = archiveReader.read(key, allowCache);
+            LOGGER.debug(
+                "Read Skill archive provider={}, key={}, allowCache={}, found={}, elapsedMs={}",
+                provider, key.getKey(), allowCache, content != null,
+                System.currentTimeMillis() - start);
+            governanceExtension.validateStorageFile(key, content);
+            if (content == null) {
+                throw new NacosException(NacosException.NOT_FOUND,
+                    "Missing Skill archive: " + key.getKey());
+            }
+            archive = SkillArchiveCodec.decode(content, files);
+        }
         
         for (String filePath : files) {
-            StorageKey key = NacosConfigAiResourceStorage.buildStorageKey(provider, namespaceId,
-                skillName, version, filePath);
-            byte[] bytes = storageRouter.route(key).get(key);
-            governanceExtension.validateStorageFile(key, bytes);
+            byte[] bytes;
+            if (archive != null) {
+                bytes = archive.get(filePath);
+            } else {
+                StorageKey key = NacosConfigAiResourceStorage.buildStorageKey(provider, namespaceId,
+                    skillName, version, filePath);
+                bytes = storageRouter.route(key).get(key);
+                governanceExtension.validateStorageFile(key, bytes);
+            }
             if (bytes == null) {
                 continue;
             }
@@ -2075,10 +2218,13 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     
     private void deleteStoredSkillVersion(String namespaceId, String name, String version,
         String storage) throws NacosException {
-        AiResourceVersionStorageJsonUtil.requireFiles(storage);
-        String physicalVersion =
-            governanceExtension.resolvePhysicalStorageVersion(version, storage);
-        deleteSkillStorageForVersion(namespaceId, name, physicalVersion, storage);
+        List<String> paths = AiResourceVersionStorageJsonUtil.resolvePhysicalStoragePaths(storage);
+        String provider = AiResourceVersionStorageJsonUtil.resolveProvider(storage,
+            STORAGE_PROVIDER_NACOS_CONFIG);
+        String physicalVersion = AiResourceVersionStorageJsonUtil.resolveStorageVersion(
+            parseMetadata(storage),
+            governanceExtension.resolvePhysicalStorageVersion(version, storage));
+        deleteSkillStorageFiles(namespaceId, name, physicalVersion, provider, paths);
     }
     
     private void deleteRemovedSkillStorageFiles(String namespaceId, String skillName,
@@ -2087,12 +2233,16 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         if (StringUtils.isBlank(previousStorageJson)) {
             return;
         }
-        String previousPhysicalVersion =
-            governanceExtension.resolvePhysicalStorageVersion(version, previousStorageJson);
-        if (!StringUtils.equals(version, previousPhysicalVersion)) {
+        Map<String, Object> previous = parseMetadata(previousStorageJson);
+        String previousPhysicalVersion = AiResourceVersionStorageJsonUtil.resolveStorageVersion(
+            previous,
+            governanceExtension.resolvePhysicalStorageVersion(version, previousStorageJson));
+        if (AiResourceVersionStorageJsonUtil.isArchive(previous)
+            || !StringUtils.equals(version, previousPhysicalVersion)) {
+            // Immutable bundles can only be retired after the replacement descriptor commits.
             return;
         }
-        List<String> previousFiles = parseStorageFiles(previousStorageJson);
+        List<String> previousFiles = storageFiles(previous);
         if (previousFiles == null || previousFiles.isEmpty()) {
             return;
         }
@@ -2104,14 +2254,6 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             }
         }
         deleteSkillStorageFiles(namespaceId, skillName, version, provider, removedFiles);
-    }
-    
-    private void deleteSkillStorageForVersion(String namespaceId, String skillName, String version,
-        String storageJson) throws NacosException {
-        List<String> files = AiResourceVersionStorageJsonUtil.requireFiles(storageJson);
-        String provider = AiResourceVersionStorageJsonUtil.resolveProvider(storageJson,
-            STORAGE_PROVIDER_NACOS_CONFIG);
-        deleteSkillStorageFiles(namespaceId, skillName, version, provider, files);
     }
     
     private void deleteSkillStorageFiles(String namespaceId, String skillName, String version,
@@ -2174,6 +2316,21 @@ public class SkillOperationServiceImpl implements SkillOperationService {
         }
         
         @Override
+        public String resolveStorageProvider(AiResourceStorageContext context) {
+            String current = context == null ? null : context.currentProvider();
+            String defaultProvider = StringUtils.isNotBlank(current) ? current.trim()
+                : resolveStorageProvider();
+            return providerRouter.resolve(context, defaultProvider);
+        }
+        
+        @Override
+        public String writeSkillArchiveToStorage(String namespaceId, Skill skill, String version,
+            String provider) throws NacosException {
+            return SkillOperationServiceImpl.this.writeSkillArchiveToStorage(namespaceId, skill,
+                version, provider);
+        }
+        
+        @Override
         public String parseStorageProvider(String storageJson) {
             return SkillOperationServiceImpl.parseStorageProvider(storageJson);
         }
@@ -2217,6 +2374,13 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             String storageJson) throws NacosException {
             return SkillOperationServiceImpl.this.loadSkillFromStorage(namespaceId, skillName,
                 version, storageJson);
+        }
+        
+        @Override
+        public Skill loadSkillFromStorage(String namespaceId, String skillName, String version,
+            String storageJson, boolean allowCache) throws NacosException {
+            return SkillOperationServiceImpl.this.loadSkillFromStorage(namespaceId, skillName,
+                version, storageJson, allowCache);
         }
         
         @Override

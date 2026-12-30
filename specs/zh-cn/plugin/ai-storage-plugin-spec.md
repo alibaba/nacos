@@ -83,6 +83,19 @@ Nacos 资源身份。
 选择已注册 provider 前，router 会检查 `ai-storage:{provider}` 的统一插件状态。Provider
 被禁用时路由必须显式失败，且不得调用其内容读写操作。
 
+资源生命周期可在写入前调用 `AiResourceStorageProviderRouter`，传入默认 provider 及包含
+命名空间、资源类型、名称、目标版本、当前 provider、操作类型及生命周期模式的上下文。
+`lifecycleMode` 取实际执行写入的处理器的模式，委托写入时取被委托方的模式。没有生命周期
+模式的资源传 `null`。新建资源（`CREATE_RESOURCE`）和创建版本（`CREATE_VERSION`，含派生
+草稿）时，`currentProvider` 为 `null`。覆盖版本（`OVERWRITE_VERSION`）和显式迁移
+（`MIGRATE`）时，该字段表示目标版本已持久化的 provider。调用方优先将已有 provider
+作为默认值，否则按新写入的配置解析默认值。
+
+按 `order()` 升序执行 Spring 注册的
+`AiResourceStorageProviderDecider`，使用第一个非空白结果，均未决策则沿用调用方默认值。
+每次写入仅选择一次，所有对象和持久化描述符使用同一 provider。选定后路由或写入失败必须
+向上传播。历史读删按版本描述符路由，跳过选择器。此扩展不改变插件发现或一致性契约。
+
 默认 provider 为 `nacos_config`，它通过 Nacos 配置存储保存 AI 资源内容。
 `nacos_config` 声明 `EVENTUAL_WITH_NOTIFICATION`，并将 AI 自有坐标的本地
 Config cache 变化事件适配为 Storage 本地可见回调；普通用户 Config 坐标不得产生该回调。
