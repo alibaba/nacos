@@ -294,6 +294,14 @@ persisted storage provider and descriptor retention when cleanup fails are
 covered by focused service tests because backing storage objects and injected
 provider failures are not externally observable in the standalone API suite.
 
+The Admin Skill draft creation test sends two concurrent requests for the same
+version and verifies that the main file and resource both belong to the winner.
+
+The AgentSpec conditional query in `AgentSpecClientOpenApiITCase` verifies
+that an identical content digest can return 304 only for an online version.
+The opt-in archive provider, rollback and stale callback cases use AI module
+tests because the standalone distribution uses the built-in Config provider.
+
 Skill, Prompt, and AgentSpec submit scenarios retry submit when the standalone
 environment leaves the target in `reviewing`, proving the HTTP operation is
 idempotent and does not require a new draft. Resubmitting a `reviewed` version

@@ -71,6 +71,29 @@ operation. It accepts only `draft`, `reviewing`, and `reviewed` versions;
 - Upload operations may be type-specific but should still produce a draft
   version unless the operation is explicitly bootstrap/import.
 
+### Numbered Skill and AgentSpec drafts
+
+Creation, import and fork strictly insert the new version. A duplicate is a
+conflict and must never overwrite an existing row. Commit a new resource and
+its first version together. For existing resources, compare the observed
+resource id and metadata revision and commit the version change and working
+pointer in the same transaction. An overwrite must still target the observed
+draft row and storage revision. On an explicit delete, retain the pointer and
+descriptor with status `deleting` until storage cleanup succeeds. Reject edits
+and submission during cleanup and allow the delete to be retried.
+
+Legacy per-file providers reuse physical paths. Check for conflicts before
+writing shared files. JDBC reserves the resource row and embedded storage
+serializes writers on the same node before submitting the metadata batch.
+Rolling back metadata cannot revert individual files already written.
+
+Read every referenced file before submitting. Bind the resource and row ids
+and storage revision to the execution in `publishPipelineInfo.contentRevision`.
+Commit reviewing status, pointers and execution together before dispatch.
+Ignore callbacks for another identity, revision or execution. Publish checks
+the bound revision when present. Legacy reviews without a revision retain
+their existing approval checks.
+
 ## 4. Review And Publish Rules
 
 - Submit resolves an explicit version, the current `editingVersion`, or a

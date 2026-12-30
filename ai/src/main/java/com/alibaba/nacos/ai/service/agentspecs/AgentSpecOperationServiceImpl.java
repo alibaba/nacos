@@ -26,13 +26,18 @@ import com.alibaba.nacos.ai.service.repository.AiResourcePersistService;
 import com.alibaba.nacos.ai.service.repository.AiResourceVersionPersistService;
 import com.alibaba.nacos.ai.service.repository.QueryCondition;
 import com.alibaba.nacos.ai.service.resource.AiResourceManager;
+import com.alibaba.nacos.ai.service.resource.NumberedDraftManager;
 import com.alibaba.nacos.ai.service.resource.ResourceVersionInfo;
 import com.alibaba.nacos.ai.service.search.AiResourceIndexMaintenanceService;
 import com.alibaba.nacos.ai.service.trace.AiResourceTraceService;
+import com.alibaba.nacos.ai.storage.AiResourceStorageContext;
+import com.alibaba.nacos.ai.storage.AiResourceStorageOperation;
+import com.alibaba.nacos.ai.storage.AiResourceStorageProviderRouter;
 import com.alibaba.nacos.ai.storage.AiResourceStorageUtils;
 import com.alibaba.nacos.ai.storage.NacosConfigAiResourceStorage;
 import com.alibaba.nacos.ai.utils.AgentSpecContentDigestUtils;
 import com.alibaba.nacos.ai.utils.AgentSpecZipParser;
+import com.alibaba.nacos.ai.utils.AiResourceArchiveCodec;
 import com.alibaba.nacos.ai.utils.AiResourceVersionStorageJsonUtil;
 import com.alibaba.nacos.ai.utils.ExecutorUtils;
 import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpec;
@@ -61,9 +66,11 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
@@ -101,6 +108,14 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
     private static final String SCOPE_AGENTSPEC = "agentspec";
     
     private final AiResourceStorageRouter storageRouter;
+    
+    private AiResourceStorageProviderRouter providerRouter =
+        new AiResourceStorageProviderRouter(List.of());
+    
+    @Autowired
+    void setProviderRouter(AiResourceStorageProviderRouter router) {
+        this.providerRouter = router;
+    }
     
     private final AiResourcePersistService aiResourcePersistService;
     
@@ -143,30 +158,55 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
     
     /**
      * Core draft creation logic shared by upload, overwrite, and createDraft flows.
-     * Steps: 1) write main config + resource files to storage, 2) insert a draft version row,
-     * 3) create or update the meta row with editingVersion pointer.
      */
     private void createDraftWithAgentSpec(String namespaceId, AgentSpec agentSpec, String version,
-        AiResource existedMeta, boolean isNew) throws NacosException {
-        String agentSpecName = agentSpec.getName();
-        long uniformId = System.currentTimeMillis();
-        String currentUser = VisibilityHelper.resolveCurrentIdentity();
-        
-        // 1) write storage for draft version (main config + resources persisted concurrently)
-        String storageJson = writeAgentSpecToStorage(namespaceId, agentSpec, version, uniformId,
-            null);
-        
-        // 2) insert draft version row
-        resourceManager.insertVersionRow(namespaceId, agentSpecName, RESOURCE_TYPE_AGENTSPEC,
-            StringUtils.isBlank(currentUser) ? DEFAULT_AUTHOR : currentUser,
-            AiResourceConstants.VERSION_STATUS_DRAFT, version, agentSpec.getDescription(),
-            storageJson);
-        
-        // 3) create or update meta for editingVersion
-        resourceManager.initOrUpdateMetaForDraft(namespaceId, agentSpecName,
-            RESOURCE_TYPE_AGENTSPEC,
-            agentSpec.getDescription(), agentSpec.getBizTags(), version, existedMeta, isNew);
-        scheduleAgentSpecIndexMaintenance(namespaceId, agentSpecName);
+        AiResource existedMeta) throws NacosException {
+        String user = VisibilityHelper.resolveCurrentIdentity();
+        persistDraft(namespaceId, agentSpec, version, existedMeta, null,
+            StringUtils.isBlank(user) ? DEFAULT_AUTHOR : user, agentSpec.getDescription(),
+            agentSpec.getBizTags());
+    }
+    
+    private void persistDraft(String ns, AgentSpec spec, String version, AiResource meta,
+        AiResourceVersion previous, String author, String description, String bizTags)
+        throws NacosException {
+        String name = spec.getName();
+        String provider;
+        boolean archive;
+        if (previous == null) {
+            AiResourceStorageOperation operation = meta == null
+                ? AiResourceStorageOperation.CREATE_RESOURCE
+                : AiResourceStorageOperation.CREATE_VERSION;
+            provider =
+                providerRouter.resolve(new AiResourceStorageContext(ns, RESOURCE_TYPE_AGENTSPEC,
+                    name, version, null, operation, null), resolveStorageProvider());
+            archive = providerRouter.useArchive(provider);
+            LOGGER.info(
+                "Selected AgentSpec storage, namespace={}, name={}, version={}, operation={}, provider={}, archive={}",
+                ns, name, version, operation, provider, archive);
+        } else {
+            Map<String, Object> descriptor =
+                AgentSpecStorageReader.descriptor(previous.getStorage());
+            provider = AgentSpecStorageReader.provider(descriptor);
+            archive = AiResourceVersionStorageJsonUtil.isArchive(descriptor);
+        }
+        AiResourceVersion row =
+            NumberedDraftManager.target(ns, name, RESOURCE_TYPE_AGENTSPEC, version);
+        row.setAuthor(author);
+        row.setDesc(spec.getDescription());
+        if (archive) {
+            row.setStorage(writeAgentSpecArchive(ns, spec, version, provider));
+        }
+        resourceManager.numberedDrafts().save(meta, previous, row, description, bizTags,
+            archive ? null : () -> {
+                String descriptor =
+                    writeAgentSpecToStorage(ns, spec, version, System.currentTimeMillis(),
+                        previous == null ? null : previous.getStorage(), provider);
+                return AiResourceVersionStorageJsonUtil.mergeContentMd5(descriptor,
+                    AgentSpecContentDigestUtils.computeContentMd5(spec));
+            },
+            old -> deleteAgentSpecStorageForVersion(ns, name, old.getVersion(), old.getStorage()));
+        scheduleAgentSpecIndexMaintenance(ns, name);
     }
     
     @Override
@@ -423,7 +463,7 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
         if (meta == null) {
             // Brand-new agentspec: create initial draft
             String version = DEFAULT_INITIAL_VERSION;
-            createDraftWithAgentSpec(namespaceId, agentSpec, version, null, true);
+            createDraftWithAgentSpec(namespaceId, agentSpec, version, null);
             AiResourceTraceService.logSuccess(RESOURCE_TYPE_AGENTSPEC, name, version,
                 AiResourceTraceService.OP_UPLOAD,
                 VisibilityHelper.resolveCurrentIdentity(), VisibilityHelper.resolveClientIp());
@@ -437,13 +477,7 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
         
         // Step 3: Assign new version number and create draft
         String newVersion = nextVersion(namespaceId, name);
-        createDraftWithAgentSpec(namespaceId, agentSpec, newVersion, meta, false);
-        resourceManager.syncImportedMeta(namespaceId, meta, agentSpec.getDescription(),
-            agentSpec.getBizTags());
-        scheduleAgentSpecIndexMaintenance(namespaceId, name);
-        AiResourceTraceService.logSuccess(RESOURCE_TYPE_AGENTSPEC, name, newVersion,
-            AiResourceTraceService.OP_UPLOAD,
-            VisibilityHelper.resolveCurrentIdentity(), VisibilityHelper.resolveClientIp());
+        createDraftWithAgentSpec(namespaceId, agentSpec, newVersion, meta);
         return name;
     }
     
@@ -535,12 +569,21 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
             return false;
         }
         
+        if (AiResourceVersionStorageJsonUtil
+            .isArchive(AgentSpecStorageReader.descriptor(versionRow.getStorage()))) {
+            return false;
+        }
         // Read current storage content and compare with bundled content to detect missing critical data
         AgentSpec currentAgentSpec;
         try {
             currentAgentSpec = loadAgentSpecFromStorage(namespaceId, bundledAgentSpec.getName(),
                 latestVersion, versionRow.getStorage());
         } catch (NacosException e) {
+            if (e.getErrCode() != NacosException.NOT_FOUND) {
+                throw e;
+            }
+            LOGGER.warn("Missing built-in AgentSpec, namespace={}, name={}, version={}",
+                namespaceId, bundledAgentSpec.getName(), latestVersion);
             currentAgentSpec = null;
         }
         if (!isBuiltInContentMissing(currentAgentSpec, bundledAgentSpec)) {
@@ -570,7 +613,7 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
         String name = agentSpec.getName();
         // No meta record = brand-new agentspec, create initial draft directly
         if (meta == null) {
-            createDraftWithAgentSpec(namespaceId, agentSpec, DEFAULT_INITIAL_VERSION, null, true);
+            createDraftWithAgentSpec(namespaceId, agentSpec, DEFAULT_INITIAL_VERSION, null);
             return name;
         }
         
@@ -585,10 +628,7 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
         
         // No editing draft -> assign new version number and create new draft
         String newVersion = nextVersion(namespaceId, name);
-        createDraftWithAgentSpec(namespaceId, agentSpec, newVersion, meta, false);
-        resourceManager.syncImportedMeta(namespaceId, meta, agentSpec.getDescription(),
-            agentSpec.getBizTags());
-        scheduleAgentSpecIndexMaintenance(namespaceId, agentSpec.getName());
+        createDraftWithAgentSpec(namespaceId, agentSpec, newVersion, meta);
         return name;
     }
     
@@ -600,15 +640,10 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
         throws NacosException {
         AiResourceVersion draft = resourceManager.requireDraftVersion(namespaceId,
             agentSpec.getName(), RESOURCE_TYPE_AGENTSPEC, editing);
-        long uniformId = System.currentTimeMillis();
-        String storageJson = writeAgentSpecToStorage(namespaceId, agentSpec, editing, uniformId,
-            draft.getStorage());
-        resourceManager.updateVersionStorageAndDesc(namespaceId, agentSpec.getName(),
-            RESOURCE_TYPE_AGENTSPEC, editing, storageJson,
-            agentSpec.getDescription());
-        resourceManager.syncImportedMeta(namespaceId, meta, agentSpec.getDescription(),
+        persistDraft(namespaceId, agentSpec, editing, meta, draft, draft.getAuthor(),
+            StringUtils.isBlank(agentSpec.getDescription()) ? meta.getDesc()
+                : agentSpec.getDescription(),
             agentSpec.getBizTags());
-        scheduleAgentSpecIndexMaintenance(namespaceId, agentSpec.getName());
     }
     
     /**
@@ -671,22 +706,17 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
                 "AgentSpec version not found: " + name);
         }
         
-        // Step 2: Read stored contentMd5 from version row's storage JSON
-        String storedMd5 = readStoredContentMd5(namespaceId, name, resolved);
-        
-        // Step 3: Fast path — client cache is fresh
-        if (StringUtils.isNotBlank(storedMd5) && StringUtils.isNotBlank(clientMd5)
-            && storedMd5.equals(clientMd5)) {
-            return AgentSpecQueryResult.notModified(storedMd5, resolved);
-        }
-        
-        // Step 4: Load full AgentSpec from storage
+        // Never let a cached digest bypass the online check.
         AiResourceVersion versionRow = resourceManager.findVersion(namespaceId, name,
             RESOURCE_TYPE_AGENTSPEC, resolved);
         if (versionRow == null || !AiResourceConstants.VERSION_STATUS_ONLINE
             .equalsIgnoreCase(versionRow.getStatus())) {
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
                 "AgentSpec version not online: " + name);
+        }
+        String storedMd5 = readStoredContentMd5(versionRow);
+        if (StringUtils.isNotBlank(storedMd5) && storedMd5.equals(clientMd5)) {
+            return AgentSpecQueryResult.notModified(storedMd5, resolved);
         }
         AgentSpec agentSpec = loadAgentSpecFromStorage(namespaceId, name, resolved,
             versionRow.getStorage());
@@ -702,13 +732,7 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
     /**
      * Read the persisted contentMd5 from the version row's storage JSON column.
      */
-    private String readStoredContentMd5(String namespaceId, String name,
-        String resolvedVersion) {
-        if (StringUtils.isBlank(resolvedVersion)) {
-            return null;
-        }
-        AiResourceVersion versionRow = aiResourceVersionPersistService.find(namespaceId, name,
-            RESOURCE_TYPE_AGENTSPEC, resolvedVersion);
+    private String readStoredContentMd5(AiResourceVersion versionRow) {
         if (versionRow == null || StringUtils.isBlank(versionRow.getStorage())) {
             return null;
         }
@@ -721,7 +745,7 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
             return md5 instanceof String ? (String) md5 : null;
         } catch (Exception e) {
             LOGGER.warn("Failed to parse storage JSON for agentspec {}@{}, ignored",
-                name, resolvedVersion, e);
+                versionRow.getName(), versionRow.getVersion(), e);
             return null;
         }
     }
@@ -779,7 +803,7 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
             AgentSpec emptyAgentSpec = new AgentSpec();
             emptyAgentSpec.setName(name);
             emptyAgentSpec.setNamespaceId(namespaceId);
-            createDraftWithAgentSpec(namespaceId, emptyAgentSpec, version, null, true);
+            createDraftWithAgentSpec(namespaceId, emptyAgentSpec, version, null);
             AiResourceTraceService.logSuccess(RESOURCE_TYPE_AGENTSPEC, name, version,
                 AiResourceTraceService.OP_CREATE_DRAFT, VisibilityHelper.resolveCurrentIdentity(),
                 VisibilityHelper.resolveClientIp());
@@ -801,7 +825,7 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
             AgentSpec emptyAgentSpec = new AgentSpec();
             emptyAgentSpec.setName(name);
             emptyAgentSpec.setNamespaceId(namespaceId);
-            createDraftWithAgentSpec(namespaceId, emptyAgentSpec, newVersion, meta, false);
+            createDraftWithAgentSpec(namespaceId, emptyAgentSpec, newVersion, meta);
             AiResourceTraceService.logSuccess(RESOURCE_TYPE_AGENTSPEC, name, newVersion,
                 AiResourceTraceService.OP_CREATE_DRAFT, VisibilityHelper.resolveCurrentIdentity(),
                 VisibilityHelper.resolveClientIp());
@@ -809,20 +833,16 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
         }
         
         // Step 1: Copy storage content from base version to new version path
-        AgentSpec baseAgentSpec = loadAgentSpecFromStorage(namespaceId, name, base);
-        long uniformId = System.currentTimeMillis();
-        String storageJson = writeAgentSpecToStorage(namespaceId, baseAgentSpec, newVersion,
-            uniformId, null);
-        
-        // Step 2: Insert draft version row
-        resourceManager.insertVersionRow(namespaceId, name, RESOURCE_TYPE_AGENTSPEC, DEFAULT_AUTHOR,
-            AiResourceConstants.VERSION_STATUS_DRAFT, newVersion, baseAgentSpec.getDescription(),
-            storageJson);
-        
-        // Step 3: Update meta's editingVersion pointer
-        resourceManager.markEditingVersionCas(namespaceId, meta, info, newVersion,
-            "create draft");
-        scheduleAgentSpecIndexMaintenance(namespaceId, name);
+        AiResourceVersion source =
+            resourceManager.findVersion(namespaceId, name, RESOURCE_TYPE_AGENTSPEC, base);
+        if (source == null) {
+            throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
+                "AgentSpec version not found: " + name + "@" + base);
+        }
+        AgentSpec baseAgentSpec = storageReader.readComplete(namespaceId, name, base,
+            source.getStorage());
+        persistDraft(namespaceId, baseAgentSpec, newVersion, meta, null, DEFAULT_AUTHOR, null,
+            null);
         AiResourceTraceService.logSuccess(RESOURCE_TYPE_AGENTSPEC, name, newVersion,
             AiResourceTraceService.OP_CREATE_DRAFT, VisibilityHelper.resolveCurrentIdentity(),
             VisibilityHelper.resolveClientIp());
@@ -843,8 +863,7 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
         AiResource meta = resourceManager.findMeta(namespaceId, name, RESOURCE_TYPE_AGENTSPEC);
         // Auto-create brand-new draft when meta does not exist (unlike Skill, AgentSpec's updateDraft supports auto-creation)
         if (meta == null) {
-            createDraftWithAgentSpec(namespaceId, draftAgentSpec, DEFAULT_INITIAL_VERSION, null,
-                true);
+            createDraftWithAgentSpec(namespaceId, draftAgentSpec, DEFAULT_INITIAL_VERSION, null);
             AiResourceTraceService.logSuccess(RESOURCE_TYPE_AGENTSPEC, name,
                 DEFAULT_INITIAL_VERSION,
                 AiResourceTraceService.OP_CREATE_DRAFT, VisibilityHelper.resolveCurrentIdentity(),
@@ -862,14 +881,8 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
         AiResourceVersion draft = resourceManager.requireDraftVersion(namespaceId, name,
             RESOURCE_TYPE_AGENTSPEC, editing);
         
-        // Overwrite storage files with new content, update version row and meta description
-        long uniformId = System.currentTimeMillis();
-        String storageJson = writeAgentSpecToStorage(namespaceId, draftAgentSpec, editing,
-            uniformId, draft.getStorage());
-        resourceManager.updateVersionStorageAndDesc(namespaceId, name, RESOURCE_TYPE_AGENTSPEC,
-            editing, storageJson, draftAgentSpec.getDescription());
-        resourceManager.bumpMetaDescription(namespaceId, meta, draftAgentSpec.getDescription());
-        scheduleAgentSpecIndexMaintenance(namespaceId, name);
+        persistDraft(namespaceId, draftAgentSpec, editing, meta, draft,
+            draft.getAuthor(), draftAgentSpec.getDescription(), null);
         AiResourceTraceService.logSuccess(RESOURCE_TYPE_AGENTSPEC, name, editing,
             AiResourceTraceService.OP_UPDATE_DRAFT,
             VisibilityHelper.resolveCurrentIdentity(), VisibilityHelper.resolveClientIp());
@@ -881,7 +894,8 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
      */
     @Override
     public void deleteDraft(String namespaceId, String name) throws NacosException {
-        resourceManager.doDeleteDraft(namespaceId, name, RESOURCE_TYPE_AGENTSPEC,
+        resourceManager.numberedDrafts().delete(
+            resourceManager.requireMeta(namespaceId, name, RESOURCE_TYPE_AGENTSPEC),
             v -> deleteAgentSpecStorageForVersion(namespaceId, name, v.getVersion(),
                 v.getStorage()));
         scheduleAgentSpecIndexMaintenance(namespaceId, name);
@@ -890,9 +904,7 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
     /**
      * Submit a draft or reviewed version for review and publish.
      *
-     * <p>Flow: resolve target version -> build pipeline context (with lazy file loading) ->
-     * check if a publish pipeline is available. If no pipeline, publish directly;
-     * otherwise move to reviewing and run the pipeline asynchronously.</p>
+     * <p>Load the complete revision before changing review state.</p>
      */
     @Override
     public String submit(String namespaceId, String name, String version) throws NacosException {
@@ -905,60 +917,33 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
         String target =
             resourceManager.resolveSubmitTarget(info, version, RESOURCE_TYPE_AGENTSPEC, name);
         
-        AiResourceVersion v =
-            resourceManager.prepareSubmitVersion(namespaceId, name, RESOURCE_TYPE_AGENTSPEC,
-                target);
-        final String finalTarget = target;
-        
-        // Step 3: If the version is already reviewing, submit is idempotent.
-        if (AiResourceManager.isReviewingVersion(v)) {
-            return finalTarget;
+        AiResourceVersion row = resourceManager.requireSubmitVersion(namespaceId, name,
+            RESOURCE_TYPE_AGENTSPEC, target);
+        if (NumberedDraftManager.activeReview(row)) {
+            return target;
         }
-        
-        // Step 4: Build pipeline context with lazy file loading.
         AgentSpecPipelineContext ctx = new AgentSpecPipelineContext();
         ctx.setNamespaceId(namespaceId);
         ctx.setResourceName(name);
-        ctx.setVersion(finalTarget);
-        ctx.setFilesLoader(() -> {
-            try {
-                return buildPipelineFiles(loadAgentSpecFromStorage(namespaceId, name, finalTarget,
-                    v.getStorage()));
-            } catch (NacosException e) {
-                throw new IllegalStateException(
-                    "Failed to load AgentSpec files for pipeline execution", e);
-            }
-        });
-        
-        // Step 5: Check if a publish pipeline is available
-        if (!publishPipelineExecutor.isPipelineAvailable(ctx.getResourceType())) {
-            // No pipeline available -> skip review and publish directly
-            resourceManager.directPublishVersion(namespaceId, meta, info, finalTarget, true);
-            scheduleAgentSpecIndexMaintenance(namespaceId, name);
-            return finalTarget;
-        }
-        
-        // Step 6: Move draft or reviewed status to reviewing, then run pipeline asynchronously.
-        resourceManager.moveToReviewing(namespaceId, name, RESOURCE_TYPE_AGENTSPEC, finalTarget,
-            meta, info);
-        if (!resourceManager.runPipelineExecution(namespaceId, name, RESOURCE_TYPE_AGENTSPEC,
-            finalTarget,
-            ctx, publishPipelineExecutor)) {
-            resourceManager.directPublishVersion(namespaceId, meta, info, finalTarget, true);
-            scheduleAgentSpecIndexMaintenance(namespaceId, name);
-        }
-        
-        return finalTarget;
+        ctx.setVersion(target);
+        ctx.setFiles(buildPipelineFiles(
+            storageReader.readComplete(namespaceId, name, target, row.getStorage())));
+        resourceManager.numberedDrafts().submit(meta, row, ctx, publishPipelineExecutor,
+            () -> false, published -> scheduleAgentSpecIndexMaintenance(namespaceId, name));
+        return target;
     }
     
     /**
-     * Publish a version: update version status to online and compute content MD5.
+     * Publish a version and backfill the content MD5 for legacy descriptors.
      */
     @Override
     public void publish(String namespaceId, String name, String version,
         boolean updateLatestLabel) throws NacosException {
-        resourceManager.doPublish(namespaceId, name, RESOURCE_TYPE_AGENTSPEC, version, true);
-        computeAndStoreContentMd5(namespaceId, name, version);
+        AiResourceVersion published = resourceManager.numberedDrafts().publish(namespaceId, name,
+            RESOURCE_TYPE_AGENTSPEC, version, false);
+        if (StringUtils.isBlank(readStoredContentMd5(published))) {
+            computeAndStoreContentMd5(namespaceId, name, version);
+        }
         scheduleAgentSpecIndexMaintenance(namespaceId, name);
     }
     
@@ -968,8 +953,11 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
     @Override
     public void forcePublish(String namespaceId, String name, String version,
         boolean updateLatestLabel) throws NacosException {
-        resourceManager.doForcePublish(namespaceId, name, RESOURCE_TYPE_AGENTSPEC, version, true);
-        computeAndStoreContentMd5(namespaceId, name, version);
+        AiResourceVersion published = resourceManager.numberedDrafts().publish(namespaceId, name,
+            RESOURCE_TYPE_AGENTSPEC, version, true);
+        if (StringUtils.isBlank(readStoredContentMd5(published))) {
+            computeAndStoreContentMd5(namespaceId, name, version);
+        }
         scheduleAgentSpecIndexMaintenance(namespaceId, name);
     }
     
@@ -991,7 +979,8 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
     
     @Override
     public void redraft(String namespaceId, String name, String version) throws NacosException {
-        resourceManager.doRedraft(namespaceId, name, RESOURCE_TYPE_AGENTSPEC, version);
+        resourceManager.numberedDrafts().redraft(namespaceId, name, RESOURCE_TYPE_AGENTSPEC,
+            version);
         scheduleAgentSpecIndexMaintenance(namespaceId, name);
     }
     
@@ -1125,20 +1114,6 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
         return JacksonUtils.toJson(json);
     }
     
-    private static String parseStorageProvider(String storageJson) {
-        if (StringUtils.isNotBlank(storageJson)) {
-            try {
-                Map<String, Object> storage = JacksonUtils.toObj(storageJson, Map.class);
-                Object provider = storage.get("provider");
-                if (provider instanceof String && StringUtils.isNotBlank((String) provider)) {
-                    return ((String) provider).trim();
-                }
-            } catch (Exception ignored) {
-            }
-        }
-        return STORAGE_PROVIDER_NACOS_CONFIG;
-    }
-    
     /**
      * Compute the next vN version number based on existing versions.
      */
@@ -1256,7 +1231,13 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
     private String writeAgentSpecToStorage(String namespaceId, AgentSpec agentSpec, String version,
         long uniformId, String persistedStorage) throws NacosException {
         String provider = persistedStorage == null ? resolveStorageProvider()
-            : parseStorageProvider(persistedStorage);
+            : AgentSpecStorageReader.provider(AgentSpecStorageReader.descriptor(persistedStorage));
+        return writeAgentSpecToStorage(namespaceId, agentSpec, version, uniformId, persistedStorage,
+            provider);
+    }
+    
+    private String writeAgentSpecToStorage(String namespaceId, AgentSpec agentSpec, String version,
+        long uniformId, String persistedStorage, String provider) throws NacosException {
         if (persistedStorage == null) {
             saveAgentSpecFilesConcurrently(provider, namespaceId, agentSpec, version, uniformId,
                 true);
@@ -1264,6 +1245,48 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
             replaceAgentSpecFiles(provider, namespaceId, agentSpec, version, uniformId);
         }
         return buildStorageJson(namespaceId, agentSpec.getName(), version, provider);
+    }
+    
+    private String writeAgentSpecArchive(String namespaceId, AgentSpec spec, String version,
+        String provider) throws NacosException {
+        long uniformId = System.currentTimeMillis();
+        Map<String, String> files = new LinkedHashMap<>();
+        files.put(AgentSpecUtils.AGENTSPEC_MAIN_DATA_ID,
+            new String(buildMainContent(spec, uniformId), StandardCharsets.UTF_8));
+        if (spec.getResource() != null) {
+            for (AgentSpecResource resource : spec.getResource().values()) {
+                String path = NacosConfigAiResourceStorage.getAgentSpecResourceFilePath(
+                    resource.getType(), resource.getName());
+                if (files.put(path, new String(buildResourceContent(resource, uniformId),
+                    StandardCharsets.UTF_8)) != null) {
+                    throw new NacosException(NacosException.INVALID_PARAM,
+                        "Duplicate AgentSpec resource: " + path);
+                }
+            }
+        }
+        byte[] bytes = AiResourceArchiveCodec.AGENT_SPEC.encode(files);
+        String file =
+            "bundle_" + UUID.randomUUID().toString().replace("-", "").substring(0, 16) + ".zip";
+        StorageKey key = NacosConfigAiResourceStorage.buildStorageKey(provider, namespaceId,
+            RESOURCE_TYPE_AGENTSPEC, spec.getName(), version, file);
+        String descriptor = JacksonUtils.toJson(Map.of("provider", provider, "scope",
+            namespaceId + ":" + spec.getName() + ":" + version,
+            "format", AiResourceVersionStorageJsonUtil.ARCHIVE_FORMAT,
+            AiResourceVersionStorageJsonUtil.ARCHIVE_FILE, file, "files", files.keySet(),
+            Constants.Skills.STORAGE_KEY_CONTENT_MD5,
+            AgentSpecContentDigestUtils.computeContentMd5(spec)));
+        long start = System.currentTimeMillis();
+        try {
+            storageRouter.route(key).save(key, bytes);
+        } catch (NacosException | RuntimeException e) {
+            LOGGER.warn("AgentSpec archive write failed, provider={}, key={}, elapsedMs={}",
+                provider, key.getKey(), System.currentTimeMillis() - start, e);
+            throw e;
+        }
+        LOGGER.info(
+            "Stored AgentSpec archive, provider={}, key={}, entries={}, bytes={}, elapsedMs={}",
+            provider, key.getKey(), files.size(), bytes.length, System.currentTimeMillis() - start);
+        return descriptor;
     }
     
     private void replaceAgentSpecFiles(String provider, String namespaceId, AgentSpec agentSpec,
@@ -1449,9 +1472,16 @@ public class AgentSpecOperationServiceImpl implements AgentSpecOperationService 
     private void deleteAgentSpecStorageForVersion(String namespaceId, String agentSpecName,
         String version, String storageJson)
         throws NacosException {
-        // Step 1: Read main config first to get the resource reference list
         String provider = AiResourceVersionStorageJsonUtil.resolveProvider(storageJson,
             STORAGE_PROVIDER_NACOS_CONFIG);
+        if (AiResourceVersionStorageJsonUtil.hasArchive(storageJson)) {
+            String archive =
+                AiResourceVersionStorageJsonUtil.resolvePhysicalStoragePaths(storageJson).get(0);
+            StorageKey key = NacosConfigAiResourceStorage.buildStorageKey(provider, namespaceId,
+                RESOURCE_TYPE_AGENTSPEC, agentSpecName, version, archive);
+            storageRouter.route(key).delete(key);
+            return;
+        }
         StorageKey mainKey = NacosConfigAiResourceStorage.buildStorageKey(provider, namespaceId,
             NacosConfigAiResourceStorage.RESOURCE_TYPE_AGENTSPEC, agentSpecName, version,
             NacosConfigAiResourceStorage.getMainFilePath(AgentSpecUtils.AGENTSPEC_MAIN_DATA_ID));

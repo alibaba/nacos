@@ -26,6 +26,7 @@ import com.alibaba.nacos.ai.pipeline.repository.PipelineExecutionRepository;
 import com.alibaba.nacos.ai.service.repository.AiResourcePersistService;
 import com.alibaba.nacos.ai.service.repository.AiResourceVersionPersistService;
 import com.alibaba.nacos.ai.service.resource.AiResourceManager;
+import com.alibaba.nacos.ai.service.resource.NumberedDraftTestSupport;
 import com.alibaba.nacos.ai.service.resource.PublishPipelineInfo;
 import com.alibaba.nacos.ai.service.search.AiResourceIndexMaintenanceService;
 import com.alibaba.nacos.ai.storage.NacosConfigAiResourceStorage;
@@ -120,6 +121,8 @@ class AgentSpecOperationServiceImplTest {
     @BeforeEach
     void setUp() {
         EnvUtil.setEnvironment(new StandardEnvironment());
+        NumberedDraftTestSupport.transactions(aiResourcePersistService,
+            aiResourceVersionPersistService);
         AiResourceStorageRouter.reset();
         lenient().when(storage.type()).thenReturn("nacos_config");
         lenient().when(externalStorage.type()).thenReturn("external");
@@ -304,6 +307,7 @@ class AgentSpecOperationServiceImplTest {
         meta.setType("agentspec");
         meta.setStatus("enable");
         meta.setVersionInfo("{\"labels\":{},\"onlineCnt\":0}");
+        meta.setId(10L);
         meta.setMetaVersion(1L);
         
         com.alibaba.nacos.api.model.Page<AiResourceVersion> emptyPage =
@@ -313,7 +317,8 @@ class AgentSpecOperationServiceImplTest {
         when(aiResourceVersionPersistService.list(eq(namespaceId), eq(agentSpecName),
             eq("agentspec"), isNull(),
             anyInt(), anyInt())).thenReturn(emptyPage);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(agentSpecName), anyString(),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq(agentSpecName),
+            anyString(),
             eq(1L), any()))
             .thenReturn(true);
         
@@ -322,6 +327,23 @@ class AgentSpecOperationServiceImplTest {
         assertEquals("0.0.1", version);
         verify(aiResourceVersionPersistService).insert(any(AiResourceVersion.class));
         verify(storage, times(1)).save(any(StorageKey.class), any(byte[].class));
+    }
+    
+    @Test
+    void forkMissingBaseCannotReadOrphanedFiles() throws Exception {
+        AiResource meta = new AiResource();
+        meta.setNamespaceId("public");
+        meta.setName("missing-base");
+        meta.setType("agentspec");
+        meta.setVersionInfo("{}");
+        when(aiResourcePersistService.find("public", "missing-base", "agentspec")).thenReturn(meta);
+        when(aiResourceVersionPersistService.list(eq("public"), eq("missing-base"), eq("agentspec"),
+            isNull(), anyInt(), anyInt())).thenReturn(new Page<>());
+        NacosException error = assertThrows(NacosException.class,
+            () -> service.createDraft("public", "missing-base", "1.0.0", "1.0.1"));
+        assertEquals(NacosException.NOT_FOUND, error.getErrCode());
+        verify(storage, never()).get(any());
+        verify(aiResourceVersionPersistService, never()).insert(any());
     }
     
     @Test
@@ -335,6 +357,7 @@ class AgentSpecOperationServiceImplTest {
         meta.setStatus("enable");
         meta.setDesc("old");
         meta.setBizTags("[\"legacy\"]");
+        meta.setId(10L);
         meta.setMetaVersion(2L);
         meta.setVersionInfo("{\"editingVersion\":\"v2\",\"labels\":{},\"onlineCnt\":1}");
         AiResourceVersion version = new AiResourceVersion();
@@ -348,7 +371,8 @@ class AgentSpecOperationServiceImplTest {
             eq("v2")))
             .thenReturn(version);
         when(externalStorage.get(any(StorageKey.class))).thenReturn(previousMainContent());
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq("测试坐席"), eq("agentspec"),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq("测试坐席"),
+            eq("agentspec"),
             eq(2L), any()))
             .thenReturn(true);
         
@@ -358,7 +382,8 @@ class AgentSpecOperationServiceImplTest {
         assertEquals("测试坐席", result);
         verify(aiResourceVersionPersistService).updateStorageAndDesc(eq(namespaceId), eq("测试坐席"),
             anyString(), eq("v2"), anyString(), eq("Test agentspec description"));
-        verify(aiResourcePersistService).updateMetaCas(eq(namespaceId), eq("测试坐席"), eq("agentspec"),
+        verify(aiResourcePersistService).updateMetaCas(eq(10L), eq(namespaceId), eq("测试坐席"),
+            eq("agentspec"),
             eq(2L),
             argThat(resource -> resource != null
                 && "Test agentspec description".equals(resource.getDesc())
@@ -382,6 +407,7 @@ class AgentSpecOperationServiceImplTest {
         meta.setStatus("enable");
         meta.setDesc("old");
         meta.setBizTags("[\"legacy\"]");
+        meta.setId(10L);
         meta.setMetaVersion(3L);
         meta.setVersionInfo("{\"reviewingVersion\":\"v2\",\"labels\":{},\"onlineCnt\":1}");
         Page<AiResourceVersion> versions = new Page<>();
@@ -393,7 +419,8 @@ class AgentSpecOperationServiceImplTest {
         when(aiResourceVersionPersistService.list(eq(namespaceId), eq("测试坐席"), eq("agentspec"),
             isNull(),
             anyInt(), anyInt())).thenReturn(versions);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq("测试坐席"), anyString(),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq("测试坐席"),
+            anyString(),
             eq(3L), any()))
             .thenReturn(true);
         
@@ -403,6 +430,14 @@ class AgentSpecOperationServiceImplTest {
         assertEquals("测试坐席", result);
         verify(aiResourceVersionPersistService).insert(argThat(inserted -> inserted != null
             && "测试坐席".equals(inserted.getName()) && "v3".equals(inserted.getVersion())));
+        verify(aiResourcePersistService).updateMetaCas(eq(10L), eq(namespaceId), eq("测试坐席"),
+            eq("agentspec"), eq(3L), argThat(updated -> updated.getVersionInfo().contains("v2")
+                && updated.getVersionInfo().contains("v3")
+                && "Test agentspec description".equals(updated.getDesc())
+                && "[\"design\",\"ux\"]".equals(updated.getBizTags())));
+        verify(aiResourcePersistService, never()).updateMetaCas(anyString(), anyString(),
+            anyString(), anyLong(), any());
+        verify(resourceIndexMaintenanceService).schedule(namespaceId, "agentspec", "测试坐席");
     }
     
     @Test
@@ -616,19 +651,18 @@ class AgentSpecOperationServiceImplTest {
         AiResourceVersion v = new AiResourceVersion();
         v.setVersion(version);
         v.setStatus("reviewed");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, v);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(agentSpecName), anyString(),
             eq(version)))
             .thenReturn(v);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(agentSpecName),
-            eq("agentspec"), eq(1L), any()))
-            .thenReturn(true);
         
         service.forcePublish(namespaceId, agentSpecName, version, false);
         
         verify(aiResourceVersionPersistService).updateStatus(eq(namespaceId), eq(agentSpecName),
             anyString(),
             eq(version), eq("online"));
-        verify(aiResourcePersistService).updateMetaCas(eq(namespaceId), eq(agentSpecName),
+        verify(aiResourcePersistService).updateMetaCas(eq(10L), eq(namespaceId), eq(agentSpecName),
             eq("agentspec"), eq(1L),
             argThat(resource -> {
                 Map<?, ?> info = JacksonUtils.toObj(resource.getVersionInfo(), Map.class);
@@ -704,13 +738,12 @@ class AgentSpecOperationServiceImplTest {
         meta.setVersionInfo("{\"reviewingVersion\":\"v1\",\"labels\":{},\"onlineCnt\":2}");
         when(aiResourcePersistService.find(eq(namespaceId), eq(agentSpecName), anyString()))
             .thenReturn(meta);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(agentSpecName),
-            eq("agentspec"), eq(1L), any()))
-            .thenReturn(true);
         
         AiResourceVersion v = new AiResourceVersion();
         v.setVersion(version);
         v.setStatus("online");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, v);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(agentSpecName), anyString(),
             eq(version)))
             .thenReturn(v);
@@ -722,7 +755,7 @@ class AgentSpecOperationServiceImplTest {
             anyString(),
             anyString(), anyString());
         // onlineCnt should remain 2 (not incremented)
-        verify(aiResourcePersistService).updateMetaCas(eq(namespaceId), eq(agentSpecName),
+        verify(aiResourcePersistService).updateMetaCas(eq(10L), eq(namespaceId), eq(agentSpecName),
             eq("agentspec"), eq(1L),
             argThat(resource -> {
                 Map<?, ?> info = JacksonUtils.toObj(resource.getVersionInfo(), Map.class);
@@ -1173,6 +1206,7 @@ class AgentSpecOperationServiceImplTest {
         meta.setType("agentspec");
         meta.setNamespaceId(namespaceId);
         meta.setStatus("enable");
+        meta.setId(10L);
         meta.setMetaVersion(1L);
         meta.setVersionInfo("{\"editingVersion\":\"v2\",\"labels\":{},\"onlineCnt\":1}");
         when(aiResourcePersistService.find(eq(namespaceId), eq(name), anyString()))
@@ -1185,7 +1219,8 @@ class AgentSpecOperationServiceImplTest {
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(name), anyString(), eq("v2")))
             .thenReturn(vRow);
         when(externalStorage.get(any(StorageKey.class))).thenReturn(previousMainContent());
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(name), eq("agentspec"),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq(name),
+            eq("agentspec"),
             eq(1L), any()))
             .thenReturn(true);
         AgentSpec draft = new AgentSpec();
@@ -1224,14 +1259,18 @@ class AgentSpecOperationServiceImplTest {
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(name), anyString(), eq("v2")))
             .thenReturn(version);
         when(externalStorage.get(any(StorageKey.class))).thenReturn(previousMainContent());
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, version);
         doThrow(new NacosException(NacosException.SERVER_ERROR, "delete failed"))
             .when(externalStorage).delete(argThat(this::isRemovedResourceKey));
         AgentSpec draft = new AgentSpec();
         draft.setName(name);
         draft.setDescription("updated desc");
         
-        assertThrows(NacosException.class, () -> service.updateDraft(namespaceId, draft));
+        NacosException failure =
+            assertThrows(NacosException.class, () -> service.updateDraft(namespaceId, draft));
         
+        assertEquals(NacosException.SERVER_ERROR, failure.getErrCode());
         verify(aiResourceVersionPersistService, never()).updateStorageAndDesc(anyString(),
             anyString(), anyString(), anyString(), anyString(), anyString());
         verify(externalStorage, never()).save(any(StorageKey.class), any(byte[].class));
@@ -1282,11 +1321,10 @@ class AgentSpecOperationServiceImplTest {
         vRow.setStatus("draft");
         vRow.setStorage("{\"provider\":\"external\","
             + "\"scope\":\"test-ns:my-agentspec:v2\"}");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, vRow);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(name), anyString(), eq("v2")))
             .thenReturn(vRow);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(name), eq("agentspec"),
-            eq(1L), any()))
-            .thenReturn(true);
         service.deleteDraft(namespaceId, name);
         verify(aiResourceVersionPersistService).delete(eq(namespaceId), eq(name), eq("agentspec"),
             eq("v2"));
@@ -1311,10 +1349,10 @@ class AgentSpecOperationServiceImplTest {
         version.setVersion("v2");
         version.setStatus("draft");
         version.setStorage("{\"scope\":\"test-ns:my-agentspec:v2\"}");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, version);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(name), anyString(), eq("v2")))
             .thenReturn(version);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(name), eq("agentspec"),
-            eq(1L), any())).thenReturn(true);
         
         service.deleteDraft(namespaceId, name);
         
@@ -1357,11 +1395,12 @@ class AgentSpecOperationServiceImplTest {
         AiResourceVersion vRow = new AiResourceVersion();
         vRow.setVersion("v1");
         vRow.setStatus("draft");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, vRow);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(name), anyString(), eq("v1")))
             .thenReturn(vRow);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(name), eq("agentspec"),
-            eq(1L), any()))
-            .thenReturn(true);
+        when(storage.get(any(StorageKey.class)))
+            .thenReturn("{\"name\":\"my-agentspec\"}".getBytes());
         String result = service.submit(namespaceId, name, null);
         assertEquals("v1", result);
         verify(aiResourceVersionPersistService).updateStatus(eq(namespaceId), eq(name), anyString(),
@@ -1385,11 +1424,10 @@ class AgentSpecOperationServiceImplTest {
         vRow.setVersion("v1");
         vRow.setStatus("reviewed");
         vRow.setPublishPipelineInfo("{\"executionId\":\"old-exec\",\"status\":\"REJECTED\"}");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, vRow);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(name), anyString(), eq("v1")))
             .thenReturn(vRow);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(name), eq("agentspec"),
-            eq(1L), any()))
-            .thenReturn(true);
         PublishPipelineExecutor pipelineExecutor = mock(PublishPipelineExecutor.class);
         when(pipelineExecutor.isPipelineAvailable(any())).thenReturn(true);
         when(pipelineExecutor.execute(any(), any(), anyString())).thenReturn("exec-2");
@@ -1399,6 +1437,8 @@ class AgentSpecOperationServiceImplTest {
                 new AiResourceManager(aiResourcePersistService, aiResourceVersionPersistService,
                     pipelineExecutionRepository));
         
+        when(storage.get(any(StorageKey.class)))
+            .thenReturn("{\"name\":\"my-agentspec\"}".getBytes());
         String result = reviewedSubmitService.submit(namespaceId, name, null);
         
         assertEquals("v1", result);
@@ -1617,6 +1657,7 @@ class AgentSpecOperationServiceImplTest {
         meta.setType("agentspec");
         meta.setStatus("enable");
         meta.setVersionInfo("{\"labels\":{},\"onlineCnt\":0}");
+        meta.setId(10L);
         meta.setMetaVersion(1L);
         
         Page<AiResourceVersion> emptyPage = new Page<>();
@@ -1634,7 +1675,8 @@ class AgentSpecOperationServiceImplTest {
         when(aiResourceVersionPersistService.list(eq(namespaceId), eq(agentSpecName),
             eq("agentspec"), isNull(),
             anyInt(), anyInt())).thenReturn(emptyPage).thenReturn(versionPage);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(agentSpecName), anyString(),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq(agentSpecName),
+            anyString(),
             eq(1L), any()))
             .thenReturn(true);
         
@@ -1653,6 +1695,7 @@ class AgentSpecOperationServiceImplTest {
         meta.setType("agentspec");
         meta.setStatus("enable");
         meta.setVersionInfo("{\"labels\":{},\"onlineCnt\":0}");
+        meta.setId(10L);
         meta.setMetaVersion(1L);
         
         Page<AiResourceVersion> emptyPage = new Page<>();
@@ -1670,7 +1713,8 @@ class AgentSpecOperationServiceImplTest {
         when(aiResourceVersionPersistService.list(eq(namespaceId), eq(agentSpecName),
             eq("agentspec"), isNull(),
             anyInt(), anyInt())).thenReturn(emptyPage).thenReturn(versionPage);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(agentSpecName), anyString(),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq(agentSpecName),
+            anyString(),
             eq(1L), any()))
             .thenReturn(true);
         

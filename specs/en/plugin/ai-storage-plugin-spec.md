@@ -182,6 +182,12 @@ persisted descriptor. Propagate routing and write failures. Existing reads and
 deletes use the persisted descriptor without consulting policies. Plugin discovery
 and consistency contracts remain unchanged.
 
+A policy may opt a binary provider into archive storage for new numbered
+Skill and AgentSpec versions via `useArchive(provider)`. The default is false.
+Config always uses per-file storage. An archive overwrite writes a new object.
+Discard it on confirmed rollback only. If commit is uncertain, retain both
+objects and log a warning.
+
 The following property selects the provider for new writes across all AI
 resource domains:
 

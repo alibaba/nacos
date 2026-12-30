@@ -157,6 +157,13 @@ public final class AiResourceVersionStorageJsonUtil {
     /**
      * Only an explicit archive descriptor switches the historical per-file layout.
      */
+    public static boolean hasArchive(String storageJson) throws NacosException {
+        return StringUtils.isNotBlank(storageJson) && isArchive(requireDescriptor(storageJson));
+    }
+    
+    /**
+     * Test the format marker of an already parsed descriptor.
+     */
     public static boolean isArchive(Map<String, Object> descriptor) {
         return ARCHIVE_FORMAT.equals(descriptor.get("format"));
     }

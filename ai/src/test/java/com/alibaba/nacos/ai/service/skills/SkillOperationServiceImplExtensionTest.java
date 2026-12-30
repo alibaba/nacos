@@ -26,6 +26,7 @@ import com.alibaba.nacos.ai.service.repository.AiResourcePersistService;
 import com.alibaba.nacos.ai.service.repository.AiResourceVersionPersistService;
 import com.alibaba.nacos.ai.service.repository.QueryCondition;
 import com.alibaba.nacos.ai.service.resource.AiResourceManager;
+import com.alibaba.nacos.ai.service.resource.NumberedDraftManager;
 import com.alibaba.nacos.ai.service.resource.ResourceVersionInfo;
 import com.alibaba.nacos.ai.service.search.AiResourceIndexMaintenanceService;
 import com.alibaba.nacos.ai.service.skills.lifecycle.SkillDraftGovernanceExtension;
@@ -34,6 +35,7 @@ import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillUploadVersionC
 import com.alibaba.nacos.ai.service.skills.mode.SkillDraftModeRouter;
 import com.alibaba.nacos.ai.storage.AiResourceStorageContext;
 import com.alibaba.nacos.ai.storage.AiResourceStorageOperation;
+import com.alibaba.nacos.ai.storage.AiResourceStorageProviderDecider;
 import com.alibaba.nacos.ai.storage.AiResourceStorageProviderRouter;
 import com.alibaba.nacos.ai.utils.AiResourceVersionStorageJsonUtil;
 import com.alibaba.nacos.ai.utils.SkillArchiveCodec;
@@ -144,7 +146,16 @@ class SkillOperationServiceImplExtensionTest {
     private ConfigurableEnvironment originalEnv;
     
     @BeforeEach
-    void setUp() {
+    void setUp() throws Exception {
+        NumberedDraftManager drafts = mock(NumberedDraftManager.class);
+        lenient().when(resourceManager.numberedDrafts()).thenReturn(drafts);
+        lenient().doAnswer(call -> {
+            NumberedDraftManager.FileWriter writer = call.getArgument(5);
+            if (writer != null) {
+                call.<AiResourceVersion>getArgument(2).setStorage(writer.write());
+            }
+            return null;
+        }).when(drafts).save(any(), any(), any(), any(), any(), any(), any());
         originalEnv = EnvUtil.getEnvironment();
         EnvUtil.setEnvironment(new MockEnvironment());
         lenient().when(mockStorage.type()).thenReturn("nacos_config");
@@ -341,7 +352,7 @@ class SkillOperationServiceImplExtensionTest {
         // redraft
         when(resourceManager.requireMeta(NS, "skill-d", TYPE)).thenReturn(meta);
         service.redraft(NS, "skill-d", "1.0.0");
-        verify(resourceManager).doRedraft(NS, "skill-d", TYPE, "1.0.0");
+        verify(resourceManager.numberedDrafts()).redraft(NS, "skill-d", TYPE, "1.0.0");
         
         // querySkill error & extension branches
         assertThrows(NacosApiException.class,
@@ -704,6 +715,33 @@ class SkillOperationServiceImplExtensionTest {
     }
     
     @Test
+    void numberedUploadUsesArchiveOnlyWhenPolicyOptsIn() throws Exception {
+        AiResourceStorage external = mock(AiResourceStorage.class);
+        when(external.type()).thenReturn("external");
+        AiResourceStorageRouter.join(external);
+        AiResourceStorageProviderDecider policy = mock(AiResourceStorageProviderDecider.class);
+        when(policy.decide(any())).thenReturn("external");
+        when(policy.useArchive("external")).thenReturn(true);
+        service.setProviderRouter(new AiResourceStorageProviderRouter(List.of(policy)));
+        byte[] zip = buildZip(Map.of("SKILL.md",
+            "---\nname: demo\ndescription: test\nversion: 1.0.0\n---\nbody", "docs/a.txt",
+            "hello"));
+        service
+            .uploadSkillFromZip(SkillUploadRequest.builder().namespaceId(NS).zipBytes(zip).build());
+        ArgumentCaptor<AiResourceVersion> row = ArgumentCaptor.forClass(AiResourceVersion.class);
+        verify(resourceManager.numberedDrafts()).save(any(), any(), row.capture(), any(), any(),
+            any(), any());
+        Map<?, ?> descriptor = JacksonUtils.toObj(row.getValue().getStorage(), Map.class);
+        assertEquals("archive", descriptor.get("format"));
+        assertEquals("external", descriptor.get("provider"));
+        assertEquals(List.of("SKILL.md", "docs/a.txt"), descriptor.get("files"));
+        ArgumentCaptor<StorageKey> key = ArgumentCaptor.forClass(StorageKey.class);
+        verify(external).save(key.capture(), any());
+        assertEquals("public:demo:1.0.0:" + descriptor.get("archiveFile"), key.getValue().getKey());
+        verify(mockStorage, never()).save(any(), any());
+    }
+    
+    @Test
     void testVersionedUploadSelectsOneProviderForFilesAndDescriptor() throws Exception {
         AiResourceStorage external = mock(AiResourceStorage.class);
         when(external.type()).thenReturn("external");
@@ -729,10 +767,10 @@ class SkillOperationServiceImplExtensionTest {
         assertEquals(List.of("public:demo:1.0.0:SKILL.md", "public:demo:1.0.0:docs/a.txt"),
             keys.getAllValues().stream().map(StorageKey::getKey).sorted().toList());
         verify(mockStorage, never()).save(any(), any());
-        ArgumentCaptor<String> json = ArgumentCaptor.forClass(String.class);
-        verify(resourceManager).insertVersionRow(eq(NS), eq("demo"), eq(TYPE), anyString(),
-            eq(AiResourceConstants.VERSION_STATUS_DRAFT), eq("1.0.0"), anyString(), json.capture());
-        Map<?, ?> descriptor = JacksonUtils.toObj(json.getValue(), Map.class);
+        ArgumentCaptor<AiResourceVersion> row = ArgumentCaptor.forClass(AiResourceVersion.class);
+        verify(resourceManager.numberedDrafts()).save(any(), any(), row.capture(), any(), any(),
+            any(), any());
+        Map<?, ?> descriptor = JacksonUtils.toObj(row.getValue().getStorage(), Map.class);
         assertEquals("external", descriptor.get("provider"));
         assertEquals(List.of("SKILL.md", "docs/a.txt"), descriptor.get("files"));
         assertNull(descriptor.get("format"));

@@ -20,8 +20,8 @@ import com.alibaba.nacos.ai.constant.AiResourceConstants;
 import com.alibaba.nacos.ai.model.AiResource;
 import com.alibaba.nacos.ai.model.AiResourceVersion;
 import com.alibaba.nacos.ai.service.VisibilityHelper;
-import com.alibaba.nacos.ai.service.resource.AiResourceCasContext;
 import com.alibaba.nacos.ai.service.resource.AiResourceManager;
+import com.alibaba.nacos.ai.service.resource.NumberedDraftManager;
 import com.alibaba.nacos.ai.service.resource.ResourceVersionInfo;
 import com.alibaba.nacos.ai.service.skills.lifecycle.SkillDraftSupport;
 import com.alibaba.nacos.ai.service.skills.lifecycle.context.SkillCreateDraftContext;
@@ -36,9 +36,8 @@ import com.alibaba.nacos.ai.service.skills.mode.SkillDraftMode;
 import com.alibaba.nacos.ai.service.trace.AiResourceTraceService;
 import com.alibaba.nacos.ai.storage.AiResourceStorageContext;
 import com.alibaba.nacos.ai.storage.AiResourceStorageOperation;
+import com.alibaba.nacos.ai.utils.AiResourceVersionStorageJsonUtil;
 import com.alibaba.nacos.ai.utils.SkillContentDigestUtils;
-import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecutionResult;
-import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecutionStatus;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
 import com.alibaba.nacos.api.ai.model.skills.SkillUploadPrecheckResult;
 import com.alibaba.nacos.api.exception.NacosException;
@@ -236,19 +235,8 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
                 baseVersionRow != null ? baseVersionRow.getStorage() : null, false);
             String provider = resolveNewStorageProvider(namespaceId, name, newVersion,
                 AiResourceStorageOperation.CREATE_VERSION, support);
-            List<String> files = support.writeSkillToStorage(namespaceId, baseSkill, newVersion,
-                provider);
-            
-            String currentUser = VisibilityHelper.resolveCurrentIdentity();
-            String versionDesc = StringUtils.isNotBlank(commitMsg) ? commitMsg : "";
-            support.resourceManager().insertVersionRow(namespaceId, name, RESOURCE_TYPE_SKILL,
-                StringUtils.isBlank(currentUser) ? DEFAULT_AUTHOR : currentUser,
-                AiResourceConstants.VERSION_STATUS_DRAFT, newVersion, versionDesc,
-                support.buildStorageJson(namespaceId, baseSkill, newVersion, files,
-                    SkillContentDigestUtils.computeContentMd5(baseSkill), provider));
-            support.resourceManager()
-                .markEditingVersionCas(namespaceId, meta, info, newVersion, "create draft");
-            support.refreshFrontMatter(namespaceId, name, newVersion);
+            persistVersionedDraft(namespaceId, baseSkill, newVersion, meta, null, provider,
+                commitMsg, support);
         }
         AiResourceTraceService.logSuccess(RESOURCE_TYPE_SKILL, name, newVersion,
             AiResourceTraceService.OP_CREATE_DRAFT,
@@ -281,13 +269,10 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
         throws NacosException {
         String namespaceId = context.getNamespaceId();
         String name = context.getSkillName();
-        AiResource meta = context.getMeta();
-        ResourceVersionInfo info = context.getVersionInfo();
-        if (info == null && meta != null) {
-            info = AiResourceManager.requireVersionInfo(meta);
+        if (context.getMeta() == null) {
+            return;
         }
-        AiResourceCasContext casContext = AiResourceCasContext.fromObservedDraft(meta, info);
-        support.resourceManager().doDeleteDraft(namespaceId, name, RESOURCE_TYPE_SKILL, casContext,
+        support.resourceManager().numberedDrafts().delete(context.getMeta(),
             v -> support.deleteStoredSkillVersion(namespaceId, name, v.getVersion(),
                 v.getStorage()));
         support.refreshFrontMatter(namespaceId, name, null);
@@ -305,15 +290,11 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
         String target = support.resourceManager()
             .resolveSubmitTarget(info, context.getVersion(), RESOURCE_TYPE_SKILL, name);
         AiResourceVersion versionRow = support.resourceManager()
-            .prepareSubmitVersion(namespaceId, name, RESOURCE_TYPE_SKILL, target);
-        if (AiResourceManager.isReviewingVersion(versionRow)) {
+            .requireSubmitVersion(namespaceId, name, RESOURCE_TYPE_SKILL, target);
+        if (NumberedDraftManager.activeReview(versionRow)) {
             support.refreshFrontMatter(namespaceId, name, null);
             return target;
         }
-        
-        support.resourceManager()
-            .moveToReviewing(namespaceId, name, RESOURCE_TYPE_SKILL, target, meta, info);
-        support.refreshFrontMatter(namespaceId, name, null);
         
         Skill skill = support.loadSkillFromStorage(namespaceId, name, target,
             versionRow.getStorage(), false);
@@ -324,22 +305,11 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
         pipelineCtx.setFiles(support.buildPipelineFiles(skill));
         
         support.governanceExtension().beforePipelineAvailabilityCheck(namespaceId);
-        if (!support.publishPipelineExecutor().isPipelineAvailable(pipelineCtx.getResourceType())) {
-            if (StringUtils.isNotBlank(versionRow.getPublishPipelineInfo())) {
-                support.resourceManager()
-                    .clearPipelineInfo(namespaceId, name, RESOURCE_TYPE_SKILL, target);
-            }
-            publish(new SkillPublishContext(namespaceId, name, target, false, null, meta, info),
-                support);
-            return target;
-        }
-        
-        if (!support.resourceManager().runPipelineExecution(namespaceId, name, RESOURCE_TYPE_SKILL,
-            target, pipelineCtx, support.publishPipelineExecutor(),
-            r -> onSkillPipelineComplete(namespaceId, name, target, r, support))) {
-            publish(new SkillPublishContext(namespaceId, name, target, false, null, meta, info),
-                support);
-        }
+        support.resourceManager().numberedDrafts().submit(meta, versionRow, pipelineCtx,
+            support.publishPipelineExecutor(),
+            () -> EnvUtil.getProperty(AUTO_PUBLISH_AFTER_REVIEW_ENABLED_KEY, Boolean.class, false),
+            published -> support.updateFormalVersionManifest(namespaceId, name, target, published));
+        support.refreshFrontMatter(namespaceId, name, null);
         return target;
     }
     
@@ -350,14 +320,8 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
         String name = context.getSkillName();
         String version = context.getVersion();
         support.governanceExtension().validateExternalVersion(version);
-        AiResourceVersion published;
-        if (context.isForce()) {
-            published = support.resourceManager()
-                .doForcePublish(namespaceId, name, RESOURCE_TYPE_SKILL, version, true);
-        } else {
-            published = support.resourceManager()
-                .doPublish(namespaceId, name, RESOURCE_TYPE_SKILL, version, true);
-        }
+        AiResourceVersion published = support.resourceManager().numberedDrafts().publish(
+            namespaceId, name, RESOURCE_TYPE_SKILL, version, context.isForce());
         support.updateFormalVersionManifest(namespaceId, name, version, published);
     }
     
@@ -369,7 +333,8 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
             throw new NacosApiException(NacosException.INVALID_PARAM, ErrorCode.PARAMETER_MISSING,
                 "Request parameter `version` should not be blank.");
         }
-        support.resourceManager().doRedraft(context.getNamespaceId(), context.getSkillName(),
+        support.resourceManager().numberedDrafts().redraft(context.getNamespaceId(),
+            context.getSkillName(),
             RESOURCE_TYPE_SKILL, version);
         support.refreshFrontMatter(context.getNamespaceId(), context.getSkillName(), null);
     }
@@ -397,19 +362,8 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
             .requireDraftVersion(namespaceId, name, RESOURCE_TYPE_SKILL, editing);
         support.normalizeFrontmatter(skill, name, editing, false);
         String provider = support.parseStorageProvider(draftVersion.getStorage());
-        List<String> files = support.writeSkillToStorage(namespaceId, skill, editing, provider);
-        support.deleteRemovedSkillStorageFiles(namespaceId, name, editing,
-            draftVersion.getStorage(), provider, files);
-        String storageJson = support.buildStorageJson(namespaceId, skill, editing, files,
-            SkillContentDigestUtils.computeContentMd5(skill), provider);
-        if (StringUtils.isNotBlank(commitMsg)) {
-            support.resourceManager().updateVersionStorageAndDesc(namespaceId, name,
-                RESOURCE_TYPE_SKILL, editing, storageJson, commitMsg);
-        } else {
-            support.resourceManager().updateVersionStorage(namespaceId, name, RESOURCE_TYPE_SKILL,
-                editing, storageJson);
-        }
-        support.refreshFrontMatter(namespaceId, name, editing);
+        persistVersionedDraft(namespaceId, skill, editing, meta, draftVersion, provider,
+            commitMsg, support);
     }
     
     private String createUploadedSkillDraft(String namespaceId, Skill skill, String uploadVersion,
@@ -469,7 +423,7 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
                     VisibilityHelper.resolveClientIp());
                 return name;
             }
-            deleteDraftAndCreateUploadedSkill(namespaceId, skill, meta.getId(), editing,
+            replaceUploadedDraft(namespaceId, skill, meta, editing,
                 targetVersion, commitMsg, support);
             AiResourceTraceService.logSuccess(RESOURCE_TYPE_SKILL, name, targetVersion,
                 AiResourceTraceService.OP_UPLOAD,
@@ -491,28 +445,18 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
         return name;
     }
     
-    private String deleteDraftAndCreateUploadedSkill(String namespaceId, Skill skill,
-        Long expectedResourceId, String expectedEditingVersion, String targetVersion,
-        String commitMsg, SkillDraftSupport support)
+    private void replaceUploadedDraft(String namespaceId, Skill skill, AiResource meta,
+        String editing, String targetVersion, String commitMsg, SkillDraftSupport support)
         throws NacosException {
         String name = skill.getName();
-        // A policy failure must leave the editing draft intact.
         String provider = resolveNewStorageProvider(namespaceId, name, targetVersion,
             AiResourceStorageOperation.CREATE_VERSION, support);
-        AiResourceCasContext casContext =
-            AiResourceCasContext.forEditingDraft(expectedResourceId, expectedEditingVersion);
-        support.resourceManager().doDeleteDraft(namespaceId, name, RESOURCE_TYPE_SKILL, casContext,
-            v -> support.deleteStoredSkillVersion(namespaceId, name, v.getVersion(),
-                v.getStorage()));
-        AiResource latestMeta = support.resourceManager()
-            .findMeta(namespaceId, name, RESOURCE_TYPE_SKILL);
-        if (latestMeta == null) {
-            throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
-                "Skill not found after deleting draft: " + name);
-        }
-        persistVersionedDraft(namespaceId, skill, targetVersion, latestMeta, provider,
+        AiResourceVersion previous = support.resourceManager()
+            .requireDraftVersion(namespaceId, name, RESOURCE_TYPE_SKILL, editing);
+        support.normalizeFrontmatter(skill, name, targetVersion, false);
+        support.requireSameSkillName(name, skill.getName());
+        persistVersionedDraft(namespaceId, skill, targetVersion, meta, previous, provider,
             commitMsg, support);
-        return name;
     }
     
     private void createVersionedDraftWithSkill(String namespaceId, Skill skill, String version,
@@ -523,7 +467,10 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
             : AiResourceStorageOperation.CREATE_VERSION;
         String provider = resolveNewStorageProvider(namespaceId, skill.getName(), version,
             operation, support);
-        persistVersionedDraft(namespaceId, skill, version, existedMeta, provider, commitMsg,
+        String name = skill.getName();
+        support.normalizeFrontmatter(skill, name, version, isNewSkill);
+        support.requireSameSkillName(name, skill.getName());
+        persistVersionedDraft(namespaceId, skill, version, existedMeta, null, provider, commitMsg,
             support);
     }
     
@@ -547,45 +494,36 @@ public class VersionedSkillDraftLifecycleHandler implements SkillDraftLifecycleH
     }
     
     private void persistVersionedDraft(String namespaceId, Skill skill, String version,
-        AiResource existedMeta, String provider, String commitMsg, SkillDraftSupport support)
-        throws NacosException {
-        String skillName = skill.getName();
-        boolean isNewSkill = existedMeta == null;
-        String currentUser = VisibilityHelper.resolveCurrentIdentity();
-        
-        support.normalizeFrontmatter(skill, skillName, version, isNewSkill);
-        support.requireSameSkillName(skillName, skill.getName());
-        
-        List<String> files = support.writeSkillToStorage(namespaceId, skill, version, provider);
-        
-        String versionDesc = StringUtils.isNotBlank(commitMsg) ? commitMsg : "";
-        support.resourceManager().insertVersionRow(namespaceId, skillName, RESOURCE_TYPE_SKILL,
-            StringUtils.isBlank(currentUser) ? DEFAULT_AUTHOR : currentUser,
-            AiResourceConstants.VERSION_STATUS_DRAFT, version, versionDesc,
-            support.buildStorageJson(namespaceId, skill, version, files,
-                SkillContentDigestUtils.computeContentMd5(skill), provider));
-        
-        support.resourceManager().initOrUpdateMetaForDraft(namespaceId, skillName,
-            RESOURCE_TYPE_SKILL, isNewSkill ? skill.getDescription() : null, null, version,
-            existedMeta, isNewSkill);
-        support.refreshFrontMatter(namespaceId, skillName, version);
-    }
-    
-    private void onSkillPipelineComplete(String namespaceId, String name, String version,
-        PipelineExecutionResult result, SkillDraftSupport support) {
-        support.resourceManager()
-            .onPipelineComplete(namespaceId, name, RESOURCE_TYPE_SKILL, version, result);
-        if (result == null || result.getStatus() != PipelineExecutionStatus.APPROVED) {
-            return;
+        AiResource meta, AiResourceVersion previous, String provider, String commitMsg,
+        SkillDraftSupport support) throws NacosException {
+        String name = skill.getName();
+        boolean overwrite = previous != null && version.equals(previous.getVersion());
+        boolean archive =
+            overwrite ? AiResourceVersionStorageJsonUtil.hasArchive(previous.getStorage())
+                : support.useArchive(provider);
+        AiResourceVersion next =
+            NumberedDraftManager.target(namespaceId, name, RESOURCE_TYPE_SKILL, version);
+        String user = VisibilityHelper.resolveCurrentIdentity();
+        next.setAuthor(StringUtils.isBlank(user) ? DEFAULT_AUTHOR : user);
+        next.setDesc(StringUtils.isNotBlank(commitMsg) ? commitMsg : overwrite ? null : "");
+        if (archive) {
+            next.setStorage(
+                support.writeSkillArchiveToStorage(namespaceId, skill, version, provider));
         }
-        if (!EnvUtil.getProperty(AUTO_PUBLISH_AFTER_REVIEW_ENABLED_KEY, Boolean.class, false)) {
-            return;
-        }
-        try {
-            support.publishApprovedBySystem(namespaceId, name, version);
-        } catch (Throwable ex) {
-            LOGGER.error("Failed to auto publish approved skill {}@{}", name, version, ex);
-        }
+        support.resourceManager().numberedDrafts().save(meta, previous, next,
+            meta == null ? skill.getDescription() : null, null, archive ? null : () -> {
+                List<String> files =
+                    support.writeSkillToStorage(namespaceId, skill, version, provider);
+                if (overwrite) {
+                    support.deleteRemovedSkillStorageFiles(namespaceId, name, version,
+                        previous.getStorage(), provider, files);
+                }
+                return support.buildStorageJson(namespaceId, skill, version, files,
+                    SkillContentDigestUtils.computeContentMd5(skill), provider);
+            },
+            row -> support.deleteStoredSkillVersion(namespaceId, name, row.getVersion(),
+                row.getStorage()));
+        support.refreshFrontMatter(namespaceId, name, version);
     }
     
     private static void ensureNoReviewingVersion(ResourceVersionInfo info, String action)

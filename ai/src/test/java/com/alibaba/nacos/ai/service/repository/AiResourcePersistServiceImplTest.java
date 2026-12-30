@@ -49,11 +49,14 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.StandardEnvironment;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.dao.EmptyResultDataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.PreparedStatementCreator;
 import org.springframework.jdbc.core.RowMapper;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.support.KeyHolder;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -124,6 +127,46 @@ class AiResourcePersistServiceImplTest {
         }
         dynamicDataSourceMockedStatic.close();
         EnvUtil.setEnvironment(CACHED_ENVIRONMENT);
+    }
+    
+    @Test
+    void draftTransactionRollsBackAllWritesOnDuplicateAndCommitsIndependently() {
+        JdbcDataSource source = new JdbcDataSource();
+        source.setURL("jdbc:h2:mem:draft_" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1");
+        realJdbcTemplate = new JdbcTemplate(source);
+        realJdbcTemplate.execute("CREATE TABLE draft_changes (id INT PRIMARY KEY)");
+        realJdbcTemplate
+            .execute("CREATE TABLE ai_resource (id BIGINT PRIMARY KEY, namespace_id VARCHAR(32), "
+                + "name VARCHAR(32), type VARCHAR(32), status VARCHAR(32), c_desc VARCHAR(32), biz_tags VARCHAR(32), "
+                + "ext VARCHAR(32), version_info VARCHAR(128), meta_version BIGINT, gmt_modified TIMESTAMP)");
+        realJdbcTemplate
+            .update("INSERT INTO ai_resource (id, namespace_id, name, type, meta_version) "
+                + "VALUES (1, 'public', 'demo', 'skill', 1)");
+        when(dataSourceService.getJdbcTemplate()).thenReturn(realJdbcTemplate);
+        service = new AiResourcePersistServiceImpl();
+        TransactionTemplate outer =
+            new TransactionTemplate(new DataSourceTransactionManager(source));
+        when(dataSourceService.getTransactionTemplate()).thenReturn(outer);
+        outer.executeWithoutResult(status -> {
+            service.inDraftTransaction(
+                () -> realJdbcTemplate.update("INSERT INTO draft_changes VALUES (1)"));
+            status.setRollbackOnly();
+        });
+        AiResource expected = newResource();
+        expected.setName("demo");
+        assertThrows(DuplicateKeyException.class, () -> service.commitDraft(expected, newResource(),
+            () -> assertEquals(2L,
+                realJdbcTemplate.queryForObject("SELECT meta_version FROM ai_resource",
+                    Long.class)),
+            () -> realJdbcTemplate.update("INSERT INTO draft_changes VALUES (1)")));
+        assertEquals(1L,
+            realJdbcTemplate.queryForObject("SELECT meta_version FROM ai_resource", Long.class));
+        expected.setMetaVersion(2L);
+        Runnable rejected = () -> {
+            throw new AssertionError("Stale metadata must block shared writes");
+        };
+        assertThrows(org.springframework.dao.OptimisticLockingFailureException.class,
+            () -> service.commitDraft(expected, newResource(), rejected, rejected));
     }
     
     @Test

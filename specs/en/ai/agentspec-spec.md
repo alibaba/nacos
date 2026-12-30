@@ -38,7 +38,9 @@ An AgentSpec is a versioned agent specification package. It contains:
   and download count.
 
 AgentSpec upload accepts ZIP archives. The parser must validate the manifest
-and resource references before writing a version.
+and resource references before writing a version. The single-package upload
+limit `nacos.ai.agentspec.zip.max-entries` defaults to 500. Changing this
+limit must leave previously stored bundles readable.
 
 ## 3. Version Model
 
@@ -50,8 +52,20 @@ replacements, and deletes use that persisted provider, while the effective
 provider configuration selects only new versions. A legacy descriptor without
 a provider uses `nacos_config`.
 
+New numbered versions use `AiResourceStorageProviderRouter` without a Skill
+lifecycle mode. A provider opted into archive writes stores one immutable
+bundle per revision. The first entry is the internal `manifest.json` wrapper.
+Resource entries retain their JSON representation and the same `uniformId`.
+The descriptor records `format=archive`, `archiveFile`, the logical `files`
+and the content digest. Metadata and search read the first entry. Full reads
+validate the entry list and manifest references. Delete the named object only.
+Built-in bootstrap uses the default per-file layout and skips archive repair.
+
+An overwrite import may create an editing draft while another version is
+under review. Keep the earlier review pointer until that review is resolved.
+
 Updating or overwriting a draft replaces the complete AgentSpec package.
-Replacement resource files are written first. Resource files referenced by the
+For per-file storage, replacement resource files are written first. Resource files referenced by the
 previous `manifest.json` but omitted from the replacement package must then be
 deleted through the version's persisted provider before the replacement
 `manifest.json` and storage descriptor are persisted. If cleanup fails, the
@@ -105,8 +119,8 @@ content changes without downloading the full payload every cycle.
 - **Polling interval**: configurable via `nacosAiAgentSpecCacheUpdateInterval`;
   default 10 000 ms.
 - **Request**: `GET /v3/client/ai/agentspecs?namespaceId=&name=&md5=<cached-md5>`.
-- **304 Not Modified**: server compares the request MD5 against the stored
-  `contentMd5` (computed at publish time). If they match the server returns
+- **304 Not Modified**: server checks that the version is online before comparing
+  the request MD5 with the `contentMd5` computed during the content write. If they match the server returns
   HTTP 304 with an `ETag` header; the client keeps its local cache unchanged.
 - **200 OK**: the response carries `Result<AgentSpec>` JSON with response headers
   `X-Nacos-AgentSpec-Md5` and `X-Nacos-AgentSpec-Resolved-Version`. The client

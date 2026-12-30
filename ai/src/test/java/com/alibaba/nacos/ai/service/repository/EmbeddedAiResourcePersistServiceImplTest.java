@@ -39,6 +39,7 @@ import org.mockito.Mockito;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.StandardEnvironment;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.jdbc.core.RowMapper;
 
 import java.util.ArrayList;
@@ -47,6 +48,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -93,6 +95,44 @@ class EmbeddedAiResourcePersistServiceImplTest {
         dynamicDataSourceMockedStatic.close();
         EmbeddedStorageContextHolder.cleanAllContext();
         EnvUtil.setEnvironment(CACHED_ENVIRONMENT);
+    }
+    
+    @Test
+    void draftTransactionCommitsOnceAndDropsTheBatchOnConflict() {
+        when(databaseOperate.blockUpdate()).thenAnswer(call -> {
+            List<ModifyRequest> statements = EmbeddedStorageContextHolder.getCurrentSqlContext();
+            assertEquals(2, statements.size());
+            assertTrue(statements.stream().allMatch(ModifyRequest::isRollBackOnUpdateFail));
+            assertTrue(statements.get(0).getSql().contains("WHERE id=?"));
+            return false;
+        });
+        assertThrows(OptimisticLockingFailureException.class,
+            () -> service.inDraftTransaction(() -> {
+                service.updateMetaCas(1L, "public", "skill-a", "skill", 1L, newResource());
+                service.insert(newResource());
+            }));
+        Mockito.verify(databaseOperate).blockUpdate();
+        assertTrue(EmbeddedStorageContextHolder.getCurrentSqlContext().isEmpty());
+        assertFalse(EmbeddedAiResourcePersistServiceImpl.batchingDraft());
+    }
+    
+    @Test
+    void staleWriterCannotReplaceCommittedConfigFiles() {
+        AiResource current = newResource();
+        current.setId(7L);
+        current.setMetaVersion(3L);
+        when(databaseOperate.queryOne(anyString(), any(Object[].class),
+            eq(AiResourceRowMappers.AI_RESOURCE_ROW_MAPPER))).thenReturn(current);
+        Runnable write = Mockito.mock(Runnable.class);
+        assertThrows(OptimisticLockingFailureException.class,
+            () -> service.commitDraft(null, newResource(), write, write));
+        AiResource stale = newResource();
+        stale.setId(7L);
+        stale.setMetaVersion(2L);
+        assertThrows(OptimisticLockingFailureException.class,
+            () -> service.commitDraft(stale, newResource(), write, write));
+        Mockito.verifyNoInteractions(write);
+        Mockito.verify(databaseOperate, Mockito.never()).blockUpdate();
     }
     
     @Test

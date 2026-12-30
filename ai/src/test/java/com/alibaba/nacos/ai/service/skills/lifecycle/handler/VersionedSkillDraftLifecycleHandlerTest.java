@@ -21,9 +21,9 @@ import com.alibaba.nacos.ai.constant.Constants;
 import com.alibaba.nacos.ai.model.AiResource;
 import com.alibaba.nacos.ai.model.AiResourceVersion;
 import com.alibaba.nacos.ai.pipeline.PublishPipelineExecutor;
-import com.alibaba.nacos.ai.pipeline.model.PipelineCallback;
 import com.alibaba.nacos.ai.service.resource.AiResourceCasContext;
 import com.alibaba.nacos.ai.service.resource.AiResourceManager;
+import com.alibaba.nacos.ai.service.resource.NumberedDraftManager;
 import com.alibaba.nacos.ai.service.resource.ResourceVersionInfo;
 import com.alibaba.nacos.ai.service.skills.lifecycle.SkillDraftGovernanceExtension;
 import com.alibaba.nacos.ai.service.skills.lifecycle.SkillDraftSupport;
@@ -37,9 +37,6 @@ import com.alibaba.nacos.api.ai.model.skills.Skill;
 import com.alibaba.nacos.api.ai.model.skills.SkillUploadPrecheckResult;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
 import com.alibaba.nacos.common.utils.JacksonUtils;
-import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecutionResult;
-import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecutionStatus;
-import com.alibaba.nacos.plugin.ai.pipeline.model.PublishPipelineResourceType;
 import com.alibaba.nacos.sys.env.EnvUtil;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -58,10 +55,10 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.doAnswer;
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -97,6 +94,15 @@ class VersionedSkillDraftLifecycleHandlerTest {
     @BeforeEach
     void setUp() throws Exception {
         handler = new VersionedSkillDraftLifecycleHandler();
+        NumberedDraftManager drafts = mock(NumberedDraftManager.class);
+        lenient().when(resourceManager.numberedDrafts()).thenReturn(drafts);
+        lenient().doAnswer(call -> {
+            NumberedDraftManager.FileWriter writer = call.getArgument(5);
+            if (writer != null) {
+                call.<AiResourceVersion>getArgument(2).setStorage(writer.write());
+            }
+            return null;
+        }).when(drafts).save(any(), any(), any(), any(), any(), any(), any());
         originalEnv = EnvUtil.getEnvironment();
         EnvUtil.setEnvironment(new MockEnvironment());
         lenient().when(support.resourceManager()).thenReturn(resourceManager);
@@ -174,36 +180,22 @@ class VersionedSkillDraftLifecycleHandlerTest {
         
         // ACTION_DELETE_DRAFT_AND_CREATE replaces editing draft when targetVersion differs
         AiResource editingMeta = buildMeta(SKILL_NAME, "1.0.0", null);
-        AiResource latestMeta = buildMeta(SKILL_NAME, null, null);
         when(support.resolveOverwriteDraftVersion(NS, SKILL_NAME, "1.0.0", "1.0.0"))
             .thenReturn("2.0.0");
-        doAnswer(inv -> {
-            AiResourceCasContext ctx = inv.getArgument(3);
-            assertEquals(editingMeta.getId(), ctx.getExpectedResourceId());
-            assertEquals("1.0.0", ctx.getExpectedWorkingVersion());
-            assertEquals(AiResourceCasContext.WorkingPointer.EDITING,
-                ctx.getExpectedWorkingPointer());
-            AiResourceManager.VersionStorageDeleter deleter = inv.getArgument(4);
-            AiResourceVersion v = new AiResourceVersion();
-            v.setVersion("1.0.0");
-            v.setStorage("{}");
-            deleter.deleteStorage(v);
-            return null;
-        }).when(resourceManager).doDeleteDraft(eq(NS), eq(SKILL_NAME), eq(TYPE),
-            any(AiResourceCasContext.class), any());
-        when(resourceManager.findMeta(NS, SKILL_NAME, TYPE)).thenReturn(latestMeta);
+        AiResourceVersion previous = NumberedDraftManager.target(NS, SKILL_NAME, TYPE, "1.0.0");
+        previous.setStorage("{}");
+        when(resourceManager.requireDraftVersion(NS, SKILL_NAME, TYPE, "1.0.0"))
+            .thenReturn(previous);
         
         SkillUploadContext deleteAndCreate = new SkillUploadContext(NS, skill, editingMeta,
             buildVersionInfo("1.0.0", null), candidates, false,
             SkillUploadPrecheckResult.ACTION_DELETE_DRAFT_AND_CREATE, "replace", false);
         assertEquals(SKILL_NAME, handler.uploadSkill(deleteAndCreate, support));
-        verify(support).deleteStoredSkillVersion(NS, SKILL_NAME, "1.0.0", "{}");
+        verify(resourceManager.numberedDrafts()).save(eq(editingMeta), eq(previous),
+            argThat(row -> "2.0.0".equals(row.getVersion())), any(), any(), any(), any());
+        verify(support, never()).deleteStoredSkillVersion(any(), any(), any(), any());
         verify(support).resolveStorageProvider(new AiResourceStorageContext(NS, TYPE, SKILL_NAME,
             "2.0.0", null, AiResourceStorageOperation.CREATE_VERSION, "VERSIONED"));
-        
-        // deleteDraftAndCreateUploadedSkill when latestMeta disappears -> NOT_FOUND
-        when(resourceManager.findMeta(NS, SKILL_NAME, TYPE)).thenReturn(null);
-        assertThrows(NacosApiException.class, () -> handler.uploadSkill(deleteAndCreate, support));
         
         // ACTION_OVERWRITE_DRAFT when targetVersion == editing -> overwrite in place
         when(support.resolveOverwriteDraftVersion(NS, SKILL_NAME, "1.0.0", "1.0.0"))
@@ -217,8 +209,8 @@ class VersionedSkillDraftLifecycleHandlerTest {
             buildVersionInfo("1.0.0", null), candidates, false,
             SkillUploadPrecheckResult.ACTION_OVERWRITE_DRAFT, "upd", false);
         assertEquals(SKILL_NAME, handler.uploadSkill(overwriteSame, support));
-        verify(resourceManager).updateVersionStorageAndDesc(eq(NS), eq(SKILL_NAME), eq(TYPE),
-            eq("1.0.0"), anyString(), eq("upd"));
+        verify(resourceManager.numberedDrafts()).save(eq(editingMeta), eq(draftRow),
+            argThat(row -> "upd".equals(row.getDesc())), any(), any(), any(), any());
     }
     
     @Test
@@ -244,7 +236,7 @@ class VersionedSkillDraftLifecycleHandlerTest {
     
     @Test
     void testOverwriteUsesPersistedProviderWithoutSelection() throws Exception {
-        AiResourceVersion draft = new AiResourceVersion();
+        AiResourceVersion draft = NumberedDraftManager.target(NS, SKILL_NAME, TYPE, "1.0.0");
         draft.setStorage("{\"provider\":\"existing\"}");
         when(resourceManager.requireDraftVersion(NS, SKILL_NAME, TYPE, "1.0.0")).thenReturn(draft);
         when(support.parseStorageProvider(draft.getStorage())).thenReturn("existing");
@@ -305,9 +297,9 @@ class VersionedSkillDraftLifecycleHandlerTest {
             "1.0.0", null, "forked", meta, buildVersionInfo(null, null));
         assertEquals("1.0.0", handler.createDraft(forkNullRow, support));
         verify(support, times(2)).resolveStorageProvider(target);
-        verify(resourceManager).insertVersionRow(eq(NS), eq(SKILL_NAME), eq(TYPE), anyString(),
-            eq(AiResourceConstants.VERSION_STATUS_DRAFT), eq("1.0.0"), eq("forked"),
-            anyString());
+        verify(resourceManager.numberedDrafts()).save(eq(meta), any(),
+            argThat(row -> "1.0.0".equals(row.getVersion()) && "forked".equals(row.getDesc())),
+            any(), any(), any(), any());
     }
     
     @Test
@@ -322,49 +314,18 @@ class VersionedSkillDraftLifecycleHandlerTest {
         
         when(resourceManager.resolveSubmitTarget(info, "1.0.0", TYPE, SKILL_NAME))
             .thenReturn("1.0.0");
-        when(resourceManager.prepareSubmitVersion(NS, SKILL_NAME, TYPE, "1.0.0"))
+        when(resourceManager.requireSubmitVersion(NS, SKILL_NAME, TYPE, "1.0.0"))
             .thenReturn(draftRow);
         when(support.loadSkillFromStorage(NS, SKILL_NAME, "1.0.0", "{}", false)).thenReturn(skill);
-        when(pipelineExecutor.isPipelineAvailable(PublishPipelineResourceType.SKILL))
-            .thenReturn(true);
-        
-        // Case 1: runPipelineExecution returns false -> publishes immediately
-        when(resourceManager.runPipelineExecution(eq(NS), eq(SKILL_NAME), eq(TYPE), eq("1.0.0"),
-            any(), eq(pipelineExecutor), any())).thenReturn(false);
-        AiResourceVersion published = new AiResourceVersion();
-        published.setVersion("1.0.0");
-        when(resourceManager.doPublish(NS, SKILL_NAME, TYPE, "1.0.0", true)).thenReturn(published);
-        
         SkillVersionDraftContext submitCtx =
             new SkillVersionDraftContext(NS, SKILL_NAME, "1.0.0", meta, info);
         assertEquals("1.0.0", handler.submit(submitCtx, support));
-        verify(support).updateFormalVersionManifest(NS, SKILL_NAME, "1.0.0", published);
-        
-        // Case 2: runPipelineExecution returns true -> exercise callback branches
-        ArgumentCaptor<PipelineCallback> cbCaptor = ArgumentCaptor.forClass(PipelineCallback.class);
-        when(resourceManager.runPipelineExecution(eq(NS), eq(SKILL_NAME), eq(TYPE), eq("1.0.0"),
-            any(), eq(pipelineExecutor), cbCaptor.capture())).thenReturn(true);
-        assertEquals("1.0.0", handler.submit(submitCtx, support));
-        
-        PipelineCallback callback = cbCaptor.getValue();
-        // null result -> early return
-        callback.onComplete(null);
-        // REJECTED result -> early return
-        PipelineExecutionResult rejected = new PipelineExecutionResult();
-        rejected.setStatus(PipelineExecutionStatus.REJECTED);
-        callback.onComplete(rejected);
-        verify(support, never()).publishApprovedBySystem(anyString(), anyString(), anyString());
-        
-        // APPROVED result with auto-publish enabled and failure caught
-        MockEnvironment mockEnv = new MockEnvironment();
-        mockEnv.setProperty("nacos.ai.skill.auto-publish-after-review.enabled", "true");
-        EnvUtil.setEnvironment(mockEnv);
-        PipelineExecutionResult approved = new PipelineExecutionResult();
-        approved.setStatus(PipelineExecutionStatus.APPROVED);
-        doThrow(new RuntimeException("auto publish boom")).when(support)
-            .publishApprovedBySystem(NS, SKILL_NAME, "1.0.0");
-        callback.onComplete(approved);
-        verify(support).publishApprovedBySystem(NS, SKILL_NAME, "1.0.0");
+        ArgumentCaptor<NumberedDraftManager.Published> onPublished =
+            ArgumentCaptor.forClass(NumberedDraftManager.Published.class);
+        verify(resourceManager.numberedDrafts()).submit(eq(meta), eq(draftRow), any(),
+            eq(pipelineExecutor), any(), onPublished.capture());
+        onPublished.getValue().accept(draftRow);
+        verify(support).updateFormalVersionManifest(NS, SKILL_NAME, "1.0.0", draftRow);
         
         // Redraft blank version -> INVALID_PARAM
         SkillVersionDraftContext blankRedraft =
@@ -375,7 +336,7 @@ class VersionedSkillDraftLifecycleHandlerTest {
         SkillVersionDraftContext validRedraft =
             new SkillVersionDraftContext(NS, SKILL_NAME, "1.0.0", meta, info);
         handler.redraft(validRedraft, support);
-        verify(resourceManager).doRedraft(NS, SKILL_NAME, TYPE, "1.0.0");
+        verify(resourceManager.numberedDrafts()).redraft(NS, SKILL_NAME, TYPE, "1.0.0");
     }
     
     private static Skill buildSkill(String name) {

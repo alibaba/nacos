@@ -83,6 +83,15 @@ public class AiResourceManager {
     
     private final VisibilityAdvisorConverter visibilityAdvisorConverter;
     
+    private final NumberedDraftManager numberedDrafts;
+    
+    /**
+     * Lifecycle for numbered Skill and AgentSpec drafts.
+     */
+    public NumberedDraftManager numberedDrafts() {
+        return numberedDrafts;
+    }
+    
     public AiResourceManager(AiResourcePersistService aiResourcePersistService,
         AiResourceVersionPersistService aiResourceVersionPersistService,
         PipelineExecutionRepository pipelineExecutionRepository) {
@@ -90,6 +99,30 @@ public class AiResourceManager {
         this.aiResourceVersionPersistService = aiResourceVersionPersistService;
         this.pipelineExecutionRepository = pipelineExecutionRepository;
         this.visibilityAdvisorConverter = new DefaultVisibilityAdvisorConverter();
+        this.numberedDrafts = new NumberedDraftManager(aiResourcePersistService,
+            aiResourceVersionPersistService, pipelineExecutionRepository);
+    }
+    
+    static AiResource newDraftMeta(String namespaceId, String name, String type, String description,
+        String bizTags, String version) {
+        String currentUser = VisibilityHelper.resolveCurrentIdentity();
+        String defaultScope = VisibilityHelper.resolveDefaultScopeForCreate(type);
+        AiResource meta = new AiResource();
+        meta.setNamespaceId(namespaceId);
+        meta.setName(name);
+        meta.setType(type);
+        meta.setStatus(AiResourceConstants.META_STATUS_ENABLE);
+        meta.setDesc(description);
+        meta.setBizTags(bizTags);
+        meta.setOwner(currentUser);
+        meta.setScope(defaultScope);
+        ResourceVersionInfo info = new ResourceVersionInfo();
+        info.setEditingVersion(version);
+        info.setOnlineCnt(0);
+        info.setLabels(new HashMap<>(4));
+        meta.setVersionInfo(JacksonUtils.toJson(info));
+        meta.setMetaVersion(1L);
+        return meta;
     }
     
     // ---- 2.1 CAS update methods ----
@@ -243,7 +276,7 @@ public class AiResourceManager {
             "Meta update conflict, retry");
     }
     
-    private AiResource buildVersionInfoUpdateValue(AiResource meta, ResourceVersionInfo info) {
+    static AiResource buildVersionInfoUpdateValue(AiResource meta, ResourceVersionInfo info) {
         AiResource newValue = new AiResource();
         newValue.setStatus(meta.getStatus());
         newValue.setDesc(meta.getDesc());
@@ -1337,23 +1370,7 @@ public class AiResourceManager {
         String bizTags, String version, AiResource existedMeta, boolean isNew)
         throws NacosException {
         if (isNew) {
-            String currentUser = VisibilityHelper.resolveCurrentIdentity();
-            String defaultScope = VisibilityHelper.resolveDefaultScopeForCreate(type);
-            AiResource meta = new AiResource();
-            meta.setNamespaceId(namespaceId);
-            meta.setName(name);
-            meta.setType(type);
-            meta.setStatus(AiResourceConstants.META_STATUS_ENABLE);
-            meta.setDesc(description);
-            meta.setBizTags(bizTags);
-            meta.setOwner(currentUser);
-            meta.setScope(defaultScope);
-            ResourceVersionInfo info = new ResourceVersionInfo();
-            info.setEditingVersion(version);
-            info.setOnlineCnt(0);
-            info.setLabels(new HashMap<>(4));
-            meta.setVersionInfo(JacksonUtils.toJson(info));
-            meta.setMetaVersion(1L);
+            AiResource meta = newDraftMeta(namespaceId, name, type, description, bizTags, version);
             aiResourcePersistService.insert(meta);
         } else if (existedMeta != null) {
             if (existedMeta.getMetaVersion() == null) {
