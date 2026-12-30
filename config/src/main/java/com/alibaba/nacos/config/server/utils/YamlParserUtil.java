@@ -24,6 +24,7 @@ import org.yaml.snakeyaml.DumperOptions;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.constructor.AbstractConstruct;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.yaml.snakeyaml.error.YAMLException;
 import org.yaml.snakeyaml.introspector.Property;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.nodes.MappingNode;
@@ -67,6 +68,23 @@ public class YamlParserUtil {
      */
     public static <T> T loadObject(String content, Class<T> type) {
         return new Yaml(new YamlParserConstructor(), new CustomRepresenter()).loadAs(content, type);
+    }
+    
+    /**
+     * Read the metadata entry from a configuration import archive.
+     *
+     * @param metadataItem archive metadata entry
+     * @return parsed metadata, or null if the entry is missing or cannot be read
+     */
+    public static ConfigMetadata loadImportMetadata(ZipUtils.ZipItem metadataItem) {
+        if (metadataItem == null) {
+            return null;
+        }
+        try {
+            return loadObject(metadataItem.getItemData(), ConfigMetadata.class);
+        } catch (YAMLException | ClassCastException e) {
+            return null;
+        }
     }
     
     public static class YamlParserConstructor extends SafeConstructor {
