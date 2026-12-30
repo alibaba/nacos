@@ -71,6 +71,11 @@ Agent/AgentSpec/Prompt/Skill force-publish endpoints. AgentSpec parser tests
 additionally verify plural path recognition, namespace-range list semantics,
 and draft target resolution from `agentSpecCard.name`.
 
+`PluginAdminApiOpenApiITCase.testNacosAuthPluginConfigMetadata` checks that
+the temporary `token.fingerprint.required` setting is a non-sensitive runtime
+boolean without a legacy alias. Both its declared default and its effective
+value in the standalone test configuration are `false`.
+
 ## AI Resource Deletion Failure Coverage
 
 The Agent, AgentSpec, Prompt, and Skill rows cover successful deletion and

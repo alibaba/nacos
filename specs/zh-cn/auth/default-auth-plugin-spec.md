@@ -62,6 +62,7 @@ secret；开启 Client 鉴权还要求服务端之间调用使用的 identity ke
 | `token.cache.enable` | `nacos.plugin.auth.nacos.token.cache.enable` | `nacos.core.auth.plugin.nacos.token.cache.enable` | Boolean | `RUNTIME` | `false` | 否 |
 | `caching.enabled` | `nacos.plugin.auth.nacos.caching.enabled` | `nacos.core.auth.caching.enabled` | Boolean | `RUNTIME` | `true` | 否 |
 | `anonymous.ai.enabled` | `nacos.plugin.auth.nacos.anonymous.ai.enabled` | `nacos.core.auth.nacos.anonymous.ai.enabled` | Boolean | `RUNTIME` | `false` | 否 |
+| `token.fingerprint.required` | `nacos.plugin.auth.nacos.token.fingerprint.required` | 无 | Boolean | `RUNTIME` | `false` | 否 |
 
 `token.expire.seconds` 必须大于零。当任一 Nacos API 鉴权范围需要 token 能力时，
 `token.secret.key` 必须是有效的 Base64 内容，且解码后不少于 32 字节。token 密钥必须由
@@ -123,6 +124,51 @@ token 签名和有效期、Nacos 用户与角色存储及授权仍使用 `auth:n
 
 认证成功后，插件会向 `IdentityContext` 补充已认证的 Nacos 用户和用户 ID。全局管理员状态由
 用户角色模型推导。
+
+### 凭据变更后的 token 失效
+
+登录签发的 token 携带口令指纹声明（`pwd`）：用户已存储（已编码）口令 hash 的 SHA-256
+摘要前 128 位，以无填充 Base64URL 编码（22 个字符），不涉及明文口令。由于存储的 hash 带随机盐，删除用户后以相同用户名、甚至
+相同口令重建，也会得到不同的指纹。该机制不需要 token 吊销列表，也不修改数据库表结构。
+
+token 认证先校验签名和过期时间，再校验 token 主体仍然存在，且 token 指纹与主体当前存储
+口令 hash 的指纹一致：
+
+- 删除用户、修改口令或重建同名用户后，此前签发的带指纹 token 认证失败。
+- 角色和权限变更不影响 token，仍在每次请求时通过正常授权生效。
+- `caching.enabled` 为 `true` 时，用户查询复用用户缓存；指纹按已加载用户计算一次并缓存，
+  请求路径不重复计算摘要。token 与缓存中的用户不一致时，会从存储中重新加载该用户一次，
+  使其它节点在缓存刷新周期内新建的用户或修改的口令不会误拒合法 token。本节点上的用户
+  写操作只刷新被修改的那一条缓存。其它节点上的变更最迟在本节点下一次用户缓存刷新
+  （15 秒）后使旧 token 失效；`caching.enabled=false` 时立即生效。
+- `token.cache.enable=true` 时，用户再次登录会从 token 缓存中淘汰旧口令对应的 token，
+  缓存不会返回指纹与当前口令不一致的 token。
+- LDAP 登录签发的 token 绑定 `LDAP_` 影子用户的指纹；删除影子用户即可使其失效。
+
+**滚动升级期间的临时兼容**
+
+`nacos.plugin.auth.nacos.token.fingerprint.required` 是仅用于升级过渡的临时配置，
+控制是否接受不带指纹的旧 token。对于带有指纹的 token，服务端始终校验指纹。
+
+- 设为 `false` 时，只要用户仍存在，签名和有效期校验通过的旧 token 仍可使用。
+  删除用户会使旧 token 失效，修改口令则不会。接受旧 token 时会输出限频告警。
+- 设为 `true` 时，服务端在查询用户之前就会拒绝不带指纹的 token。
+
+旧版服务端会忽略新增的指纹声明。滚动升级期间，只要旧节点仍可能签发 token，
+已升级节点就应保持 `false`。最后一个签发节点升级完成后，等所有旧 token 过期，
+再在所有节点上设为 `true`。等待时间应按升级前使用过的最长 token 有效期
+（`token.expire.seconds`）计算。调短配置不会缩短已签发 token 的有效期。
+
+以下版本计划为暂定安排。
+
+| 目标版本 | 迁移行为 |
+| --- | --- |
+| 3.3.2 | 引入该配置，默认值为 `false`。 |
+| 3.4.0 | 默认值改为 `true`，升级过渡期间仍可显式设置为 `false`。 |
+| 3.5.0 或 3.6.0，最迟 4.0 | 移除该配置，强制校验指纹。 |
+
+Console 到服务端的远程用户服务保持现有缓存行为：缓存口令与 token 不一致时不会重新加载
+用户，因此独立部署 Console 时，口令变更在下一次用户缓存刷新后生效。
 
 匿名 AI 访问只有在以下条件同时满足时才允许：
 

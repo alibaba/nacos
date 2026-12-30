@@ -196,8 +196,10 @@ The five ARD rows and their strict and effective coverage remain unchanged.
 
 Plugin management API IT covers detail metadata, request validation, not-found
 responses, rejection of config updates for non-configurable plugins, and the
-built-in `auth:nacos`, `auth:ldap`, and `auth:oidc` configuration contracts. It
-verifies definitions, legacy aliases, effect modes, effective values, source
+built-in `auth:nacos`, `auth:ldap`, and `auth:oidc` configuration contracts.
+Both Admin and Console verify the temporary `token.fingerprint.required`
+setting, including its empty alias list and default and effective values.
+The suite verifies definitions, legacy aliases, effect modes, effective values, source
 metadata, API-side secret masking, plugin-type execution/criticality metadata,
 critical disable rejection, exclusive restart-only selection, and OIDC restart-only update
 rejection. It also verifies local-only runtime mutation and empty-map source

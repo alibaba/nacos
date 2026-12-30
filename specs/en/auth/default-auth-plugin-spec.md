@@ -75,6 +75,7 @@ prefix is `nacos.plugin.auth.nacos.`.
 | `token.cache.enable` | `nacos.plugin.auth.nacos.token.cache.enable` | `nacos.core.auth.plugin.nacos.token.cache.enable` | Boolean | `RUNTIME` | `false` | No |
 | `caching.enabled` | `nacos.plugin.auth.nacos.caching.enabled` | `nacos.core.auth.caching.enabled` | Boolean | `RUNTIME` | `true` | No |
 | `anonymous.ai.enabled` | `nacos.plugin.auth.nacos.anonymous.ai.enabled` | `nacos.core.auth.nacos.anonymous.ai.enabled` | Boolean | `RUNTIME` | `false` | No |
+| `token.fingerprint.required` | `nacos.plugin.auth.nacos.token.fingerprint.required` | None | Boolean | `RUNTIME` | `false` | No |
 
 `token.expire.seconds` must be greater than zero. When any Nacos API auth scope
 needs token support, `token.secret.key` must be a valid Base64 value that
@@ -152,6 +153,70 @@ The plugin accepts these identity inputs:
 After successful authentication, the plugin enriches `IdentityContext` with the
 authenticated Nacos user and user id. Global administrator status is derived from
 the user role model.
+
+### Token Revocation on Credential Changes
+
+Tokens issued at login carry a password fingerprint claim (`pwd`): the first
+128 bits of the SHA-256 digest of the user's stored, already encoded password
+hash, Base64URL encoded without padding (22 characters). The raw
+password is never used. Because the stored hash is salted, deleting a user and
+recreating it, even with the same username and password, produces a different
+fingerprint. No token revocation list and no database schema change is needed.
+
+Token authentication verifies the signature and expiration first, then checks
+that the token subject still exists and that the token fingerprint matches the
+fingerprint of the subject's current stored password hash:
+
+- Deleting or recreating a user, or changing the password, invalidates
+  previously issued tokens that carry a fingerprint.
+- Role and permission changes do not affect tokens. They keep taking effect
+  through normal authorization on every request.
+- The user lookup reuses the user cache when `caching.enabled` is `true`. The
+  fingerprint is computed once per loaded user and memoized, so a request does
+  not recompute digests. When the token does not match the cached user, the
+  user is reloaded once from storage, so a user created or a password changed on
+  another node within the cache refresh interval does not reject a valid token.
+  User writes on the local node refresh only the changed cache entry. A change
+  made on another node revokes old tokens on the local node at the latest after
+  the next user cache refresh (15 seconds); with `caching.enabled=false` the
+  change applies immediately.
+- With `token.cache.enable=true`, a token issued for a previous password is
+  evicted from the token cache when the user logs in again, and the cache never
+  returns a token whose fingerprint differs from the current password.
+- LDAP logins issue tokens bound to the fingerprint of the `LDAP_` shadow user;
+  deleting the shadow user revokes them.
+
+**Temporary compatibility for rolling upgrades**
+
+`nacos.plugin.auth.nacos.token.fingerprint.required` is a temporary migration
+setting. It controls acceptance of tokens without a fingerprint. It does not
+disable validation of a fingerprint when one is present.
+
+- With `false`, an otherwise valid legacy token is accepted while its user
+  exists. Deleting the user invalidates the token, but changing the password
+  does not. Accepting a legacy token produces a rate-limited warning.
+- With `true`, authentication rejects tokens without a fingerprint before
+  looking up the user.
+
+Older servers ignore the new claim. During a rolling upgrade, keep the setting
+at `false` on upgraded servers while older servers can still issue tokens.
+After upgrading the last issuer, wait for all legacy tokens to expire, then set
+the option to `true` on every server. Allow for the longest token lifetime
+(`token.expire.seconds`) previously in use. Reducing it does not shorten the
+lifetime of an issued token.
+
+The following release targets are tentative.
+
+| Target | Migration behavior |
+| --- | --- |
+| 3.3.2 | Introduce the setting with a default of `false`. |
+| 3.4.0 | Default to `true`. An explicit `false` still permits migration. |
+| 3.5.0 or 3.6.0, no later than 4.0 | Remove the setting and always require a fingerprint. |
+
+The Console-to-server remote user service keeps its existing cache behavior:
+it does not reload a user whose cached password differs from a token, so in an
+independently deployed Console a password change applies at the next user
+cache refresh.
 
 Anonymous AI access is allowed only when all of these are true:
 

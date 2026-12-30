@@ -38,6 +38,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -165,6 +166,24 @@ class TokenManagerDelegateTest {
             ReflectionTestUtils.getField(tokenManagerDelegate, "tokenManager"));
         assertSame(cachedJwtTokenManager,
             ReflectionTestUtils.getField(tokenManagerDelegate, "cachedTokenManager"));
+    }
+    
+    @Test
+    void testCreateTokenWithFingerprintUsesActiveTokenManager() throws AccessException {
+        when(cachedJwtTokenManager.createToken("nacos", "fp")).thenReturn("cached-token");
+        when(jwtTokenManager.createToken("nacos", "fp")).thenReturn("direct-token");
+        assertEquals("cached-token", tokenManagerDelegate.createToken("nacos", "fp"));
+        setConfig(false, 100L, RAW_SECRET);
+        assertEquals("direct-token", tokenManagerDelegate.createToken("nacos", "fp"));
+    }
+    
+    @Test
+    void testTokenFingerprintRequiredFollowsRuntimeConfig() {
+        assertFalse(tokenManagerDelegate.isTokenFingerprintRequired());
+        Map<String, String> values = new LinkedHashMap<>(config.get().toMap());
+        values.put(NacosAuthPluginConfig.TOKEN_FINGERPRINT_REQUIRED, "true");
+        config.set(NacosAuthPluginConfig.from(values, true));
+        assertTrue(tokenManagerDelegate.isTokenFingerprintRequired());
     }
     
     private void setConfig(boolean tokenCacheEnabled, long tokenValiditySeconds,

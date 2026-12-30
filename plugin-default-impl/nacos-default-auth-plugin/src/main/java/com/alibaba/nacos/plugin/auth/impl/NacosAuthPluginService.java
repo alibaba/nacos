@@ -84,8 +84,17 @@ public class NacosAuthPluginService extends AbstractNacosAuthPluginService
             .defaultValue(Boolean.FALSE.toString()).aliases(Collections.singletonList(
                 AuthConstants.NACOS_CORE_AUTH_NACOS_ANONYMOUS_AI_ENABLED))
             .effectMode(ConfigItemEffectMode.RUNTIME).build();
+        ConfigItemDefinition fingerprintRequired = new ConfigItemDefinition.Builder(
+            NacosAuthPluginConfig.TOKEN_FINGERPRINT_REQUIRED, "Token fingerprint required",
+            ConfigItemType.BOOLEAN)
+            .description("Reject tokens without a password fingerprint, such as tokens issued by "
+                + "Nacos versions before token revocation on user deletion or password change. "
+                + "Enable after all servers are upgraded and one token lifetime has passed")
+            .defaultValue(Boolean.FALSE.toString())
+            .effectMode(ConfigItemEffectMode.RUNTIME).build();
         return Collections.unmodifiableList(
-            Arrays.asList(secret, expiration, tokenCache, authCache, anonymous));
+            Arrays.asList(secret, expiration, tokenCache, authCache, anonymous,
+                fingerprintRequired));
     }
     
     @Override

@@ -28,6 +28,8 @@ public class NacosUser extends User {
     
     private boolean globalAdmin = false;
     
+    private transient String passwordFingerprint;
+    
     public NacosUser() {
     }
     
@@ -54,6 +56,14 @@ public class NacosUser extends User {
     
     public void setGlobalAdmin(boolean globalAdmin) {
         this.globalAdmin = globalAdmin;
+    }
+    
+    public String getPasswordFingerprint() {
+        return passwordFingerprint;
+    }
+    
+    public void setPasswordFingerprint(String passwordFingerprint) {
+        this.passwordFingerprint = passwordFingerprint;
     }
     
     @Override

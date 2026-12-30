@@ -24,7 +24,12 @@ import org.springframework.security.core.userdetails.UserDetails;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class NacosUserServiceTest {
     
@@ -37,6 +42,16 @@ class NacosUserServiceTest {
         assertEquals("nacos", userService.username);
         assertEquals("password", userService.password);
         assertTrue(userService.encode);
+    }
+    
+    @Test
+    void testDefaultReloadDelegatesToUsernameLookup() {
+        NacosUserService service = mock(NacosUserService.class, CALLS_REAL_METHODS);
+        UserDetails expected = mock(UserDetails.class);
+        when(service.loadUserByUsername("alice")).thenReturn(expected);
+        
+        assertSame(expected, service.reloadUserByUsername("alice"));
+        verify(service).loadUserByUsername("alice");
     }
     
     private static class TestNacosUserService implements NacosUserService {

@@ -137,7 +137,9 @@ public final class NacosSignatureAlgorithm {
             JacksonUtils.toObj(URL_BASE64_DECODER.decode(payload), NacosJwtPayload.class);
         if (nacosJwtPayload.getExp() >= TimeUnit.MILLISECONDS
             .toSeconds(System.currentTimeMillis())) {
-            return new NacosUser(nacosJwtPayload.getSub());
+            NacosUser user = new NacosUser(nacosJwtPayload.getSub());
+            user.setPasswordFingerprint(nacosJwtPayload.getPwd());
+            return user;
         }
         
         throw new AccessException("token expired!");

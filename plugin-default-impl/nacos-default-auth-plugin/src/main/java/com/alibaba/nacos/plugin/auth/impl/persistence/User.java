@@ -16,7 +16,11 @@
 
 package com.alibaba.nacos.plugin.auth.impl.persistence;
 
+import com.alibaba.nacos.plugin.auth.impl.utils.PasswordFingerprintUtil;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import java.io.Serializable;
+import java.util.Objects;
 
 /**
  * User.
@@ -31,12 +35,37 @@ public class User implements Serializable {
     
     private String password;
     
+    /**
+     * Memoized {@code [passwordHash, fingerprint]} pair. Cached users are reused between user cache refreshes, so the
+     * fingerprint is computed once per loaded user instead of on every token validation.
+     */
+    private transient volatile String[] passwordFingerprintMemo;
+    
     public String getPassword() {
         return password;
     }
     
     public void setPassword(String password) {
         this.password = password;
+        this.passwordFingerprintMemo = null;
+    }
+    
+    /**
+     * Get the fingerprint of the stored password hash.
+     *
+     * @return password fingerprint, empty string if the password hash is blank
+     * @see PasswordFingerprintUtil#fingerprint(String)
+     */
+    @JsonIgnore
+    public String getPasswordFingerprint() {
+        String currentPassword = password;
+        String[] memo = passwordFingerprintMemo;
+        if (memo != null && Objects.equals(memo[0], currentPassword)) {
+            return memo[1];
+        }
+        String result = PasswordFingerprintUtil.fingerprint(currentPassword);
+        passwordFingerprintMemo = new String[] {currentPassword, result};
+        return result;
     }
     
     public String getUsername() {

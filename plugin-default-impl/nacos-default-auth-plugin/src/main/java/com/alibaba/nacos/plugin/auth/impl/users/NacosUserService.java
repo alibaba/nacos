@@ -18,7 +18,9 @@ package com.alibaba.nacos.plugin.auth.impl.users;
 
 import com.alibaba.nacos.api.model.Page;
 import com.alibaba.nacos.plugin.auth.impl.persistence.User;
+import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 
 import java.util.List;
 
@@ -98,4 +100,20 @@ public interface NacosUserService extends UserDetailsService {
      * @param username     username
      */
     void deleteUser(String username);
+    
+    /**
+     * Load the latest user details from the source of truth, bypassing any periodically refreshed local user cache.
+     *
+     * <p>Token validation first uses {@link #loadUserByUsername(String)}. Only when the token does not match the
+     * cached user (unknown user or different password fingerprint) it calls this method once, so that a user created
+     * or a password changed on another node within the cache refresh interval does not reject a valid token. The
+     * default implementation is equivalent to {@link #loadUserByUsername(String)}.
+     *
+     * @param username     username
+     * @return latest user details
+     * @throws UsernameNotFoundException if the user does not exist
+     */
+    default UserDetails reloadUserByUsername(String username) throws UsernameNotFoundException {
+        return loadUserByUsername(username);
+    }
 }

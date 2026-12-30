@@ -114,7 +114,7 @@ public class PluginConsoleApiOpenApiITCase extends CoreConsoleApiBaseITCase {
         assertTrue(detail.get("configurable").asBoolean(), detail.toString());
 
         JsonNode definitions = detail.get("configDefinitions");
-        assertEquals(5, definitions.size(), definitions.toString());
+        assertEquals(6, definitions.size(), definitions.toString());
         assertDefinition(definitions, "token.secret.key",
                 "nacos.core.auth.plugin.nacos.token.secret.key", "STRING", "RESTART", true);
         assertDefinition(definitions, "token.expire.seconds",
@@ -126,10 +126,15 @@ public class PluginConsoleApiOpenApiITCase extends CoreConsoleApiBaseITCase {
         assertDefinition(definitions, "anonymous.ai.enabled",
                 "nacos.core.auth.nacos.anonymous.ai.enabled", "BOOLEAN", "RUNTIME", false);
 
+        JsonNode fingerprint = assertDefinition(definitions, "token.fingerprint.required",
+                null, "BOOLEAN", "RUNTIME", false);
+        assertEquals("false", fingerprint.get("defaultValue").asText(), fingerprint.toString());
+
         JsonNode config = detail.get("config");
         assertTrue(config.get("token.secret.key").asText().contains("******"), config.toString());
         assertEquals("18000", config.get("token.expire.seconds").asText(), config.toString());
         assertEquals("false", config.get("token.cache.enable").asText(), config.toString());
+        assertEquals("false", config.get("token.fingerprint.required").asText(), config.toString());
         assertEquals("true", config.get("caching.enabled").asText(), config.toString());
         assertEquals(Boolean.toString(EXPECTED_ANONYMOUS_AI_ENABLED),
                 config.get("anonymous.ai.enabled").asText(), config.toString());
@@ -350,14 +355,20 @@ public class PluginConsoleApiOpenApiITCase extends CoreConsoleApiBaseITCase {
                 400, ErrorCode.PARAMETER_VALIDATE_ERROR, "requires restart");
     }
 
-    private void assertDefinition(JsonNode definitions, String key, String alias, String type,
+    private JsonNode assertDefinition(JsonNode definitions, String key, String alias, String type,
             String effectMode, boolean sensitive) {
         JsonNode definition = findDefinition(definitions, key);
         assertNotNull(definition, definitions.toString());
         assertEquals(type, definition.get("type").asText(), definition.toString());
         assertEquals(effectMode, definition.get("effectMode").asText(), definition.toString());
         assertEquals(sensitive, definition.get("sensitive").asBoolean(), definition.toString());
-        assertEquals(alias, definition.get("aliases").get(0).asText(), definition.toString());
+        JsonNode aliases = definition.get("aliases");
+        if (alias == null) {
+            assertTrue(aliases.isArray() && aliases.isEmpty(), definition.toString());
+        } else {
+            assertEquals(alias, aliases.get(0).asText(), definition.toString());
+        }
+        return definition;
     }
 
     private JsonNode findDefinition(JsonNode definitions, String key) {
