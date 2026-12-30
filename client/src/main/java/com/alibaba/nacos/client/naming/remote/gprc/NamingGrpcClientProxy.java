@@ -116,7 +116,7 @@ public class NamingGrpcClientProxy extends AbstractNamingClientProxy {
         Map<String, String> labels = new HashMap<>();
         labels.put(RemoteConstants.LABEL_SOURCE, RemoteConstants.LABEL_SOURCE_SDK);
         labels.put(RemoteConstants.LABEL_MODULE, RemoteConstants.LABEL_MODULE_NAMING);
-        labels.put(Constants.APPNAME, AppNameUtils.getAppName());
+        labels.put(Constants.APPNAME, AppNameUtils.getAppName(properties));
         namingFuzzyWatchServiceListHolder.registerNamingGrpcClientProxy(this);
         GrpcClientConfig grpcClientConfig = RpcClientConfigFactory.getInstance()
             .createGrpcClientConfig(properties.asProperties(), labels);

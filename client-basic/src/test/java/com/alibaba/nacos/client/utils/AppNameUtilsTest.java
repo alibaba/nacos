@@ -19,11 +19,13 @@
 package com.alibaba.nacos.client.utils;
 
 import com.alibaba.nacos.client.constant.Constants;
+import com.alibaba.nacos.client.env.NacosClientProperties;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.File;
+import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -52,6 +54,33 @@ class AppNameUtilsTest {
         System.setProperty(Constants.SysEnv.PROJECT_NAME, "testAppName");
         String appName = AppNameUtils.getAppName();
         assertEquals("testAppName", appName);
+    }
+    
+    @Test
+    void testClientProjectNamesAreIsolated() {
+        System.clearProperty(Constants.SysEnv.PROJECT_NAME);
+        String globalAppName = AppNameUtils.getAppName();
+        NacosClientProperties first = clientProperties("orders");
+        NacosClientProperties second = clientProperties("billing");
+        
+        assertEquals("orders", AppNameUtils.getAppName(first));
+        assertEquals("billing", AppNameUtils.getAppName(second));
+        assertEquals(globalAppName, AppNameUtils.getAppName());
+    }
+    
+    @Test
+    void testBlankClientProjectNameFallsBackToGlobalName() {
+        System.clearProperty(Constants.SysEnv.PROJECT_NAME);
+        System.setProperty("catalina.base", "/home/admin/global" + File.separator);
+
+        assertEquals("global", AppNameUtils.getAppName(clientProperties("")));
+        assertEquals("global", AppNameUtils.getAppName(clientProperties("  ")));
+    }
+    
+    private NacosClientProperties clientProperties(String name) {
+        Properties properties = new Properties();
+        properties.setProperty(Constants.SysEnv.PROJECT_NAME, name);
+        return NacosClientProperties.PROTOTYPE.derive(properties);
     }
     
     @Test

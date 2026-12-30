@@ -168,6 +168,7 @@ class NamingGrpcClientProxyTest {
         when(factory.getServerList()).thenReturn(serverList);
         when(factory.genNextServer()).thenReturn(ORIGIN_SERVER);
         prop = new Properties();
+        prop.setProperty("project.name", "naming-consumer");
         
         final NacosClientProperties nacosClientProperties =
             NacosClientProperties.PROTOTYPE.derive(prop);
@@ -815,7 +816,7 @@ class NamingGrpcClientProxyTest {
     @Test
     void testConfigAppNameLabels() {
         String appName = capturedGrpcClientConfig.labels().get(Constants.APPNAME);
-        assertNotNull(appName);
+        assertEquals("naming-consumer", appName);
     }
     
     @Test
