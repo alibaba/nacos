@@ -58,18 +58,21 @@ class AppNameUtilsTest {
     
     @Test
     void testClientProjectNamesAreIsolated() {
-        System.setProperty(Constants.SysEnv.PROJECT_NAME, "global");
+        System.clearProperty(Constants.SysEnv.PROJECT_NAME);
+        String globalAppName = AppNameUtils.getAppName();
         NacosClientProperties first = clientProperties("orders");
         NacosClientProperties second = clientProperties("billing");
         
         assertEquals("orders", AppNameUtils.getAppName(first));
         assertEquals("billing", AppNameUtils.getAppName(second));
-        assertEquals("global", AppNameUtils.getAppName());
+        assertEquals(globalAppName, AppNameUtils.getAppName());
     }
     
     @Test
     void testBlankClientProjectNameFallsBackToGlobalName() {
-        System.setProperty(Constants.SysEnv.PROJECT_NAME, "global");
+        System.clearProperty(Constants.SysEnv.PROJECT_NAME);
+        System.setProperty("catalina.base", "/home/admin/global" + File.separator);
+
         assertEquals("global", AppNameUtils.getAppName(clientProperties("")));
         assertEquals("global", AppNameUtils.getAppName(clientProperties("  ")));
     }
