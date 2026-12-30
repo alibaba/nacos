@@ -28,14 +28,25 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
-import java.lang.reflect.Method;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 /**
  * Unit tests for {@link SkillDownloadCountManager}.
@@ -109,13 +120,121 @@ class SkillDownloadCountManagerTest {
         assertEquals(1, counterMapSize());
     }
     
-    private void invokeFlush() throws Exception {
-        Method flush = SkillDownloadCountManager.class.getDeclaredMethod("flush");
-        flush.setAccessible(true);
-        flush.invoke(manager);
+    @Test
+    void flushShouldRetryOnlyResourceAfterVersionSucceeds() {
+        when(aiResourcePersistService.incrementDownloadCount("public", "skill-a", "skill", 2L))
+            .thenThrow(new RuntimeException("resource unavailable")).thenReturn(true);
+        manager.onEvent(new SkillDownloadEvent("public", "skill-a", "skill", "1.0.0"));
+        manager.onEvent(new SkillDownloadEvent("public", "skill-a", "skill", "1.0.0"));
+        
+        invokeFlush();
+        assertEquals(1, counterMapSize());
+        invokeFlush();
+        
+        verify(aiResourceVersionPersistService).incrementDownloadCount("public", "skill-a", "skill",
+            "1.0.0", 2L);
+        verify(aiResourcePersistService, times(2)).incrementDownloadCount("public", "skill-a",
+            "skill",
+            2L);
+        verifyNoMoreInteractions(aiResourceVersionPersistService, aiResourcePersistService);
+        assertEquals(0, counterMapSize());
+    }
+    
+    @Test
+    void flushShouldRetryBothDeltasWhenVersionFails() {
+        when(aiResourceVersionPersistService.incrementDownloadCount("public", "skill-a", "skill",
+            "1.0.0", 2L)).thenThrow(new RuntimeException("version unavailable")).thenReturn(1);
+        manager.onEvent(new SkillDownloadEvent("public", "skill-a", "skill", "1.0.0"));
+        manager.onEvent(new SkillDownloadEvent("public", "skill-a", "skill", "1.0.0"));
+        
+        invokeFlush();
+        verifyNoInteractions(aiResourcePersistService);
+        invokeFlush();
+        
+        verify(aiResourceVersionPersistService, times(2)).incrementDownloadCount("public",
+            "skill-a", "skill",
+            "1.0.0", 2L);
+        verify(aiResourcePersistService).incrementDownloadCount("public", "skill-a", "skill", 2L);
+        verifyNoMoreInteractions(aiResourceVersionPersistService, aiResourcePersistService);
+        assertEquals(0, counterMapSize());
+    }
+    
+    @Test
+    void resourceRetryShouldMergeWithEventsReceivedDuringPersistence() {
+        when(aiResourcePersistService.incrementDownloadCount("public", "skill-a", "skill", 1L))
+            .thenAnswer(invocation -> {
+                manager.onEvent(new SkillDownloadEvent("public", "skill-a", "skill", "1.0.0"));
+                throw new RuntimeException("resource unavailable");
+            });
+        manager.onEvent(new SkillDownloadEvent("public", "skill-a", "skill", "1.0.0"));
+        
+        invokeFlush();
+        invokeFlush();
+        
+        verify(aiResourceVersionPersistService, times(2)).incrementDownloadCount("public",
+            "skill-a", "skill",
+            "1.0.0", 1L);
+        verify(aiResourcePersistService).incrementDownloadCount("public", "skill-a", "skill", 1L);
+        verify(aiResourcePersistService).incrementDownloadCount("public", "skill-a", "skill", 2L);
+        verifyNoMoreInteractions(aiResourceVersionPersistService, aiResourcePersistService);
+        assertEquals(0, counterMapSize());
+    }
+    
+    @Test
+    void concurrentEventsAndFlushShouldPreserveEveryDownload() throws Exception {
+        AtomicLong versionTotal = new AtomicLong();
+        AtomicLong resourceTotal = new AtomicLong();
+        when(aiResourceVersionPersistService.incrementDownloadCount(eq("public"), eq("skill-a"),
+            eq("skill"),
+            eq("1.0.0"), anyLong())).thenAnswer(invocation -> {
+                versionTotal.addAndGet(invocation.getArgument(4));
+                return 1;
+            });
+        when(aiResourcePersistService.incrementDownloadCount(eq("public"), eq("skill-a"),
+            eq("skill"),
+            anyLong())).thenAnswer(invocation -> {
+                resourceTotal.addAndGet(invocation.getArgument(3));
+                return true;
+            });
+        
+        int rounds = 100;
+        int eventsPerRound = 50;
+        CyclicBarrier start = new CyclicBarrier(3);
+        Callable<Void> producer = () -> {
+            for (int round = 0; round < rounds; round++) {
+                start.await(10, TimeUnit.SECONDS);
+                for (int index = 0; index < eventsPerRound; index++) {
+                    manager.onEvent(new SkillDownloadEvent("public", "skill-a", "skill", "1.0.0"));
+                }
+            }
+            return null;
+        };
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Void> first = executor.submit(producer);
+            Future<Void> second = executor.submit(producer);
+            for (int round = 0; round < rounds; round++) {
+                start.await(10, TimeUnit.SECONDS);
+                invokeFlush();
+            }
+            first.get(10, TimeUnit.SECONDS);
+            second.get(10, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+        invokeFlush();
+        
+        long expected = 2L * rounds * eventsPerRound;
+        assertEquals(expected, versionTotal.get());
+        assertEquals(expected, resourceTotal.get());
+        assertEquals(0, counterMapSize());
+    }
+    
+    private void invokeFlush() {
+        ReflectionTestUtils.invokeMethod(manager, "flush");
     }
     
     private int counterMapSize() {
-        return ((java.util.Map<?, ?>) ReflectionTestUtils.getField(manager, "counterMap")).size();
+        return ((Map<?, ?>) ReflectionTestUtils.getField(manager, "counterMap")).size();
     }
 }

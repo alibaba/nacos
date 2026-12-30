@@ -30,12 +30,10 @@ import org.springframework.stereotype.Component;
 
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Accumulates skill download events in memory and flushes to DB periodically. Each node maintains its own counter and
@@ -59,9 +57,9 @@ public class SkillDownloadCountManager extends SmartSubscriber {
     private static final long FLUSH_INTERVAL_SECONDS = 10;
     
     /**
-     * In-memory counter. Key = composite key (ns + name + version), Value = accumulated count.
+     * Pending version and resource increments per namespace, name and version.
      */
-    private final ConcurrentHashMap<DownloadCountKey, AtomicLong> counterMap =
+    private final ConcurrentHashMap<DownloadCountKey, PendingDelta> counterMap =
         new ConcurrentHashMap<>();
     
     private final AiResourcePersistService aiResourcePersistService;
@@ -97,56 +95,60 @@ public class SkillDownloadCountManager extends SmartSubscriber {
             DownloadCountKey key =
                 new DownloadCountKey(downloadEvent.getNamespaceId(), downloadEvent.getName(),
                     downloadEvent.getVersion());
-            counterMap.computeIfAbsent(key, k -> new AtomicLong(0)).incrementAndGet();
+            counterMap.merge(key, PendingDelta.ONE, PendingDelta::plus);
         }
     }
     
     /**
-     * Swap and flush all accumulated counts to DB.
+     * Drain each key atomically before doing I/O. A version failure defers both writes;
+     * once the version succeeds, only the resource increment can be retried.
      */
-    private void flush() {
-        if (counterMap.isEmpty()) {
-            return;
-        }
-        // Snapshot and clear: iterate and getAndSet(0) for each key.
-        // Remove entries with 0 to avoid memory leak from deleted skills.
-        for (Map.Entry<DownloadCountKey, AtomicLong> entry : counterMap.entrySet()) {
-            long count = entry.getValue().getAndSet(0);
-            if (count == 0) {
-                counterMap.remove(entry.getKey());
+    private synchronized void flush() {
+        for (DownloadCountKey key : counterMap.keySet()) {
+            PendingDelta delta = counterMap.remove(key);
+            if (delta == null) {
                 continue;
             }
-            DownloadCountKey key = entry.getKey();
+            long versionCount = delta.versionCount();
             try {
-                // Increment version-level count
-                aiResourceVersionPersistService.incrementDownloadCount(key.namespaceId, key.name,
-                    RESOURCE_TYPE_SKILL,
-                    key.version, count);
-                // Increment total count on resource
+                if (versionCount > 0) {
+                    aiResourceVersionPersistService.incrementDownloadCount(key.namespaceId,
+                        key.name, RESOURCE_TYPE_SKILL, key.version, versionCount);
+                    versionCount = 0;
+                }
                 aiResourcePersistService.incrementDownloadCount(key.namespaceId, key.name,
-                    RESOURCE_TYPE_SKILL, count);
+                    RESOURCE_TYPE_SKILL, delta.resourceCount());
             } catch (Exception e) {
-                LOGGER.warn("Failed to flush download count for {}@{}: {}", key.name, key.version,
-                    e.getMessage());
-                // Put the count back for retry on next flush
-                counterMap.computeIfAbsent(key, k -> new AtomicLong(0)).addAndGet(count);
+                counterMap.merge(key, new PendingDelta(versionCount, delta.resourceCount()),
+                    PendingDelta::plus);
+                LOGGER.warn("Failed to flush download count for {}@{}: {}", key.name,
+                    key.version, e.getMessage());
             }
         }
     }
     
     /**
-     * Flush remaining counts and shut down the scheduler.
+     * Stop subscription and scheduling before the final flush.
      */
     @PreDestroy
     public void shutdown() {
-        // Flush remaining counts before shutdown
+        NotifyCenter.deregisterSubscriber(this);
+        scheduler.shutdown();
         try {
             flush();
         } catch (Exception e) {
             LOGGER.warn("Failed to flush download counts on shutdown: {}", e.getMessage());
         }
-        scheduler.shutdown();
-        NotifyCenter.deregisterSubscriber(this);
+    }
+    
+    private record PendingDelta(long versionCount, long resourceCount) {
+        
+        private static final PendingDelta ONE = new PendingDelta(1, 1);
+        
+        private PendingDelta plus(PendingDelta other) {
+            return new PendingDelta(versionCount + other.versionCount,
+                resourceCount + other.resourceCount);
+        }
     }
     
     /**
