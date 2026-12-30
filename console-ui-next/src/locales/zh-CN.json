@@ -69,6 +69,7 @@
     "search": "搜索",
     "reset": "重置",
     "loading": "加载中...",
+    "loadFailed": "加载失败，请重试",
     "noData": "暂无数据",
     "operation": "操作",
     "detail": "详情",

@@ -69,6 +69,7 @@
     "search": "Search",
     "reset": "Reset",
     "loading": "Loading...",
+    "loadFailed": "Failed to load. Please try again.",
     "noData": "No Data",
     "operation": "Operation",
     "detail": "Detail",

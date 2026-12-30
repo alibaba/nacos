@@ -14,15 +14,24 @@
  * limitations under the License.
  */
 
-import { lazy, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DiffEditorProps, EditorProps } from '@monaco-editor/react';
+import { LazyLoadBoundary } from './LazyLoadBoundary';
 
 // Load the local workers and configure the loader before either editor mounts.
-const LazyEditor = lazy(() => import('@/monaco-setup').then(({ Editor }) => ({ default: Editor })));
-const LazyDiffEditor = lazy(() =>
-  import('@/monaco-setup').then(({ DiffEditor }) => ({ default: DiffEditor })),
-);
+// Share an in-flight import between Editor and DiffEditor, clearing on settle so retries start fresh.
+let pendingMonacoSetup: Promise<typeof import('@/monaco-setup')> | null = null;
+function loadMonacoSetup() {
+  if (!pendingMonacoSetup) {
+    pendingMonacoSetup = import('@/monaco-setup').finally(() => {
+      pendingMonacoSetup = null;
+    });
+  }
+  return pendingMonacoSetup;
+}
+
+const loadEditor = () => loadMonacoSetup().then(({ Editor }) => ({ default: Editor }));
+const loadDiffEditor = () => loadMonacoSetup().then(({ DiffEditor }) => ({ default: DiffEditor }));
 
 function EditorFallback({
   height,
@@ -46,20 +55,24 @@ function EditorFallback({
 
 export function Editor(props: EditorProps) {
   return (
-    <Suspense
+    <LazyLoadBoundary
+      loader={loadEditor}
+      componentProps={props}
       fallback={<EditorFallback height={props.height} width={props.width} loading={props.loading} />}
-    >
-      <LazyEditor {...props} />
-    </Suspense>
+      height={props.height}
+      width={props.width}
+    />
   );
 }
 
 export function DiffEditor(props: DiffEditorProps) {
   return (
-    <Suspense
+    <LazyLoadBoundary
+      loader={loadDiffEditor}
+      componentProps={props}
       fallback={<EditorFallback height={props.height} width={props.width} loading={props.loading} />}
-    >
-      <LazyDiffEditor {...props} />
-    </Suspense>
+      height={props.height}
+      width={props.width}
+    />
   );
 }

@@ -14,44 +14,83 @@
  * limitations under the License.
  */
 
-import { lazy, Suspense, type ComponentProps } from 'react';
+import type { ComponentProps, CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
+import { LazyLoadBoundary } from './LazyLoadBoundary';
 
-const LazyMarkdown = lazy(() => import('react-markdown'));
-const LazyMDEditor = lazy(() => import('@uiw/react-md-editor'));
-const LazyPreview = lazy(() =>
-  import('@uiw/react-md-editor').then(({ default: editor }) => ({ default: editor.Markdown })),
-);
+// Share an in-flight import between MDEditor and MDEditor.Markdown, clearing on settle so retries start fresh.
+let pendingMDEditor: Promise<typeof import('@uiw/react-md-editor')> | null = null;
+function loadMDEditorModule() {
+  if (!pendingMDEditor) {
+    pendingMDEditor = import('@uiw/react-md-editor').finally(() => {
+      pendingMDEditor = null;
+    });
+  }
+  return pendingMDEditor;
+}
 
-function MarkdownLoading() {
+const loadMarkdown = () => import('react-markdown');
+const loadMDEditor = () => loadMDEditorModule();
+const loadPreview = () =>
+  loadMDEditorModule().then(({ default: editor }) => ({ default: editor.Markdown }));
+
+type MarkdownProps = ComponentProps<typeof import('react-markdown').default>;
+type MDEditorProps = ComponentProps<typeof import('@uiw/react-md-editor').default>;
+type PreviewProps = ComponentProps<typeof import('@uiw/react-md-editor').default.Markdown>;
+
+function MarkdownLoading({
+  height,
+  width,
+}: {
+  height?: CSSProperties['height'];
+  width?: CSSProperties['width'];
+}) {
   const { t } = useTranslation();
   return (
-    <div role="status" className="flex items-center justify-center py-4 text-sm text-muted-foreground">
+    <div
+      role="status"
+      style={{ height, width }}
+      className="flex items-center justify-center py-4 text-sm text-muted-foreground"
+    >
       {t('common.loading')}
     </div>
   );
 }
 
-export function Markdown(props: ComponentProps<typeof LazyMarkdown>) {
+export function Markdown(props: MarkdownProps) {
   return (
-    <Suspense fallback={<MarkdownLoading />}>
-      <LazyMarkdown {...props} />
-    </Suspense>
+    <LazyLoadBoundary
+      loader={loadMarkdown}
+      componentProps={props}
+      fallback={<MarkdownLoading />}
+    />
   );
 }
 
-export function MDEditor(props: ComponentProps<typeof LazyMDEditor>) {
+export function MDEditor(props: MDEditorProps) {
+  const height = props.height ?? props.style?.height;
+  const width = props.style?.width;
   return (
-    <Suspense fallback={<MarkdownLoading />}>
-      <LazyMDEditor {...props} />
-    </Suspense>
+    <LazyLoadBoundary
+      loader={loadMDEditor}
+      componentProps={props}
+      fallback={<MarkdownLoading height={height} width={width} />}
+      height={height}
+      width={width}
+    />
   );
 }
 
-MDEditor.Markdown = function Preview(props: ComponentProps<typeof LazyPreview>) {
+MDEditor.Markdown = function Preview(props: PreviewProps) {
+  const height = props.style?.height;
+  const width = props.style?.width;
   return (
-    <Suspense fallback={<MarkdownLoading />}>
-      <LazyPreview {...props} />
-    </Suspense>
+    <LazyLoadBoundary
+      loader={loadPreview}
+      componentProps={props}
+      fallback={<MarkdownLoading height={height} width={width} />}
+      height={height}
+      width={width}
+    />
   );
 };
