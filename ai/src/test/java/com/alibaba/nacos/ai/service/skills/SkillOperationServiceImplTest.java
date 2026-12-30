@@ -24,6 +24,7 @@ import com.alibaba.nacos.ai.pipeline.PublishPipelineExecutor;
 import com.alibaba.nacos.ai.pipeline.PublishPipelineManager;
 import com.alibaba.nacos.ai.pipeline.TestAiPipelineSupport;
 import com.alibaba.nacos.ai.pipeline.model.PipelineCallback;
+import com.alibaba.nacos.ai.service.resource.NumberedDraftTestSupport;
 import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecution;
 import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecutionResult;
 import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecutionStatus;
@@ -155,6 +156,8 @@ class SkillOperationServiceImplTest {
     @BeforeEach
     void setUp() {
         EnvUtil.setEnvironment(new StandardEnvironment());
+        NumberedDraftTestSupport.transactions(aiResourcePersistService,
+            aiResourceVersionPersistService);
         AiResourceStorageRouter.reset();
         lenient().when(storage.type()).thenReturn("nacos_config");
         lenient().when(externalStorage.type()).thenReturn("external");
@@ -667,10 +670,10 @@ class SkillOperationServiceImplTest {
         draft.setStorage(
             "{\"provider\":\"nacos_config\",\"scope\":\"test-namespace:test-skill:3.0.6\","
                 + "\"files\":[\"SKILL.md\"]}");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, createdMeta, draft);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(skillName), anyString(),
-            eq(version))).thenReturn(draft);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
-            eq(1L), any())).thenReturn(true);
+            eq(version))).thenReturn(null, draft);
         com.alibaba.nacos.ai.model.skills.SkillIndexManifest manifest =
             new com.alibaba.nacos.ai.model.skills.SkillIndexManifest();
         manifest.setVersions(new HashMap<>());
@@ -738,12 +741,15 @@ class SkillOperationServiceImplTest {
     void testUploadSkillFromZipWithOverwriteUpdatesExistingDraft()
         throws NacosException, IOException {
         String namespaceId = "test-namespace";
-        byte[] zipBytes = createValidZipBytes();
+        final byte[] zipBytes = createValidZipBytes();
         AiResource meta = new AiResource();
         meta.setNamespaceId(namespaceId);
         meta.setName("test-skill");
         meta.setType("skill");
         meta.setStatus("enable");
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), anyString(),
+            eq("skill"), anyLong(), any())).thenReturn(true);
+        meta.setId(10L);
         meta.setMetaVersion(1L);
         meta.setVersionInfo("{\"editingVersion\":\"v3\",\"labels\":{},\"onlineCnt\":1}");
         com.alibaba.nacos.ai.model.AiResourceVersion version =
@@ -774,12 +780,15 @@ class SkillOperationServiceImplTest {
     void testUploadSkillFromZipDoesNotAutoPublishExistingSkill()
         throws NacosException, IOException {
         String namespaceId = "test-namespace";
-        byte[] zipBytes = createValidZipBytes();
+        final byte[] zipBytes = createValidZipBytes();
         AiResource meta = new AiResource();
         meta.setNamespaceId(namespaceId);
         meta.setName("test-skill");
         meta.setType("skill");
         meta.setStatus("enable");
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), anyString(),
+            eq("skill"), anyLong(), any())).thenReturn(true);
+        meta.setId(10L);
         meta.setMetaVersion(1L);
         meta.setVersionInfo("{\"editingVersion\":\"v3\",\"labels\":{},\"onlineCnt\":1}");
         com.alibaba.nacos.ai.model.AiResourceVersion version =
@@ -804,12 +813,15 @@ class SkillOperationServiceImplTest {
     void testUploadSkillFromZipWithOverwriteAndCommitMsgUpdatesExistingDraftDesc()
         throws NacosException, IOException {
         String namespaceId = "test-namespace";
-        byte[] zipBytes = createValidZipBytes();
+        final byte[] zipBytes = createValidZipBytes();
         AiResource meta = new AiResource();
         meta.setNamespaceId(namespaceId);
         meta.setName("test-skill");
         meta.setType("skill");
         meta.setStatus("enable");
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), anyString(),
+            eq("skill"), anyLong(), any())).thenReturn(true);
+        meta.setId(10L);
         meta.setMetaVersion(1L);
         meta.setVersionInfo("{\"editingVersion\":\"v3\",\"labels\":{},\"onlineCnt\":1}");
         com.alibaba.nacos.ai.model.AiResourceVersion version =
@@ -862,6 +874,7 @@ class SkillOperationServiceImplTest {
         meta.setType("skill");
         meta.setStatus("enable");
         meta.setDesc("Old description");
+        meta.setId(10L);
         meta.setMetaVersion(2L);
         meta.setVersionInfo("{\"labels\":{\"latest\":\"3.0.5\"},\"onlineCnt\":1}");
         Page<com.alibaba.nacos.ai.model.AiResourceVersion> versions = new Page<>();
@@ -874,7 +887,8 @@ class SkillOperationServiceImplTest {
         when(aiResourceVersionPersistService.list(eq(namespaceId), eq("test-skill"), anyString(),
             isNull(), anyInt(), anyInt()))
             .thenReturn(versions);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq("test-skill"), anyString(),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq("test-skill"),
+            anyString(),
             eq(2L), any()))
             .thenReturn(true);
         
@@ -882,7 +896,7 @@ class SkillOperationServiceImplTest {
         
         assertEquals("test-skill", result);
         ArgumentCaptor<AiResource> metaCaptor = ArgumentCaptor.forClass(AiResource.class);
-        verify(aiResourcePersistService).updateMetaCas(eq(namespaceId), eq("test-skill"),
+        verify(aiResourcePersistService).updateMetaCas(eq(10L), eq(namespaceId), eq("test-skill"),
             anyString(),
             eq(2L), metaCaptor.capture());
         assertEquals("Old description", metaCaptor.getValue().getDesc());
@@ -966,12 +980,13 @@ class SkillOperationServiceImplTest {
     void testUploadSkillFromZipNormalizesShortVersionAndGeneratesNextWhenOccupied()
         throws NacosException, IOException {
         String namespaceId = "test-namespace";
-        byte[] zipBytes = createZipBytes("1.0");
+        final byte[] zipBytes = createZipBytes("1.0");
         AiResource meta = new AiResource();
         meta.setNamespaceId(namespaceId);
         meta.setName("test-skill");
         meta.setType("skill");
         meta.setStatus("enable");
+        meta.setId(10L);
         meta.setMetaVersion(2L);
         meta.setVersionInfo("{\"labels\":{\"latest\":\"1.0.0\"},\"onlineCnt\":1}");
         Page<com.alibaba.nacos.ai.model.AiResourceVersion> versions = new Page<>();
@@ -984,7 +999,8 @@ class SkillOperationServiceImplTest {
         when(aiResourceVersionPersistService.list(eq(namespaceId), eq("test-skill"), anyString(),
             isNull(), anyInt(), anyInt()))
             .thenReturn(versions);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq("test-skill"), anyString(),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq("test-skill"),
+            anyString(),
             eq(2L), any()))
             .thenReturn(true);
         
@@ -1300,12 +1316,15 @@ class SkillOperationServiceImplTest {
     void testUploadSkillFromZipWithShortVersionOverwritesExistingDraft()
         throws NacosException, IOException {
         String namespaceId = "test-namespace";
-        byte[] zipBytes = createZipBytes("1.0");
+        final byte[] zipBytes = createZipBytes("1.0");
         AiResource meta = new AiResource();
         meta.setNamespaceId(namespaceId);
         meta.setName("test-skill");
         meta.setType("skill");
         meta.setStatus("enable");
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), anyString(),
+            eq("skill"), anyLong(), any())).thenReturn(true);
+        meta.setId(10L);
         meta.setMetaVersion(2L);
         meta.setVersionInfo("{\"editingVersion\":\"1.0.1\",\"labels\":{\"latest\":\"1.0.0\"},"
             + "\"onlineCnt\":1}");
@@ -1382,6 +1401,7 @@ class SkillOperationServiceImplTest {
         meta.setName("test-skill");
         meta.setType("skill");
         meta.setStatus("enable");
+        meta.setId(10L);
         meta.setMetaVersion(2L);
         meta.setVersionInfo("{\"labels\":{\"latest\":\"0.0.2\"},\"onlineCnt\":2}");
         Page<com.alibaba.nacos.ai.model.AiResourceVersion> versions = new Page<>();
@@ -1403,7 +1423,8 @@ class SkillOperationServiceImplTest {
         when(aiResourceVersionPersistService.list(eq(namespaceId), eq("test-skill"), anyString(),
             eq(AiResourceConstants.VERSION_STATUS_OFFLINE), anyInt(), anyInt()))
             .thenReturn(null);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq("test-skill"), anyString(),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq("test-skill"),
+            anyString(),
             eq(2L), any()))
             .thenReturn(true);
         
@@ -1448,6 +1469,7 @@ class SkillOperationServiceImplTest {
         meta.setName("test-skill");
         meta.setType("skill");
         meta.setStatus("enable");
+        meta.setId(10L);
         meta.setMetaVersion(2L);
         meta.setVersionInfo("{\"labels\":{\"latest\":\"0.0.2\"},\"onlineCnt\":2}");
         Page<com.alibaba.nacos.ai.model.AiResourceVersion> versions = new Page<>();
@@ -1463,7 +1485,8 @@ class SkillOperationServiceImplTest {
         when(aiResourceVersionPersistService.list(eq(namespaceId), eq("test-skill"), anyString(),
             isNull(), anyInt(), anyInt()))
             .thenReturn(versions);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq("test-skill"), anyString(),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq("test-skill"),
+            anyString(),
             eq(2L), any()))
             .thenReturn(true);
         
@@ -1484,6 +1507,7 @@ class SkillOperationServiceImplTest {
         meta.setName("test-skill");
         meta.setType("skill");
         meta.setStatus("enable");
+        meta.setId(10L);
         meta.setMetaVersion(2L);
         meta.setVersionInfo("{\"labels\":{\"latest\":\"v1\"},\"onlineCnt\":1}");
         Page<com.alibaba.nacos.ai.model.AiResourceVersion> versions = new Page<>();
@@ -1499,7 +1523,8 @@ class SkillOperationServiceImplTest {
         when(aiResourceVersionPersistService.list(eq(namespaceId), eq("test-skill"), anyString(),
             isNull(), anyInt(), anyInt()))
             .thenReturn(versions);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq("test-skill"), anyString(),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq("test-skill"),
+            anyString(),
             eq(2L), any()))
             .thenReturn(true);
         
@@ -1514,12 +1539,13 @@ class SkillOperationServiceImplTest {
     void testUploadSkillFromZipBumpsPatchWhenCandidateNotGreaterThanMax()
         throws NacosException, IOException {
         String namespaceId = "test-namespace";
-        byte[] zipBytes = createZipBytes("3.0.5");
+        final byte[] zipBytes = createZipBytes("3.0.5");
         AiResource meta = new AiResource();
         meta.setNamespaceId(namespaceId);
         meta.setName("test-skill");
         meta.setType("skill");
         meta.setStatus("enable");
+        meta.setId(10L);
         meta.setMetaVersion(2L);
         meta.setVersionInfo("{\"labels\":{\"latest\":\"v1\"},\"onlineCnt\":1}");
         Page<com.alibaba.nacos.ai.model.AiResourceVersion> versions = new Page<>();
@@ -1532,7 +1558,8 @@ class SkillOperationServiceImplTest {
         when(aiResourceVersionPersistService.list(eq(namespaceId), eq("test-skill"), anyString(),
             isNull(), anyInt(), anyInt()))
             .thenReturn(versions);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq("test-skill"), anyString(),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq("test-skill"),
+            anyString(),
             eq(2L), any()))
             .thenReturn(true);
         
@@ -1547,12 +1574,13 @@ class SkillOperationServiceImplTest {
     void testUploadSkillFromZipKeepsLowerVersionWhenNotExisting()
         throws NacosException, IOException {
         String namespaceId = "test-namespace";
-        byte[] zipBytes = createZipBytes("3.0.6");
+        final byte[] zipBytes = createZipBytes("3.0.6");
         AiResource meta = new AiResource();
         meta.setNamespaceId(namespaceId);
         meta.setName("test-skill");
         meta.setType("skill");
         meta.setStatus("enable");
+        meta.setId(10L);
         meta.setMetaVersion(2L);
         meta.setVersionInfo("{\"labels\":{\"latest\":\"v1\"},\"onlineCnt\":1}");
         Page<com.alibaba.nacos.ai.model.AiResourceVersion> versions = new Page<>();
@@ -1565,7 +1593,8 @@ class SkillOperationServiceImplTest {
         when(aiResourceVersionPersistService.list(eq(namespaceId), eq("test-skill"), anyString(),
             isNull(), anyInt(), anyInt()))
             .thenReturn(versions);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq("test-skill"), anyString(),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq("test-skill"),
+            anyString(),
             eq(2L), any()))
             .thenReturn(true);
         
@@ -2271,6 +2300,7 @@ class SkillOperationServiceImplTest {
         meta.setNamespaceId(namespaceId);
         meta.setScope(VisibilityConstants.SCOPE_PUBLIC);
         meta.setOwner("ownerUser");
+        meta.setId(10L);
         meta.setMetaVersion(2L);
         meta.setVersionInfo("{\"labels\":{\"latest\":\"1.1.3\"},\"onlineCnt\":1}");
         when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
@@ -2299,7 +2329,8 @@ class SkillOperationServiceImplTest {
         when(storage.get(any(StorageKey.class))).thenReturn(
             ("---\nname: my-skill\ndescription: Test skill description\nversion: 1.1.3\n---\n\nbody")
                 .getBytes());
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq(skillName),
+            eq("skill"),
             eq(2L), any()))
             .thenReturn(true);
         
@@ -2321,6 +2352,7 @@ class SkillOperationServiceImplTest {
         meta.setNamespaceId(namespaceId);
         meta.setScope(VisibilityConstants.SCOPE_PUBLIC);
         meta.setOwner("ownerUser");
+        meta.setId(10L);
         meta.setMetaVersion(2L);
         meta.setVersionInfo("{\"labels\":{\"latest\":\"1.1.3\"},\"onlineCnt\":1}");
         when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
@@ -2346,7 +2378,8 @@ class SkillOperationServiceImplTest {
         when(storage.get(any(StorageKey.class))).thenReturn(
             ("---\nname: my-skill\ndescription: Test skill description\nversion: 1.1.3\n---\n\nbody")
                 .getBytes());
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq(skillName),
+            eq("skill"),
             eq(2L), any()))
             .thenReturn(true);
         
@@ -2600,12 +2633,11 @@ class SkillOperationServiceImplTest {
         v.setStatus("reviewed");
         v.setStorage(
             "{\"provider\":\"nacos_config\",\"scope\":\"test-ns:my-skill:v1\",\"files\":[\"SKILL.md\"]}");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, v);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(skillName), anyString(),
             eq(version)))
             .thenReturn(v);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
-            eq(1L), any()))
-            .thenReturn(true);
         
         com.alibaba.nacos.ai.model.skills.SkillIndexManifest manifest =
             new com.alibaba.nacos.ai.model.skills.SkillIndexManifest();
@@ -2691,9 +2723,6 @@ class SkillOperationServiceImplTest {
         meta.setVersionInfo("{\"reviewingVersion\":\"v1\",\"labels\":{},\"onlineCnt\":2}");
         when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
             .thenReturn(meta);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
-            eq(1L), any()))
-            .thenReturn(true);
         
         com.alibaba.nacos.ai.model.AiResourceVersion v =
             new com.alibaba.nacos.ai.model.AiResourceVersion();
@@ -2701,6 +2730,8 @@ class SkillOperationServiceImplTest {
         v.setStatus("online");
         v.setStorage(
             "{\"provider\":\"nacos_config\",\"scope\":\"test-ns:my-skill:v1\",\"files\":[\"SKILL.md\"]}");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, v);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(skillName), anyString(),
             eq(version)))
             .thenReturn(v);
@@ -2718,7 +2749,8 @@ class SkillOperationServiceImplTest {
             anyString(),
             anyString(), anyString());
         // onlineCnt should remain 2 (not incremented)
-        verify(aiResourcePersistService).updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
+        verify(aiResourcePersistService).updateMetaCas(eq(10L), eq(namespaceId), eq(skillName),
+            eq("skill"),
             eq(1L),
             argThat(resource -> {
                 Map<?, ?> info = JacksonUtils.toObj(resource.getVersionInfo(), Map.class);
@@ -2978,6 +3010,7 @@ class SkillOperationServiceImplTest {
         meta.setType("skill");
         meta.setNamespaceId(namespaceId);
         meta.setStatus("enable");
+        meta.setId(10L);
         meta.setMetaVersion(1L);
         meta.setVersionInfo("{\"editingVersion\":\"v1\",\"labels\":{},\"onlineCnt\":0}");
         when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
@@ -2996,7 +3029,8 @@ class SkillOperationServiceImplTest {
                 vRow.setStorage(call.getArgument(4));
                 return 1;
             });
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
+        when(aiResourcePersistService.updateMetaCas(eq(10L), eq(namespaceId), eq(skillName),
+            eq("skill"),
             eq(1L), any()))
             .thenReturn(true);
         
@@ -3040,6 +3074,8 @@ class SkillOperationServiceImplTest {
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(skillName), anyString(),
             eq("v1")))
             .thenReturn(vRow);
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, vRow);
         doThrow(new NacosException(NacosException.SERVER_ERROR, "delete failed"))
             .when(externalStorage)
             .delete(argThat(key -> key.getKey().endsWith(":references/old.md")));
@@ -3049,8 +3085,9 @@ class SkillOperationServiceImplTest {
         draft.setDescription("updated desc");
         draft.setSkillMd("---\nname: my-skill\ndescription: updated desc\n---\n\nbody");
         
-        assertThrows(NacosException.class,
+        NacosException failure = assertThrows(NacosException.class,
             () -> skillOperationService.updateDraft(namespaceId, draft, null));
+        assertEquals(NacosException.SERVER_ERROR, failure.getErrCode());
         verify(aiResourceVersionPersistService, never()).updateStorage(anyString(), anyString(),
             anyString(), anyString(), anyString());
         verify(aiResourceVersionPersistService, never()).updateStorageAndDesc(anyString(),
@@ -3118,12 +3155,11 @@ class SkillOperationServiceImplTest {
         vRow.setStatus("draft");
         vRow.setStorage(
             "{\"provider\":\"external\",\"scope\":\"ns:s:v1\",\"files\":[\"SKILL.md\"]}");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, vRow);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(skillName), anyString(),
             eq("v1")))
             .thenReturn(vRow);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
-            eq(1L), any()))
-            .thenReturn(true);
         
         skillOperationService.deleteDraft(namespaceId, skillName);
         verify(aiResourceVersionPersistService).delete(eq(namespaceId), eq(skillName), anyString(),
@@ -3150,10 +3186,10 @@ class SkillOperationServiceImplTest {
         version.setVersion("v1");
         version.setStatus("draft");
         version.setStorage("{\"scope\":\"ns:s:v1\",\"files\":[\"SKILL.md\"]}");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, version);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(skillName), anyString(),
             eq("v1"))).thenReturn(version);
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
-            eq(1L), any())).thenReturn(true);
         
         skillOperationService.deleteDraft(namespaceId, skillName);
         
@@ -3199,20 +3235,13 @@ class SkillOperationServiceImplTest {
         vRow.setStatus("draft");
         vRow.setStorage(
             "{\"provider\":\"nacos_config\",\"scope\":\"ns:s:v1\",\"files\":[\"SKILL.md\"]}");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, vRow);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(skillName), anyString(),
             eq("v1")))
             .thenReturn(vRow);
         when(storage.get(any(StorageKey.class))).thenReturn(
             ("---\nname: my-skill\ndescription: desc\n---\n\nbody").getBytes());
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
-            eq(1L), any()))
-            .thenReturn(true);
-        doAnswer(inv -> {
-            vRow.setStatus("reviewing");
-            return null;
-        }).when(aiResourceVersionPersistService).updateStatus(eq(namespaceId), eq(skillName),
-            anyString(),
-            eq("v1"), eq("reviewing"));
         com.alibaba.nacos.ai.model.skills.SkillIndexManifest manifest =
             new com.alibaba.nacos.ai.model.skills.SkillIndexManifest();
         manifest.setVersions(new HashMap<>());
@@ -3246,14 +3275,13 @@ class SkillOperationServiceImplTest {
         vRow.setStorage(
             "{\"provider\":\"nacos_config\",\"scope\":\"ns:s:v1\",\"files\":[\"SKILL.md\"]}");
         vRow.setPublishPipelineInfo("{\"executionId\":\"old-exec\",\"status\":\"REJECTED\"}");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, vRow);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(skillName), anyString(),
             eq("v1")))
             .thenReturn(vRow);
         when(storage.get(any(StorageKey.class))).thenReturn(
             ("---\nname: my-skill\ndescription: desc\n---\n\nbody").getBytes());
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
-            eq(1L), any()))
-            .thenReturn(true);
         PublishPipelineExecutor pipelineExecutor = mock(PublishPipelineExecutor.class);
         when(pipelineExecutor.isPipelineAvailable(any())).thenReturn(true);
         when(pipelineExecutor.execute(any(), any(), anyString())).thenReturn("exec-2");
@@ -3368,23 +3396,13 @@ class SkillOperationServiceImplTest {
             "{\"provider\":\"nacos_config\",\"scope\":\"ns:s:v1\",\"files\":[\"SKILL.md\"]}");
         vRow.setPublishPipelineInfo(
             "{\"executionId\":\"old-exec\",\"status\":\"REJECTED\",\"pipeline\":[]}");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, vRow);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(skillName), anyString(),
             eq("v1")))
             .thenReturn(vRow);
         when(storage.get(any(StorageKey.class))).thenReturn(
             ("---\nname: my-skill\ndescription: desc\n---\n\nbody").getBytes());
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
-            anyLong(), any())).thenReturn(true);
-        doAnswer(invocation -> {
-            vRow.setStatus(invocation.getArgument(4));
-            return 1;
-        }).when(aiResourceVersionPersistService).updateStatus(eq(namespaceId), eq(skillName),
-            anyString(), eq("v1"), anyString());
-        doAnswer(invocation -> {
-            vRow.setPublishPipelineInfo(null);
-            return 1;
-        }).when(aiResourceVersionPersistService).updatePublishPipelineInfo(eq(namespaceId),
-            eq(skillName), anyString(), eq("v1"), isNull());
         com.alibaba.nacos.ai.model.skills.SkillIndexManifest manifest =
             new com.alibaba.nacos.ai.model.skills.SkillIndexManifest();
         manifest.setVersions(new HashMap<>());
@@ -3394,9 +3412,11 @@ class SkillOperationServiceImplTest {
         String result = skillOperationService.submit(namespaceId, skillName, null);
         
         assertEquals("v1", result);
-        verify(aiResourceVersionPersistService).updateStatus(eq(namespaceId), eq(skillName),
+        verify(aiResourceVersionPersistService, never()).updateStatus(eq(namespaceId),
+            eq(skillName),
             anyString(), eq("v1"), eq("reviewed"));
-        verify(aiResourceVersionPersistService).updateStatus(eq(namespaceId), eq(skillName),
+        verify(aiResourceVersionPersistService, never()).updateStatus(eq(namespaceId),
+            eq(skillName),
             anyString(), eq("v1"), eq("reviewing"));
         verify(aiResourceVersionPersistService).updateStatus(eq(namespaceId), eq(skillName),
             anyString(), eq("v1"), eq("online"));
@@ -3430,31 +3450,24 @@ class SkillOperationServiceImplTest {
         vRow.setStatus("draft");
         vRow.setStorage(
             "{\"provider\":\"nacos_config\",\"scope\":\"ns:s:v1\",\"files\":[\"SKILL.md\"]}");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, vRow);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(skillName), anyString(),
             eq("v1")))
             .thenReturn(vRow);
         when(storage.get(any(StorageKey.class))).thenReturn(
             ("---\nname: my-skill\ndescription: desc\n---\n\nbody").getBytes());
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
-            anyLong(), any()))
-            .thenReturn(true);
-        doAnswer(invocation -> {
-            vRow.setStatus(invocation.getArgument(4));
-            return null;
-        }).when(aiResourceVersionPersistService).updateStatus(eq(namespaceId), eq(skillName),
-            anyString(),
-            eq("v1"), anyString());
-        doAnswer(invocation -> {
-            vRow.setPublishPipelineInfo(invocation.getArgument(4));
-            return null;
-        }).when(aiResourceVersionPersistService).updatePublishPipelineInfo(eq(namespaceId),
-            eq(skillName),
-            anyString(), eq("v1"), anyString());
         
         PipelineExecution execution = new PipelineExecution();
-        execution.setExecutionId("exec-1");
+        execution.setNamespaceId(namespaceId);
+        execution.setResourceType("SKILL");
+        execution.setResourceName(skillName);
+        execution.setVersion("v1");
         execution.setStatus(PipelineExecutionStatus.APPROVED);
-        when(pipelineExecutionRepository.findById("exec-1")).thenReturn(execution);
+        when(pipelineExecutionRepository.findById(anyString())).thenAnswer(call -> {
+            execution.setExecutionId(call.getArgument(0));
+            return execution;
+        });
         com.alibaba.nacos.ai.model.skills.SkillIndexManifest manifest =
             new com.alibaba.nacos.ai.model.skills.SkillIndexManifest();
         manifest.setVersions(new HashMap<>());
@@ -3466,11 +3479,11 @@ class SkillOperationServiceImplTest {
         doAnswer(invocation -> {
             PipelineCallback callback = invocation.getArgument(1);
             PipelineExecutionResult result = new PipelineExecutionResult();
-            result.setExecutionId("exec-1");
+            result.setExecutionId(invocation.getArgument(2));
             result.setStatus(PipelineExecutionStatus.APPROVED);
             result.setPipeline(List.of());
             callback.onComplete(result);
-            return "exec-1";
+            return invocation.getArgument(2);
         }).when(pipelineExecutor).execute(any(), any(), anyString());
         SkillOperationServiceImpl autoPublishService =
             new SkillOperationServiceImpl(aiResourcePersistService,
@@ -3508,37 +3521,24 @@ class SkillOperationServiceImplTest {
         vRow.setStatus("draft");
         vRow.setStorage(
             "{\"provider\":\"nacos_config\",\"scope\":\"ns:s:v1\",\"files\":[\"SKILL.md\"]}");
+        NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+            aiResourceVersionPersistService, meta, vRow);
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(skillName), anyString(),
             eq("v1")))
             .thenReturn(vRow);
         when(storage.get(any(StorageKey.class))).thenReturn(
             ("---\nname: my-skill\ndescription: desc\n---\n\nbody").getBytes());
-        when(aiResourcePersistService.updateMetaCas(eq(namespaceId), eq(skillName), eq("skill"),
-            anyLong(), any()))
-            .thenReturn(true);
-        doAnswer(invocation -> {
-            vRow.setStatus(invocation.getArgument(4));
-            return null;
-        }).when(aiResourceVersionPersistService).updateStatus(eq(namespaceId), eq(skillName),
-            anyString(),
-            eq("v1"), anyString());
-        doAnswer(invocation -> {
-            vRow.setPublishPipelineInfo(invocation.getArgument(4));
-            return null;
-        }).when(aiResourceVersionPersistService).updatePublishPipelineInfo(eq(namespaceId),
-            eq(skillName),
-            anyString(), eq("v1"), anyString());
         
         PublishPipelineExecutor pipelineExecutor = mock(PublishPipelineExecutor.class);
         when(pipelineExecutor.isPipelineAvailable(any())).thenReturn(true);
         doAnswer(invocation -> {
             PipelineCallback callback = invocation.getArgument(1);
             PipelineExecutionResult result = new PipelineExecutionResult();
-            result.setExecutionId("exec-1");
+            result.setExecutionId(invocation.getArgument(2));
             result.setStatus(PipelineExecutionStatus.APPROVED);
             result.setPipeline(List.of());
             callback.onComplete(result);
-            return "exec-1";
+            return invocation.getArgument(2);
         }).when(pipelineExecutor).execute(any(), any(), anyString());
         SkillOperationServiceImpl autoPublishService =
             new SkillOperationServiceImpl(aiResourcePersistService,

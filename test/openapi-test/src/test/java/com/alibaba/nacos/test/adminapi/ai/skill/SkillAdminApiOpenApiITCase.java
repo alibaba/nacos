@@ -24,6 +24,11 @@ import com.fasterxml.jackson.databind.JsonNode;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -159,6 +164,36 @@ public class SkillAdminApiOpenApiITCase extends AiAdminApiBaseITCase {
         assertEquals("ok", delete.get("data").asText(), delete.toString());
         assertError(getRaw(ADMIN_SKILL_PATH, skillQuery(skillName)), 404,
                 ErrorCode.RESOURCE_NOT_FOUND, "Skill not found");
+    }
+
+    @Test
+    public void testConcurrentSkillCreateKeepsOnlyWinningFiles() throws Exception {
+        String skillName = randomAiName("skill-race");
+        addCleanup(() -> deleteSkillQuietly(skillName));
+        CyclicBarrier start = new CyclicBarrier(2);
+        ExecutorService writers = Executors.newFixedThreadPool(2);
+        try {
+            Future<HttpResponse> first = writers.submit(() -> createCompetingDraft(skillName, "first", start));
+            Future<HttpResponse> second = writers.submit(() -> createCompetingDraft(skillName, "second", start));
+            HttpResponse a = first.get(30, TimeUnit.SECONDS);
+            HttpResponse b = second.get(30, TimeUnit.SECONDS);
+            boolean firstWon = a.code() == 200;
+            assertEquals(200, firstWon ? a.code() : b.code(), a.body() + b.body());
+            assertEquals(409, firstWon ? b.code() : a.code(), a.body() + b.body());
+            String winner = firstWon ? "first" : "second";
+            JsonNode draft = getJsonOk(ADMIN_SKILL_VERSION_PATH,
+                    skillVersionQuery(skillName, "1.0.0")).get("data");
+            assertSkillContent(draft, skillName, "1.0.0", winner, winner);
+        } finally {
+            writers.shutdownNow();
+        }
+    }
+
+    private HttpResponse createCompetingDraft(String skillName, String content, CyclicBarrier start)
+            throws Exception {
+        Query form = queryFrom(skillDraftForm(skillName, "1.0.0", content, content));
+        start.await(10, TimeUnit.SECONDS);
+        return postRaw(ADMIN_SKILL_PATH + "/draft", form);
     }
 
     @Test

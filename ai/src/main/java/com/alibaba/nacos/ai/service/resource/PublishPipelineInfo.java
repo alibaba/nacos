@@ -18,6 +18,7 @@ package com.alibaba.nacos.ai.service.resource;
 
 import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecutionStatus;
 import com.alibaba.nacos.api.ai.model.pipeline.PipelineNodeResult;
+import com.fasterxml.jackson.annotation.JsonInclude;
 
 import java.util.List;
 
@@ -33,6 +34,17 @@ import java.util.List;
 public class PublishPipelineInfo {
     
     private String executionId;
+    
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String contentRevision;
+    
+    public String getContentRevision() {
+        return contentRevision;
+    }
+    
+    public void setContentRevision(String contentRevision) {
+        this.contentRevision = contentRevision;
+    }
     
     private PipelineExecutionStatus status;
     

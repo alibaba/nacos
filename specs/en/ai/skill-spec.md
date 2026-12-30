@@ -200,10 +200,11 @@ A missing path or an empty object `{}` means the resource has no metadata
 
 Numbered drafts select a provider once through `AiResourceStorageProviderRouter`
 with lifecycle mode `VERSIONED` when creating a resource or version, including
-forks. If no policy selects a provider, use the configured default. When replacing
-a draft with a different version, select the new provider before deleting the
-old draft. In-place updates keep the persisted provider. Built-in initialization
-uses the configured default directly. Both paths retain per-file storage.
+forks. If no policy selects a provider, use the configured default. In-place
+updates keep the persisted provider and format. To replace an editing draft
+with another version, write the new content first, then insert the new row,
+switch the editing pointer and remove the previous row in one transaction.
+Only retire old content after commit. Built-in initialization stays per-file.
 
 A lifecycle extension may explicitly store a normalized version as one immutable
 ZIP on a binary provider. The descriptor records `format=archive` and a unique
@@ -234,7 +235,7 @@ old bundle only after its replacement descriptor commits. Upgrade all readers,
 writers and migration nodes before enabling archive writes.
 
 Updating or overwriting a per-file draft replaces the complete Skill package content.
-After the replacement files are written, files referenced by the previous
+For per-file storage, after the replacement files are written, files referenced by the previous
 storage descriptor but omitted from the replacement package must be deleted
 through the version's persisted provider before the replacement descriptor is
 persisted. If cleanup fails, the update must fail and retain the previous

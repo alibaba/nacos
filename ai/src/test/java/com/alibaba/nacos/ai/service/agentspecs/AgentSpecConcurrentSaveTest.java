@@ -16,6 +16,7 @@
 
 package com.alibaba.nacos.ai.service.agentspecs;
 
+import com.alibaba.nacos.ai.model.AiResourceVersion;
 import com.alibaba.nacos.ai.pipeline.PublishPipelineExecutor;
 import com.alibaba.nacos.ai.pipeline.PublishPipelineManager;
 import com.alibaba.nacos.ai.pipeline.TestAiPipelineSupport;
@@ -23,9 +24,17 @@ import com.alibaba.nacos.ai.pipeline.repository.PipelineExecutionRepository;
 import com.alibaba.nacos.ai.service.repository.AiResourcePersistService;
 import com.alibaba.nacos.ai.service.repository.AiResourceVersionPersistService;
 import com.alibaba.nacos.ai.service.resource.AiResourceManager;
+import com.alibaba.nacos.ai.service.resource.NumberedDraftTestSupport;
+import com.alibaba.nacos.ai.storage.AiResourceStorageContext;
+import com.alibaba.nacos.ai.storage.AiResourceStorageOperation;
+import com.alibaba.nacos.ai.storage.AiResourceStorageProviderDecider;
+import com.alibaba.nacos.ai.storage.AiResourceStorageProviderRouter;
+import com.alibaba.nacos.ai.utils.AgentSpecContentDigestUtils;
 import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpec;
 import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpecResource;
+import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpecUtils;
 import com.alibaba.nacos.api.exception.NacosException;
+import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.plugin.ai.storage.AiResourceStorageRouter;
 import com.alibaba.nacos.plugin.ai.storage.model.StorageKey;
 import com.alibaba.nacos.plugin.ai.storage.spi.AiResourceStorage;
@@ -36,6 +45,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.core.env.StandardEnvironment;
@@ -45,6 +55,7 @@ import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -53,12 +64,17 @@ import java.util.concurrent.Executors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
  * Unit tests guarding the concurrent save behaviour introduced in
@@ -106,6 +122,8 @@ class AgentSpecConcurrentSaveTest {
     @BeforeEach
     void setUp() {
         EnvUtil.setEnvironment(new StandardEnvironment());
+        NumberedDraftTestSupport.transactions(aiResourcePersistService,
+            aiResourceVersionPersistService);
         AiResourceStorageRouter.reset();
         lenient().when(storage.type()).thenReturn("nacos_config");
         AiResourceStorageRouter.join(storage);
@@ -124,6 +142,50 @@ class AgentSpecConcurrentSaveTest {
         AiResourceStorageRouter.reset();
         TestAiPipelineSupport.clearStateChecker();
         EnvUtil.setEnvironment(CACHED_ENVIRONMENT);
+    }
+    
+    @Test
+    void archiveRoundTripUsesOneObjectFor623EntriesAndNoConfigFiles() throws Exception {
+        AiResourceStorage binary = mock(AiResourceStorage.class);
+        when(binary.type()).thenReturn("binary");
+        AiResourceStorageRouter.join(binary);
+        AiResourceStorageProviderDecider policy = mock(AiResourceStorageProviderDecider.class);
+        when(policy.decide(new AiResourceStorageContext("public", "agentspec", "large", "0.0.1",
+            null, AiResourceStorageOperation.CREATE_RESOURCE, null))).thenReturn("binary");
+        when(policy.useArchive("binary")).thenReturn(true);
+        service.setProviderRouter(new AiResourceStorageProviderRouter(List.of(policy)));
+        AgentSpec spec = new AgentSpec();
+        spec.setName("large");
+        spec.setContent("{\"scenario\":\"large\"}");
+        Map<String, AgentSpecResource> resources = new LinkedHashMap<>();
+        for (int i = 0; i < 622; i++) {
+            String name = "r" + i + ".txt";
+            resources.put(AgentSpecUtils.generateResourceId("config", name),
+                buildResource(name, "config", "x".repeat(8000)));
+        }
+        spec.setResource(resources);
+        service.updateDraft("public", spec);
+        ArgumentCaptor<StorageKey> key = ArgumentCaptor.forClass(StorageKey.class);
+        ArgumentCaptor<byte[]> bytes = ArgumentCaptor.forClass(byte[].class);
+        verify(binary).save(key.capture(), bytes.capture());
+        verify(storage, never()).save(any(), any());
+        ArgumentCaptor<AiResourceVersion> row = ArgumentCaptor.forClass(AiResourceVersion.class);
+        verify(aiResourceVersionPersistService).insert(row.capture());
+        String descriptor = row.getValue().getStorage();
+        Map<?, ?> json = JacksonUtils.toObj(descriptor, Map.class);
+        assertEquals("archive", json.get("format"));
+        assertEquals("manifest.json", ((List<?>) json.get("files")).get(0));
+        assertTrue(key.getValue().getKey().endsWith(":" + json.get("archiveFile")));
+        when(binary.get(any())).thenReturn(bytes.getValue());
+        AgentSpecStorageReader reader = new AgentSpecStorageReader();
+        AgentSpec loaded = reader.readComplete("public", "large", "0.0.1", descriptor);
+        assertEquals(622, loaded.getResource().size());
+        assertEquals(json.get("contentMd5"), AgentSpecContentDigestUtils.computeContentMd5(loaded));
+        AgentSpec summary = reader.readMeta("public", "large", "0.0.1", descriptor);
+        assertEquals(spec.getContent(), summary.getContent());
+        assertNull(summary.getResource().values().iterator().next().getContent());
+        verify(binary, times(2)).get(any());
+        verify(storage, never()).get(any());
     }
     
     @Test

@@ -40,6 +40,8 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.context.annotation.Conditional;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.sql.PreparedStatement;
 import java.util.Arrays;
@@ -69,6 +71,14 @@ public class AiResourcePersistServiceImpl implements AiResourcePersistService {
             EnvUtil.getProperty(CommonConstant.NACOS_PLUGIN_DATASOURCE_LOG, Boolean.class,
                 false);
         this.mapperManager = MapperManager.instance(isDataSourceLogEnable);
+    }
+    
+    @Override
+    public void inDraftTransaction(Runnable writes) {
+        TransactionTemplate transaction = new TransactionTemplate(
+            dataSourceService.getTransactionTemplate().getTransactionManager());
+        transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        transaction.executeWithoutResult(status -> writes.run());
     }
     
     @Override

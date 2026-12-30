@@ -82,7 +82,10 @@ public class EmbeddedAiResourceVersionPersistServiceImpl
             normalizeNamespaceId(version.getNamespaceId()),
             version.getStorage(), version.getPublishPipelineInfo()};
         
-        EmbeddedStorageContextHolder.addSqlContext(sql, args);
+        EmbeddedStorageContextHolder.addSqlContext(true, sql, args);
+        if (EmbeddedAiResourcePersistServiceImpl.batchingDraft()) {
+            return 0;
+        }
         Boolean success = databaseOperate.blockUpdate();
         if (success == null || !success) {
             throw new IllegalStateException("insert ai_resource_version failed");
@@ -151,8 +154,11 @@ public class EmbeddedAiResourceVersionPersistServiceImpl
                 TableConstant.AI_RESOURCE_VERSION);
         String sql = mapper.delete(Arrays.asList("namespace_id", "name", "type", "version"));
         
-        EmbeddedStorageContextHolder.addSqlContext(sql,
+        EmbeddedStorageContextHolder.addSqlContext(true, sql,
             new Object[] {normalizeNamespaceId(namespaceId), name, type, version});
+        if (EmbeddedAiResourcePersistServiceImpl.batchingDraft()) {
+            return 1;
+        }
         Boolean success = databaseOperate.blockUpdate();
         return (success != null && success) ? 1 : 0;
     }
@@ -196,8 +202,11 @@ public class EmbeddedAiResourceVersionPersistServiceImpl
             "UPDATE ai_resource_version SET status=?, gmt_modified=" + mapper.getFunction("NOW()")
                 + " WHERE namespace_id=? AND name=? AND type=? AND version=?";
         
-        EmbeddedStorageContextHolder.addSqlContext(sql,
+        EmbeddedStorageContextHolder.addSqlContext(true, sql,
             new Object[] {status, normalizeNamespaceId(namespaceId), name, type, version});
+        if (EmbeddedAiResourcePersistServiceImpl.batchingDraft()) {
+            return 1;
+        }
         Boolean success = databaseOperate.blockUpdate();
         return (success != null && success) ? 1 : 0;
     }
@@ -215,8 +224,11 @@ public class EmbeddedAiResourceVersionPersistServiceImpl
             "UPDATE ai_resource_version SET storage=?, gmt_modified=" + mapper.getFunction("NOW()")
                 + " WHERE namespace_id=? AND name=? AND type=? AND version=?";
         
-        EmbeddedStorageContextHolder.addSqlContext(sql,
+        EmbeddedStorageContextHolder.addSqlContext(true, sql,
             new Object[] {storage, normalizeNamespaceId(namespaceId), name, type, version});
+        if (EmbeddedAiResourcePersistServiceImpl.batchingDraft()) {
+            return 1;
+        }
         Boolean success = databaseOperate.blockUpdate();
         return (success != null && success) ? 1 : 0;
     }
@@ -235,8 +247,11 @@ public class EmbeddedAiResourceVersionPersistServiceImpl
             + mapper.getFunction("NOW()")
             + " WHERE namespace_id=? AND name=? AND type=? AND version=?";
         
-        EmbeddedStorageContextHolder.addSqlContext(sql,
+        EmbeddedStorageContextHolder.addSqlContext(true, sql,
             new Object[] {storage, desc, normalizeNamespaceId(namespaceId), name, type, version});
+        if (EmbeddedAiResourcePersistServiceImpl.batchingDraft()) {
+            return 1;
+        }
         Boolean success = databaseOperate.blockUpdate();
         return (success != null && success) ? 1 : 0;
     }
@@ -286,9 +301,12 @@ public class EmbeddedAiResourceVersionPersistServiceImpl
             + mapper.getFunction("NOW()")
             + " WHERE namespace_id=? AND name=? AND type=? AND version=?";
         
-        EmbeddedStorageContextHolder.addSqlContext(sql,
+        EmbeddedStorageContextHolder.addSqlContext(true, sql,
             new Object[] {publishPipelineInfo, normalizeNamespaceId(namespaceId), name, type,
                 version});
+        if (EmbeddedAiResourcePersistServiceImpl.batchingDraft()) {
+            return 1;
+        }
         Boolean success = databaseOperate.blockUpdate();
         return (success != null && success) ? 1 : 0;
     }

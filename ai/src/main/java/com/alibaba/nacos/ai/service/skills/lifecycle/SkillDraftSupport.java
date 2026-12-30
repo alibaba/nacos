@@ -134,6 +134,13 @@ public interface SkillDraftSupport {
         String provider) throws NacosException;
     
     /**
+     * Whether the selected provider opts into bundles for new numbered versions.
+     */
+    default boolean useArchive(String provider) {
+        return false;
+    }
+    
+    /**
      * Write one immutable archive to a binary provider and return its complete storage descriptor.
      */
     default String writeSkillArchiveToStorage(String namespaceId, Skill skill, String version,

@@ -96,6 +96,10 @@ Nacos 资源身份。
 每次写入仅选择一次，所有对象和持久化描述符使用同一 provider。选定后路由或写入失败必须
 向上传播。历史读删按版本描述符路由，跳过选择器。此扩展不改变插件发现或一致性契约。
 
+选择策略可通过 `useArchive(provider)` 为新增 Skill 编号版本和 AgentSpec 版本启用二进制
+归档，默认关闭。Config 继续逐文件存储。归档覆盖写入独立新对象，明确回滚时才删除本次
+新对象。提交结果不明时保留新旧对象并记录告警。
+
 默认 provider 为 `nacos_config`，它通过 Nacos 配置存储保存 AI 资源内容。
 `nacos_config` 声明 `EVENTUAL_WITH_NOTIFICATION`，并将 AI 自有坐标的本地
 Config cache 变化事件适配为 Storage 本地可见回调；普通用户 Config 坐标不得产生该回调。

@@ -23,6 +23,8 @@ import com.alibaba.nacos.ai.pipeline.repository.PipelineExecutionRepository;
 import com.alibaba.nacos.ai.service.repository.AiResourcePersistService;
 import com.alibaba.nacos.ai.service.repository.AiResourceVersionPersistService;
 import com.alibaba.nacos.ai.service.resource.AiResourceManager;
+import com.alibaba.nacos.ai.service.resource.NumberedDraftTestSupport;
+import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpec;
 import com.alibaba.nacos.plugin.ai.pipeline.model.PublishPipelineContext;
 import com.alibaba.nacos.plugin.ai.pipeline.model.PublishPipelineResourceType;
 import com.alibaba.nacos.sys.env.EnvUtil;
@@ -95,17 +97,20 @@ class AgentSpecSubmitResourceTypeTest {
                 any(String.class)))
                 .thenAnswer(invocation -> invocation.getArgument(2));
             
-            // Mock updateMetaCas to return true
-            when(aiResourcePersistService.updateMetaCas(
-                eq(input.namespaceId), eq(input.name), eq(RESOURCE_TYPE_AGENTSPEC), any(Long.class),
-                any()))
-                .thenReturn(true);
+            NumberedDraftTestSupport.transactions(aiResourcePersistService,
+                aiResourceVersionPersistService);
+            NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+                aiResourceVersionPersistService,
+                meta, versionRow);
             
             AgentSpecOperationServiceImpl service = new AgentSpecOperationServiceImpl(
                 aiResourcePersistService, aiResourceVersionPersistService,
                 publishPipelineExecutor,
                 new AiResourceManager(aiResourcePersistService, aiResourceVersionPersistService,
                     pipelineExecutionRepository));
+            AgentSpecStorageReader reader = mock(AgentSpecStorageReader.class);
+            when(reader.readComplete(any(), any(), any(), any())).thenReturn(new AgentSpec());
+            service.setAgentSpecStorageReader(reader);
             service.submit(input.namespaceId, input.name, input.version);
             
             ArgumentCaptor<PublishPipelineContext> captor =

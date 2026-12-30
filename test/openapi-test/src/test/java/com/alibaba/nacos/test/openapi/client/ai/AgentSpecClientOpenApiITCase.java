@@ -16,6 +16,11 @@
 
 package com.alibaba.nacos.test.openapi.client.ai;
 
+import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpec;
+import com.alibaba.nacos.ai.utils.AgentSpecContentDigestUtils;
+import com.alibaba.nacos.common.utils.JacksonUtils;
+import java.util.Map;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.common.http.param.Query;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -65,6 +70,22 @@ public class AgentSpecClientOpenApiITCase extends AgentSpecOpenApiBaseITCase {
         assertAgentSpec(labelWins.get("data"), name, "1.0.0", "AgentSpec v1", "scenario-v1", "soul v1");
     }
     
+    @Test
+    public void testMatchingDigestCannotExposeForkedDraft() throws Exception {
+        String name = randomAgentSpecName("digest");
+        addCleanup(() -> deleteAgentSpec(name));
+        publishAgentSpec(name, "1.0.0", null, "AgentSpec v1", "scenario-v1", "soul v1");
+        JsonNode data = getAgentSpec(Query.newInstance().addParam("name", name)).get("data");
+        String md5 = AgentSpecContentDigestUtils.computeContentMd5(JacksonUtils.toObj(data.toString(), AgentSpec.class));
+        assertEquals(304, getRaw(AGENT_SPEC_CLIENT_PATH,
+                Query.newInstance().addParam("name", name).addParam("md5", md5)).code());
+        postFormOk(AGENT_SPEC_ADMIN_PATH + "/draft",
+                Map.of("agentSpecName", name, "targetVersion", "2.0.0", "basedOnVersion", "1.0.0"));
+        assertError(getRaw(AGENT_SPEC_CLIENT_PATH, Query.newInstance().addParam("name", name)
+                .addParam("version", "2.0.0").addParam("md5", md5)), 404,
+                ErrorCode.RESOURCE_NOT_FOUND, "AgentSpec version not online");
+    }
+
     @Test
     public void testGetAgentSpecMissingNameReturnsBadRequest() throws Exception {
         assertError(getRaw(AGENT_SPEC_CLIENT_PATH + "?namespaceId=" + DEFAULT_NAMESPACE), 400,

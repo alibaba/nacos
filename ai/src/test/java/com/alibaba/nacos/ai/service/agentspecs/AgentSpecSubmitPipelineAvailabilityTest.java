@@ -23,6 +23,8 @@ import com.alibaba.nacos.ai.pipeline.repository.PipelineExecutionRepository;
 import com.alibaba.nacos.ai.service.repository.AiResourcePersistService;
 import com.alibaba.nacos.ai.service.repository.AiResourceVersionPersistService;
 import com.alibaba.nacos.ai.service.resource.AiResourceManager;
+import com.alibaba.nacos.ai.service.resource.NumberedDraftTestSupport;
+import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpec;
 import com.alibaba.nacos.plugin.ai.pipeline.model.PublishPipelineContext;
 import com.alibaba.nacos.plugin.ai.pipeline.model.PublishPipelineResourceType;
 import com.alibaba.nacos.sys.env.EnvUtil;
@@ -88,29 +90,24 @@ class AgentSpecSubmitPipelineAvailabilityTest {
                 eq(RESOURCE_TYPE_AGENTSPEC)))
                 .thenReturn(meta);
             
-            // Build version row as draft for submit's find(), then as reviewing for publish's find()
+            // Direct publishing validates the observed draft again under CAS.
             AiResourceVersion draftVersion =
                 buildVersionRow(input.namespaceId, input.name, input.version, "draft");
-            AiResourceVersion reviewingVersion =
-                buildVersionRow(input.namespaceId, input.name, input.version,
-                    "reviewing");
-            // submit() calls find() once, then publish() calls find() again
             when(aiResourceVersionPersistService.find(
                 eq(input.namespaceId), eq(input.name), eq(RESOURCE_TYPE_AGENTSPEC),
                 eq(input.version)))
-                .thenReturn(draftVersion)
-                .thenReturn(reviewingVersion);
+                .thenReturn(draftVersion);
             
             // isPipelineAvailable returns false -> pipeline disabled / no matching nodes
             when(
                 publishPipelineExecutor.isPipelineAvailable(any(PublishPipelineResourceType.class)))
                 .thenReturn(false);
             
-            // Mock updateMetaCas to return true
-            when(aiResourcePersistService.updateMetaCas(
-                eq(input.namespaceId), eq(input.name), eq(RESOURCE_TYPE_AGENTSPEC), any(Long.class),
-                any()))
-                .thenReturn(true);
+            NumberedDraftTestSupport.transactions(aiResourcePersistService,
+                aiResourceVersionPersistService);
+            NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+                aiResourceVersionPersistService,
+                meta, draftVersion);
             
             // Construct service and call submit
             AgentSpecOperationServiceImpl service = new AgentSpecOperationServiceImpl(
@@ -118,6 +115,9 @@ class AgentSpecSubmitPipelineAvailabilityTest {
                 publishPipelineExecutor,
                 new AiResourceManager(aiResourcePersistService, aiResourceVersionPersistService,
                     pipelineExecutionRepository));
+            AgentSpecStorageReader reader = mock(AgentSpecStorageReader.class);
+            when(reader.readComplete(any(), any(), any(), any())).thenReturn(new AgentSpec());
+            service.setAgentSpecStorageReader(reader);
             String result = service.submit(input.namespaceId, input.name, input.version);
             
             assertEquals(input.version, result, "submit should return the version");
@@ -184,11 +184,11 @@ class AgentSpecSubmitPipelineAvailabilityTest {
                 any(String.class)))
                 .thenAnswer(invocation -> invocation.getArgument(2));
             
-            // Mock updateMetaCas to return true
-            when(aiResourcePersistService.updateMetaCas(
-                eq(input.namespaceId), eq(input.name), eq(RESOURCE_TYPE_AGENTSPEC), any(Long.class),
-                any()))
-                .thenReturn(true);
+            NumberedDraftTestSupport.transactions(aiResourcePersistService,
+                aiResourceVersionPersistService);
+            NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+                aiResourceVersionPersistService,
+                meta, draftVersion);
             
             // Construct service and call submit
             AgentSpecOperationServiceImpl service = new AgentSpecOperationServiceImpl(
@@ -196,6 +196,9 @@ class AgentSpecSubmitPipelineAvailabilityTest {
                 publishPipelineExecutor,
                 new AiResourceManager(aiResourcePersistService, aiResourceVersionPersistService,
                     pipelineExecutionRepository));
+            AgentSpecStorageReader reader = mock(AgentSpecStorageReader.class);
+            when(reader.readComplete(any(), any(), any(), any())).thenReturn(new AgentSpec());
+            service.setAgentSpecStorageReader(reader);
             String result = service.submit(input.namespaceId, input.name, input.version);
             
             assertEquals(input.version, result, "submit should return the version");
@@ -210,7 +213,7 @@ class AgentSpecSubmitPipelineAvailabilityTest {
             
             // Verify: updateMetaCas was called (editingVersion cleared, reviewingVersion set)
             ArgumentCaptor<AiResource> metaCaptor = ArgumentCaptor.forClass(AiResource.class);
-            verify(aiResourcePersistService).updateMetaCas(
+            verify(aiResourcePersistService).updateMetaCas(eq(10L),
                 eq(input.namespaceId), eq(input.name), eq(RESOURCE_TYPE_AGENTSPEC),
                 any(Long.class), metaCaptor.capture());
             String updatedVersionInfo = metaCaptor.getValue().getVersionInfo();

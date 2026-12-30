@@ -39,9 +39,12 @@ import com.alibaba.nacos.plugin.datasource.model.MapperContext;
 import com.alibaba.nacos.plugin.datasource.model.MapperResult;
 import com.alibaba.nacos.sys.env.EnvUtil;
 import org.springframework.context.annotation.Conditional;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 
 import java.util.Arrays;
+import java.util.Objects;
+import java.util.stream.IntStream;
 
 /**
  * Embedded (Derby) persist service for {@link AiResource}.
@@ -66,6 +69,59 @@ public class EmbeddedAiResourcePersistServiceImpl implements AiResourcePersistSe
         NotifyCenter.registerToSharePublisher(DerbyImportEvent.class);
     }
     
+    // A local JDBC transaction cannot group independent Raft writes. Submit one
+    // ordered command and require every statement (including the CAS) to match.
+    private static final String DRAFT_BATCH = "ai.numberedDraft";
+    
+    // Config operations also use the embedded SQL context. Keep their I/O
+    // outside the batch, serializing local writers through the final CAS.
+    private final Object[] draftLocks =
+        IntStream.range(0, 256).mapToObj(i -> new Object()).toArray();
+    
+    @Override
+    public void commitDraft(AiResource expected, AiResource next, Runnable prepare,
+        Runnable writes) {
+        AiResource key = expected == null ? next : expected;
+        int hash =
+            Objects.hash(normalizeNamespaceId(key.getNamespaceId()), key.getType(), key.getName());
+        synchronized (draftLocks[Math.floorMod(hash, draftLocks.length)]) {
+            if (prepare != null) {
+                AiResource current = find(key.getNamespaceId(), key.getName(), key.getType());
+                if (expected == null ? current != null : current == null
+                    || !Objects.equals(expected.getId(), current.getId())
+                    || !Objects.equals(expected.getMetaVersion(), current.getMetaVersion())) {
+                    throw new OptimisticLockingFailureException("Draft metadata changed");
+                }
+                prepare.run();
+            }
+            AiResourcePersistService.super.commitDraft(expected, next, null, writes);
+        }
+    }
+    
+    static boolean batchingDraft() {
+        return EmbeddedStorageContextHolder.containsExtendInfo(DRAFT_BATCH);
+    }
+    
+    @Override
+    public void inDraftTransaction(Runnable writes) {
+        if (batchingDraft() || !EmbeddedStorageContextHolder.getCurrentSqlContext().isEmpty()) {
+            throw new IllegalStateException("Cannot nest an embedded draft write");
+        }
+        try {
+            EmbeddedStorageContextHolder.putExtendInfo(DRAFT_BATCH, "true");
+            writes.run();
+            Boolean committed = databaseOperate.blockUpdate();
+            if (committed == null) {
+                throw new IllegalStateException("Missing embedded draft transaction result");
+            }
+            if (!committed) {
+                throw new OptimisticLockingFailureException("Embedded draft transaction rejected");
+            }
+        } finally {
+            EmbeddedStorageContextHolder.cleanAllContext();
+        }
+    }
+    
     @Override
     public long insert(AiResource resource) {
         AiResourceMapper mapper = mapperManager.findMapper(dataSourceService.getDataSourceType(),
@@ -86,7 +142,10 @@ public class EmbeddedAiResourcePersistServiceImpl implements AiResourcePersistSe
                 : resource.getScope(),
             resource.getOwner() == null ? "" : resource.getOwner()};
         
-        EmbeddedStorageContextHolder.addSqlContext(sql, args);
+        EmbeddedStorageContextHolder.addSqlContext(true, sql, args);
+        if (batchingDraft()) {
+            return 0;
+        }
         Boolean success = databaseOperate.blockUpdate();
         if (success == null || !success) {
             throw new IllegalStateException("insert ai_resource failed");
@@ -175,7 +234,10 @@ public class EmbeddedAiResourcePersistServiceImpl implements AiResourcePersistSe
             newValue.getVersionInfo(), id, normalizeNamespaceId(namespaceId), name, type,
             expectedMetaVersion};
         
-        EmbeddedStorageContextHolder.addSqlContext(sql, args);
+        EmbeddedStorageContextHolder.addSqlContext(true, sql, args);
+        if (batchingDraft()) {
+            return true;
+        }
         Boolean success = databaseOperate.blockUpdate();
         if (success == null || !success) {
             return false;

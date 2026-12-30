@@ -2146,6 +2146,11 @@ public class SkillOperationServiceImpl implements SkillOperationService {
                 governanceExtension.validateStorageFile(key, bytes);
             }
             if (bytes == null) {
+                if (!allowCache) {
+                    throw new NacosApiException(NacosException.NOT_FOUND,
+                        ErrorCode.RESOURCE_NOT_FOUND,
+                        "Missing Skill file: " + skillName + "@" + version + "/" + filePath);
+                }
                 continue;
             }
             String fileContent = new String(bytes, StandardCharsets.UTF_8);
@@ -2321,6 +2326,11 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             String defaultProvider = StringUtils.isNotBlank(current) ? current.trim()
                 : resolveStorageProvider();
             return providerRouter.resolve(context, defaultProvider);
+        }
+        
+        @Override
+        public boolean useArchive(String provider) {
+            return providerRouter.useArchive(provider);
         }
         
         @Override

@@ -127,10 +127,21 @@ class SkillFrontMatterTest {
         }).when(storage).save(any(), any());
         when(storage.get(any()))
             .thenAnswer(call -> files.get(call.<StorageKey>getArgument(0).getKey()));
+        doAnswer(call -> {
+            call.<Runnable>getArgument(0).run();
+            return null;
+        }).when(metas).inDraftTransaction(any());
+        org.mockito.Mockito.lenient().doCallRealMethod().when(metas).commitDraft(any(), any(),
+            any(), any());
+        when(
+            metas.updateMetaCas(anyLong(), anyString(), anyString(), eq("skill"), anyLong(), any()))
+            .thenAnswer(call -> metas.updateMetaCas(call.getArgument(1), call.getArgument(2),
+                call.getArgument(3), call.getArgument(4), call.getArgument(5)));
         when(metas.find(anyString(), anyString(), eq("skill")))
             .thenAnswer(call -> copy(resources.get(call.<String>getArgument(1)), AiResource.class));
         when(metas.insert(any())).thenAnswer(call -> {
             AiResource meta = call.getArgument(0);
+            meta.setId(1L);
             resources.put(meta.getName(), copy(meta, AiResource.class));
             return 1L;
         });
@@ -165,6 +176,7 @@ class SkillFrontMatterTest {
                 .collect(Collectors.toList())));
         when(rows.insert(any())).thenAnswer(call -> {
             AiResourceVersion version = call.getArgument(0);
+            version.setId(2L);
             versions.put(key(version.getName(), version.getVersion()),
                 copy(version, AiResourceVersion.class));
             return 1L;

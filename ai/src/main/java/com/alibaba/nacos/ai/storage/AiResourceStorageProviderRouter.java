@@ -49,4 +49,12 @@ public class AiResourceStorageProviderRouter {
         }
         return defaultProvider;
     }
+    
+    /**
+     * Existing descriptors determine their own format. Config only supports text.
+     */
+    public boolean useArchive(String provider) {
+        return !NacosConfigAiResourceStorage.TYPE.equals(provider)
+            && deciders.stream().anyMatch(policy -> policy.useArchive(provider));
+    }
 }

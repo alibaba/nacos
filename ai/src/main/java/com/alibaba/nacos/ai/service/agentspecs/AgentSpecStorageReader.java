@@ -17,6 +17,8 @@
 package com.alibaba.nacos.ai.service.agentspecs;
 
 import com.alibaba.nacos.ai.storage.NacosConfigAiResourceStorage;
+import com.alibaba.nacos.ai.utils.AiResourceArchiveCodec;
+import com.alibaba.nacos.ai.utils.AiResourceVersionStorageJsonUtil;
 import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpec;
 import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpecResource;
 import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpecUtils;
@@ -27,6 +29,7 @@ import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.common.utils.StringUtils;
 import com.alibaba.nacos.plugin.ai.storage.AiResourceStorageRouter;
 import com.alibaba.nacos.plugin.ai.storage.model.StorageKey;
+import com.fasterxml.jackson.core.type.TypeReference;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -66,78 +69,104 @@ public class AgentSpecStorageReader {
      */
     public AgentSpec read(String namespaceId, String agentSpecName, String version,
         String storageJson) throws NacosException {
-        AgentSpecMainConfig mainConfig = readMainConfig(namespaceId, agentSpecName, version,
-            storageJson);
-        AgentSpec result = toAgentSpec(namespaceId, mainConfig);
-        Map<String, AgentSpecResource> resources = new HashMap<>(
-            mainConfig.getResources() == null ? 16 : mainConfig.getResources().size());
-        if (mainConfig.getResources() != null) {
-            String provider = parseProvider(storageJson);
-            for (AgentSpecResourceRef resourceRef : mainConfig.getResources()) {
-                if (resourceRef == null) {
-                    continue;
-                }
-                AgentSpecResource resource = readResource(provider, namespaceId, agentSpecName,
-                    version, resourceRef);
-                if (resource != null) {
-                    resources.put(AgentSpecUtils.generateResourceId(resourceRef.getType(),
-                        resourceRef.getName()), resource);
-                }
-            }
-        }
-        result.setResource(resources);
-        return result;
+        return load(namespaceId, agentSpecName, version, storageJson, false, false);
     }
     
     /**
-     * Load AgentSpec manifest metadata without reading referenced resource files.
+     * Fail before a review or fork if any referenced file is absent.
+     */
+    public AgentSpec readComplete(String namespaceId, String agentSpecName, String version,
+        String storageJson) throws NacosException {
+        return load(namespaceId, agentSpecName, version, storageJson, false, true);
+    }
+    
+    /**
+     * Read only the manifest, including the first entry of a bundle.
      */
     public AgentSpec readMeta(String namespaceId, String agentSpecName, String version,
         String storageJson) throws NacosException {
-        AgentSpecMainConfig mainConfig = readMainConfig(namespaceId, agentSpecName, version,
-            storageJson);
-        AgentSpec result = toAgentSpec(namespaceId, mainConfig);
-        Map<String, AgentSpecResource> resources = new HashMap<>(
-            mainConfig.getResources() == null ? 16 : mainConfig.getResources().size());
-        if (mainConfig.getResources() != null) {
-            for (AgentSpecResourceRef resourceRef : mainConfig.getResources()) {
-                if (resourceRef == null) {
+        return load(namespaceId, agentSpecName, version, storageJson, true, false);
+    }
+    
+    private AgentSpec load(String namespaceId, String agentSpecName, String version,
+        String storageJson, boolean metaOnly, boolean requireComplete) throws NacosException {
+        Map<String, Object> descriptor = descriptor(storageJson);
+        String provider =
+            provider(descriptor);
+        boolean archived = AiResourceVersionStorageJsonUtil.isArchive(descriptor);
+        String main = AgentSpecUtils.AGENTSPEC_MAIN_DATA_ID;
+        String file =
+            archived ? AiResourceVersionStorageJsonUtil.requireArchiveFile(descriptor) : main;
+        StorageKey key = buildKey(provider, namespaceId, agentSpecName, version, file);
+        byte[] bytes = storageRouter.route(key).get(key);
+        if (bytes == null) {
+            throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
+                "AgentSpec not found: " + agentSpecName + "@" + version);
+        }
+        Map<String, byte[]> entries = null;
+        if (archived) {
+            if (metaOnly) {
+                bytes = AiResourceArchiveCodec.AGENT_SPEC.readMain(bytes);
+            } else {
+                entries = AiResourceArchiveCodec.AGENT_SPEC.decode(bytes,
+                    AiResourceVersionStorageJsonUtil.requireFiles(storageJson));
+                bytes = entries.get(main);
+            }
+        }
+        AgentSpecMainConfig config = JacksonUtils.toObj(new String(bytes, StandardCharsets.UTF_8),
+            AgentSpecMainConfig.class);
+        AgentSpec result = toAgentSpec(namespaceId, config);
+        Map<String, AgentSpecResource> resources = new HashMap<>();
+        if (config.getResources() != null) {
+            for (AgentSpecResourceRef ref : config.getResources()) {
+                if (ref == null) {
+                    if (archived || requireComplete) {
+                        throw new NacosException(NacosException.SERVER_ERROR,
+                            "Invalid AgentSpec resource reference");
+                    }
                     continue;
                 }
-                AgentSpecResource resource = new AgentSpecResource();
-                resource.setName(resourceRef.getName());
-                resource.setType(resourceRef.getType());
-                resources.put(AgentSpecUtils.generateResourceId(resourceRef.getType(),
-                    resourceRef.getName()), resource);
+                String id = AgentSpecUtils.generateResourceId(ref.getType(), ref.getName());
+                AgentSpecResource resource;
+                if (metaOnly) {
+                    resource = new AgentSpecResource();
+                    resource.setName(ref.getName());
+                    resource.setType(ref.getType());
+                } else {
+                    String path = NacosConfigAiResourceStorage.getAgentSpecResourceFilePath(
+                        ref.getType(), ref.getName());
+                    StorageKey resourceKey =
+                        buildKey(provider, namespaceId, agentSpecName, version, path);
+                    byte[] content =
+                        entries == null ? storageRouter.route(resourceKey).get(resourceKey)
+                            : entries.get(path);
+                    if (content == null) {
+                        if (archived || requireComplete) {
+                            throw new NacosApiException(NacosException.NOT_FOUND,
+                                ErrorCode.RESOURCE_NOT_FOUND,
+                                "Missing AgentSpec resource: " + agentSpecName + "@" + version + "/"
+                                    + path);
+                        }
+                        continue;
+                    }
+                    resource = JacksonUtils.toObj(new String(content, StandardCharsets.UTF_8),
+                        AgentSpecResource.class);
+                    if (archived && (resource == null || !id.equals(
+                        AgentSpecUtils.generateResourceId(resource.getType(),
+                            resource.getName())))) {
+                        throw new NacosException(NacosException.SERVER_ERROR,
+                            "AgentSpec archive resource mismatch");
+                    }
+                }
+                resources.put(id, resource);
             }
+        }
+        if (entries != null && entries.size() != resources.size() + 1) {
+            throw new NacosException(NacosException.SERVER_ERROR,
+                "AgentSpec archive manifest mismatch");
         }
         result.setResource(resources);
         return result;
-    }
-    
-    private AgentSpecMainConfig readMainConfig(String namespaceId, String agentSpecName,
-        String version, String storageJson) throws NacosException {
-        String provider = parseProvider(storageJson);
-        StorageKey mainKey = buildKey(provider, namespaceId, agentSpecName, version,
-            NacosConfigAiResourceStorage.getMainFilePath(AgentSpecUtils.AGENTSPEC_MAIN_DATA_ID));
-        byte[] mainBytes = storageRouter.route(mainKey).get(mainKey);
-        if (mainBytes == null) {
-            throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
-                "AgentSpec not found: " + agentSpecName);
-        }
-        return JacksonUtils.toObj(new String(mainBytes, StandardCharsets.UTF_8),
-            AgentSpecMainConfig.class);
-    }
-    
-    private AgentSpecResource readResource(String provider, String namespaceId,
-        String agentSpecName, String version, AgentSpecResourceRef resourceRef)
-        throws NacosException {
-        String path = NacosConfigAiResourceStorage.getAgentSpecResourceFilePath(
-            resourceRef.getType(), resourceRef.getName());
-        StorageKey resourceKey = buildKey(provider, namespaceId, agentSpecName, version, path);
-        byte[] bytes = storageRouter.route(resourceKey).get(resourceKey);
-        return bytes == null ? null : JacksonUtils.toObj(
-            new String(bytes, StandardCharsets.UTF_8), AgentSpecResource.class);
     }
     
     private StorageKey buildKey(String provider, String namespaceId, String agentSpecName,
@@ -155,19 +184,27 @@ public class AgentSpecStorageReader {
         return result;
     }
     
-    private String parseProvider(String storageJson) {
+    static String provider(Map<String, Object> descriptor) {
+        return descriptor.get("provider") instanceof String value && StringUtils.isNotBlank(value)
+            ? value.trim() : DEFAULT_PROVIDER;
+    }
+    
+    static Map<String, Object> descriptor(String storageJson) {
         if (StringUtils.isNotBlank(storageJson)) {
             try {
-                Map<?, ?> storage = JacksonUtils.toObj(storageJson, Map.class);
-                Object provider = storage == null ? null : storage.get("provider");
-                if (provider instanceof String && StringUtils.isNotBlank((String) provider)) {
-                    return ((String) provider).trim();
+                Map<String, Object> storage = JacksonUtils.toObj(storageJson,
+                    new TypeReference<Map<String, Object>>() {
+                    });
+                if (storage != null) {
+                    return storage;
                 }
-            } catch (Exception ignored) {
-                // Legacy descriptors use the Nacos Config provider.
+            } catch (Exception e) {
+                // Historical non-JSON descriptors use per-file Config storage.
+                org.slf4j.LoggerFactory.getLogger(AgentSpecStorageReader.class)
+                    .debug("Reading a legacy AgentSpec descriptor from Config", e);
             }
         }
-        return DEFAULT_PROVIDER;
+        return Map.of();
     }
     
     private static class AgentSpecMainConfig {

@@ -20,6 +20,8 @@ import com.alibaba.nacos.ai.model.AiResource;
 import com.alibaba.nacos.ai.model.AiResourceVersion;
 import com.alibaba.nacos.ai.pipeline.PublishPipelineExecutor;
 import com.alibaba.nacos.ai.pipeline.model.PipelineCallback;
+import com.alibaba.nacos.ai.service.resource.NumberedDraftTestSupport;
+import com.alibaba.nacos.api.ai.model.agentspecs.AgentSpec;
 import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecutionResult;
 import com.alibaba.nacos.api.ai.model.pipeline.PipelineExecutionStatus;
 import com.alibaba.nacos.api.ai.model.pipeline.PipelineNodeResult;
@@ -119,11 +121,11 @@ class AgentSpecPipelineCompletionTest {
                 eq(input.version)))
                 .thenReturn(versionRow);
             
-            // Mock updateMetaCas to return true
-            when(aiResourcePersistService.updateMetaCas(
-                eq(input.namespaceId), eq(input.name), eq(RESOURCE_TYPE_AGENTSPEC), any(Long.class),
-                any()))
-                .thenReturn(true);
+            NumberedDraftTestSupport.transactions(aiResourcePersistService,
+                aiResourceVersionPersistService);
+            NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+                aiResourceVersionPersistService,
+                meta, versionRow);
             
             // isPipelineAvailable returns true
             when(
@@ -144,11 +146,15 @@ class AgentSpecPipelineCompletionTest {
                 publishPipelineExecutor,
                 new AiResourceManager(aiResourcePersistService, aiResourceVersionPersistService,
                     pipelineExecutionRepository));
+            AgentSpecStorageReader reader = mock(AgentSpecStorageReader.class);
+            when(reader.readComplete(any(), any(), any(), any())).thenReturn(new AgentSpec());
+            service.setAgentSpecStorageReader(reader);
             service.submit(input.namespaceId, input.name, input.version);
             
             // Build APPROVED result and invoke the captured callback
             PipelineExecutionResult result = new PipelineExecutionResult();
-            result.setExecutionId(input.executionId);
+            result.setExecutionId(AiResourceManager
+                .parsePublishPipelineInfo(versionRow.getPublishPipelineInfo()).getExecutionId());
             result.setStatus(PipelineExecutionStatus.APPROVED);
             result.setPipeline(input.nodeResults);
             
@@ -203,11 +209,11 @@ class AgentSpecPipelineCompletionTest {
                 eq(input.version)))
                 .thenReturn(versionRow);
             
-            // Mock updateMetaCas to return true
-            when(aiResourcePersistService.updateMetaCas(
-                eq(input.namespaceId), eq(input.name), eq(RESOURCE_TYPE_AGENTSPEC), any(Long.class),
-                any()))
-                .thenReturn(true);
+            NumberedDraftTestSupport.transactions(aiResourcePersistService,
+                aiResourceVersionPersistService);
+            NumberedDraftTestSupport.workingCopy(aiResourcePersistService,
+                aiResourceVersionPersistService,
+                meta, versionRow);
             
             // isPipelineAvailable returns true
             when(
@@ -222,27 +228,21 @@ class AgentSpecPipelineCompletionTest {
                 any(String.class)))
                 .thenAnswer(invocation -> invocation.getArgument(2));
             
-            // After submit(), the meta's reviewingVersion will be set to the version.
-            // For the callback's find() call, return meta with reviewingVersion set.
-            AiResource reviewingMeta =
-                buildMetaWithReviewingVersion(input.namespaceId, input.name, input.version);
-            // First call returns editingVersion meta (for submit), subsequent calls return reviewingVersion meta
-            when(aiResourcePersistService.find(eq(input.namespaceId), eq(input.name),
-                eq(RESOURCE_TYPE_AGENTSPEC)))
-                .thenReturn(meta)
-                .thenReturn(reviewingMeta);
-            
             // Construct service and call submit to trigger pipeline
             AgentSpecOperationServiceImpl service = new AgentSpecOperationServiceImpl(
                 aiResourcePersistService, aiResourceVersionPersistService,
                 publishPipelineExecutor,
                 new AiResourceManager(aiResourcePersistService, aiResourceVersionPersistService,
                     pipelineExecutionRepository));
+            AgentSpecStorageReader reader = mock(AgentSpecStorageReader.class);
+            when(reader.readComplete(any(), any(), any(), any())).thenReturn(new AgentSpec());
+            service.setAgentSpecStorageReader(reader);
             service.submit(input.namespaceId, input.name, input.version);
             
             // Build REJECTED result and invoke the captured callback
             PipelineExecutionResult result = new PipelineExecutionResult();
-            result.setExecutionId(input.executionId);
+            result.setExecutionId(AiResourceManager
+                .parsePublishPipelineInfo(versionRow.getPublishPipelineInfo()).getExecutionId());
             result.setStatus(PipelineExecutionStatus.REJECTED);
             result.setPipeline(input.nodeResults);
             
@@ -274,9 +274,10 @@ class AgentSpecPipelineCompletionTest {
                 "publishPipelineInfo should contain REJECTED status after rejected callback, but was: "
                     + lastPipelineInfo);
             
-            // Verify: meta was only updated during submit; rejected callbacks do not roll back pointers.
-            verify(aiResourcePersistService, org.mockito.Mockito.times(1))
-                .updateMetaCas(eq(input.namespaceId), eq(input.name), eq(RESOURCE_TYPE_AGENTSPEC),
+            // The callback consumes another revision but keeps the reviewing pointer.
+            verify(aiResourcePersistService, org.mockito.Mockito.times(2))
+                .updateMetaCas(eq(10L), eq(input.namespaceId), eq(input.name),
+                    eq(RESOURCE_TYPE_AGENTSPEC),
                     any(Long.class), any());
         }
     }
@@ -291,19 +292,6 @@ class AgentSpecPipelineCompletionTest {
         meta.setStatus("enable");
         meta.setMetaVersion(1L);
         meta.setVersionInfo("{\"editingVersion\":\"" + version
-            + "\",\"onlineCnt\":0,\"labels\":{}}");
-        return meta;
-    }
-    
-    private static AiResource buildMetaWithReviewingVersion(String namespaceId, String name,
-        String version) {
-        AiResource meta = new AiResource();
-        meta.setNamespaceId(namespaceId);
-        meta.setName(name);
-        meta.setType(RESOURCE_TYPE_AGENTSPEC);
-        meta.setStatus("enable");
-        meta.setMetaVersion(2L);
-        meta.setVersionInfo("{\"reviewingVersion\":\"" + version
             + "\",\"onlineCnt\":0,\"labels\":{}}");
         return meta;
     }

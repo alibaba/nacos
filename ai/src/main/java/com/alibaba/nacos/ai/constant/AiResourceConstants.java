@@ -61,6 +61,11 @@ public final class AiResourceConstants {
     public static final String VERSION_STATUS_DRAFT = "draft";
     
     /**
+     * Draft storage cleanup is pending. Keep the working pointer until cleanup succeeds.
+     */
+    public static final String VERSION_STATUS_DELETING = "deleting";
+    
+    /**
      * Version status: version is under review (pipeline running).
      */
     public static final String VERSION_STATUS_REVIEWING = "reviewing";

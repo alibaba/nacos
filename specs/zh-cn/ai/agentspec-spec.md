@@ -52,6 +52,17 @@ provider，有效 provider 配置只选择新版本。缺少 provider 的历史�
 `manifest.json` 和存储描述。清理失败时更新必须失败，并保留旧 manifest 和存储描述以便
 重试清理。
 
+单包上传条目上限 `nacos.ai.agentspec.zip.max-entries` 默认为 500。
+调整上传上限不影响已存归档的读取。
+
+新增编号版本通过 `AiResourceStorageProviderRouter` 路由，不传 Skill 生命周期模式。
+启用归档的 provider 为每个修订保存一个不可变对象。首项是内部 `manifest.json` 包装，
+其余条目保留资源 JSON 和相同的 `uniformId`。描述符记录 `format=archive`、
+`archiveFile`、逻辑文件列表 `files` 和内容摘要。元数据和搜索读取首项，完整读取
+核验文件列表和主描述引用。删除仅操作归档对象。内置初始化沿用逐文件方式，跳过归档修复。
+
+覆盖导入允许在其他版本审核期间创建编辑草稿。原审核结束前保留其审核指针。
+
 不同于 Skill，AgentSpec 不维护独立 manifest index。版本元数据和存储指针是事实来源。
 
 AgentSpec 参与通用 AI Resource Search，并提供固定 `resourceType=agentspec` 的资源专用 Search
@@ -89,7 +100,7 @@ AgentSpec 发生变化时通知客户端。
 
 - **轮询间隔**：通过 `nacosAiAgentSpecCacheUpdateInterval` 配置，默认 10 000 ms。
 - **请求**：`GET /v3/client/ai/agentspecs?namespaceId=&name=&md5=<cached-md5>`。
-- **304 Not Modified**：服务端将请求中的 MD5 与存储的 `contentMd5`（发布时预算）比对。
+- **304 Not Modified**：服务端先确认版本在线，再将请求中的 MD5 与写入时计算的 `contentMd5` 比对。
   若一致则返回 HTTP 304 + `ETag` header，客户端保持本地缓存不变。
 - **200 OK**：响应携带 `Result<AgentSpec>` JSON 及响应头
   `X-Nacos-AgentSpec-Md5`、`X-Nacos-AgentSpec-Resolved-Version`。客户端更新本地缓存

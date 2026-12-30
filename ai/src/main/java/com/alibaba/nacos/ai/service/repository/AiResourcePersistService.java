@@ -18,6 +18,7 @@ package com.alibaba.nacos.ai.service.repository;
 
 import com.alibaba.nacos.ai.model.AiResource;
 import com.alibaba.nacos.api.model.Page;
+import org.springframework.dao.OptimisticLockingFailureException;
 
 /**
  * Persist service for ai_resource.
@@ -26,6 +27,36 @@ import com.alibaba.nacos.api.model.Page;
  * @since 3.2.0
  */
 public interface AiResourcePersistService {
+    
+    /**
+     * Commit the metadata CAS and the associated numbered version writes together.
+     * The callback must not depend on generated ids.
+     */
+    default void inDraftTransaction(Runnable writes) {
+        throw new UnsupportedOperationException(
+            "Numbered drafts require transactional persistence");
+    }
+    
+    /**
+     * Reserve the metadata row before touching shared files. Immutable bundles
+     * are staged independently. A rejected insert or CAS must not run prepare.
+     */
+    default void commitDraft(AiResource expected, AiResource next, Runnable prepare,
+        Runnable writes) {
+        inDraftTransaction(() -> {
+            if (expected == null) {
+                insert(next);
+            } else if (!updateMetaCas(expected.getId(), expected.getNamespaceId(),
+                expected.getName(),
+                expected.getType(), expected.getMetaVersion(), next)) {
+                throw new OptimisticLockingFailureException("Draft metadata changed");
+            }
+            if (prepare != null) {
+                prepare.run();
+            }
+            writes.run();
+        });
+    }
     
     String PATTERN_STR = "*";
     

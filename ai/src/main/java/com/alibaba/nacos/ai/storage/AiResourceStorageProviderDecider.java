@@ -28,6 +28,14 @@ public interface AiResourceStorageProviderDecider {
     String decide(AiResourceStorageContext context);
     
     /**
+     * Explicitly opt a binary provider into immutable bundles for new numbered versions.
+     * Existing providers keep their per-file layout by default.
+     */
+    default boolean useArchive(String provider) {
+        return false;
+    }
+    
+    /**
      * Lower values run first.
      */
     default int order() {
