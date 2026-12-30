@@ -41,7 +41,6 @@ import org.springframework.stereotype.Service;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 
 /**
  * Owns Config access for the historical MCP serving Manifest.
@@ -53,10 +52,6 @@ import java.util.concurrent.TimeUnit;
  */
 @Service
 public class McpServingManifestStorage {
-    
-    private static final long QUERY_CONFLICT_RETRY_TIMEOUT_MILLIS = 1000L;
-    
-    private static final long QUERY_CONFLICT_RETRY_INTERVAL_MILLIS = 50L;
     
     private final ConfigQueryChainService configQueryChainService;
     
@@ -85,7 +80,10 @@ public class McpServingManifestStorage {
      */
     public McpServerVersionInfo get(String namespaceId, String mcpId) throws NacosException {
         validateCoordinate(namespaceId, mcpId);
-        ConfigQueryChainResponse response = queryManifest(namespaceId, mcpId);
+        ConfigQueryChainRequest request = ConfigQueryChainRequest.buildConfigQueryChainRequest(
+            McpConfigUtils.formatServerVersionInfoDataId(mcpId),
+            Constants.MCP_SERVER_VERSIONS_GROUP, namespaceId);
+        ConfigQueryChainResponse response = configQueryChainService.handle(request);
         if (response == null) {
             throw storageFailure("MCP serving Manifest query returned no response", null);
         }
@@ -112,34 +110,6 @@ public class McpServingManifestStorage {
                 null);
         }
         return result;
-    }
-    
-    private ConfigQueryChainResponse queryManifest(String namespaceId, String mcpId) {
-        long deadline = System.nanoTime()
-            + TimeUnit.MILLISECONDS.toNanos(QUERY_CONFLICT_RETRY_TIMEOUT_MILLIS);
-        while (true) {
-            ConfigQueryChainRequest request = ConfigQueryChainRequest.buildConfigQueryChainRequest(
-                McpConfigUtils.formatServerVersionInfoDataId(mcpId),
-                Constants.MCP_SERVER_VERSIONS_GROUP, namespaceId);
-            ConfigQueryChainResponse response = configQueryChainService.handle(request);
-            if (!isQueryConflict(response) || System.nanoTime() >= deadline) {
-                return response;
-            }
-            try {
-                Thread.sleep(QUERY_CONFLICT_RETRY_INTERVAL_MILLIS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return response;
-            }
-        }
-    }
-    
-    private boolean isQueryConflict(ConfigQueryChainResponse response) {
-        if (response == null) {
-            return false;
-        }
-        ConfigQueryChainResponse.ConfigQueryStatus status = response.getStatus();
-        return status == ConfigQueryChainResponse.ConfigQueryStatus.CONFIG_QUERY_CONFLICT;
     }
     
     /**
