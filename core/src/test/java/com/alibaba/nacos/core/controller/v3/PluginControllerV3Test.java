@@ -20,6 +20,12 @@ import com.alibaba.nacos.api.exception.api.NacosApiException;
 import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.api.model.v2.Result;
 import com.alibaba.nacos.api.plugin.PluginType;
+import com.alibaba.nacos.api.common.NodeState;
+import com.alibaba.nacos.core.cluster.Member;
+import com.alibaba.nacos.core.cluster.ServerMemberManager;
+import com.alibaba.nacos.core.cluster.remote.ClusterRpcClientProxy;
+import com.alibaba.nacos.core.cluster.remote.request.PluginAvailabilityRequest;
+import com.alibaba.nacos.core.cluster.remote.response.PluginAvailabilityResponse;
 import com.alibaba.nacos.core.plugin.PluginManager;
 import com.alibaba.nacos.core.plugin.config.PluginConfigResolution;
 import com.alibaba.nacos.core.plugin.model.PluginConfigSourceType;
@@ -58,6 +64,12 @@ class PluginControllerV3Test {
     
     @Mock
     private PluginManager unifiedPluginManager;
+    
+    @Mock
+    private ServerMemberManager memberManager;
+    
+    @Mock
+    private ClusterRpcClientProxy rpcClientProxy;
     
     @InjectMocks
     private PluginControllerV3 pluginControllerV3;
@@ -217,5 +229,57 @@ class PluginControllerV3Test {
         Result<List<PluginInfoVO>> result = pluginControllerV3.getPluginList(null);
         
         assertTrue(result.getData().get(0).getExclusive());
+    }
+
+    @Test
+    void testGetPluginAvailabilityAcrossCluster() throws Exception {
+        Member self = new Member();
+        self.setIp("127.0.0.1");
+        self.setPort(8848);
+        Member remote = new Member();
+        remote.setIp("127.0.0.2");
+        remote.setPort(8848);
+        remote.setState(NodeState.UP);
+        Member down = new Member();
+        down.setIp("127.0.0.3");
+        down.setPort(8848);
+        down.setState(NodeState.DOWN);
+        when(unifiedPluginManager.isPluginAvailable("auth:nacos")).thenReturn(true);
+        when(memberManager.allMembers()).thenReturn(List.of(self, remote, down));
+        when(memberManager.getSelf()).thenReturn(self);
+        PluginAvailabilityResponse response = new PluginAvailabilityResponse();
+        response.setPluginId("auth:nacos");
+        response.setAvailable(true);
+        when(rpcClientProxy.sendRequest(eq(remote),
+            org.mockito.ArgumentMatchers.any(PluginAvailabilityRequest.class)))
+            .thenReturn(response);
+        
+        Result<Map<String, Boolean>> result =
+            pluginControllerV3.getPluginAvailability("auth", "nacos");
+        
+        assertEquals(ErrorCode.SUCCESS.getCode(), result.getCode());
+        assertEquals(3, result.getData().size());
+        assertTrue(result.getData().get(self.getAddress()));
+        assertTrue(result.getData().get(remote.getAddress()));
+        assertEquals(Boolean.FALSE, result.getData().get(down.getAddress()));
+    }
+    
+    @Test
+    void testGetPluginAvailabilityNotFound() {
+        when(unifiedPluginManager.isPluginAvailable("auth:missing")).thenReturn(false);
+        
+        NacosApiException ex = assertThrows(NacosApiException.class,
+            () -> pluginControllerV3.getPluginAvailability("auth", "missing"));
+        
+        assertEquals(HttpStatus.NOT_FOUND.value(), ex.getErrCode());
+        assertTrue(ex.getErrMsg().contains("Plugin not found"));
+    }
+    
+    @Test
+    void testGetPluginAvailabilityBlankTypeThrows() {
+        NacosApiException ex = assertThrows(NacosApiException.class,
+            () -> pluginControllerV3.getPluginAvailability("", "nacos"));
+        
+        assertEquals(HttpStatus.BAD_REQUEST.value(), ex.getErrCode());
     }
 }

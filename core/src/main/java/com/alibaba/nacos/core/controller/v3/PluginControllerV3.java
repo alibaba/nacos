@@ -19,12 +19,18 @@ package com.alibaba.nacos.core.controller.v3;
 import com.alibaba.nacos.api.annotation.Since;
 import com.alibaba.nacos.api.annotation.NacosApi;
 import com.alibaba.nacos.api.common.ApiType;
+import com.alibaba.nacos.api.common.NodeState;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
 import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.api.model.v2.Result;
 import com.alibaba.nacos.auth.annotation.Secured;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.common.utils.StringUtils;
+import com.alibaba.nacos.core.cluster.Member;
+import com.alibaba.nacos.core.cluster.ServerMemberManager;
+import com.alibaba.nacos.core.cluster.remote.ClusterRpcClientProxy;
+import com.alibaba.nacos.core.cluster.remote.request.PluginAvailabilityRequest;
+import com.alibaba.nacos.core.cluster.remote.response.PluginAvailabilityResponse;
 import com.alibaba.nacos.core.plugin.PluginManager;
 import com.alibaba.nacos.core.plugin.config.PluginConfigResolution;
 import com.alibaba.nacos.core.plugin.model.PluginInfo;
@@ -34,6 +40,8 @@ import com.alibaba.nacos.core.utils.Commons;
 import com.alibaba.nacos.plugin.auth.constant.ActionTypes;
 import com.alibaba.nacos.plugin.auth.constant.SignType;
 import com.fasterxml.jackson.core.type.TypeReference;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -41,8 +49,14 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 
 import static com.alibaba.nacos.core.utils.Commons.NACOS_ADMIN_CORE_CONTEXT_V3;
 
@@ -56,10 +70,19 @@ import static com.alibaba.nacos.core.utils.Commons.NACOS_ADMIN_CORE_CONTEXT_V3;
 @RequestMapping(NACOS_ADMIN_CORE_CONTEXT_V3 + "/plugin")
 public class PluginControllerV3 {
     
+    private static final Logger LOGGER = LoggerFactory.getLogger(PluginControllerV3.class);
+    
     private final PluginManager unifiedPluginManager;
     
-    public PluginControllerV3(PluginManager unifiedPluginManager) {
+    private final ServerMemberManager memberManager;
+    
+    private final ClusterRpcClientProxy rpcClientProxy;
+    
+    public PluginControllerV3(PluginManager unifiedPluginManager,
+        ServerMemberManager memberManager, ClusterRpcClientProxy rpcClientProxy) {
         this.unifiedPluginManager = unifiedPluginManager;
+        this.memberManager = memberManager;
+        this.rpcClientProxy = rpcClientProxy;
     }
     
     /**
@@ -165,6 +188,78 @@ public class PluginControllerV3 {
         String pluginId = pluginType + ":" + pluginName;
         unifiedPluginManager.updatePluginConfig(pluginId, config, localOnly);
         return Result.success("Plugin configuration updated successfully");
+    }
+    
+    /**
+     * Get plugin availability across cluster nodes.
+     *
+     * <p>The maintainer client and the independently deployed console call this
+     * endpoint to render node availability; without it the remote console
+     * receives a 404 for every plugin detail view.
+     *
+     * @param pluginType plugin type
+     * @param pluginName plugin name
+     * @return node address to availability map
+     */
+    @Since("3.2.0")
+    @GetMapping("/availability")
+    @Secured(resource = Commons.NACOS_ADMIN_CORE_CONTEXT_V3
+        + "/plugin", action = ActionTypes.READ, signType = SignType.CONSOLE,
+        apiType = ApiType.ADMIN_API)
+    public Result<Map<String, Boolean>> getPluginAvailability(
+        @RequestParam("pluginType") String pluginType,
+        @RequestParam("pluginName") String pluginName) throws NacosApiException {
+        validatePluginIdentifier(pluginType, pluginName);
+        String pluginId = pluginType + ":" + pluginName;
+        if (!unifiedPluginManager.isPluginAvailable(pluginId)) {
+            throw new NacosApiException(HttpStatus.NOT_FOUND.value(), ErrorCode.RESOURCE_NOT_FOUND,
+                "Plugin not found: " + pluginId);
+        }
+        Collection<Member> members = memberManager.allMembers();
+        Map<String, Boolean> nodeAvailability = new ConcurrentHashMap<>(members.size());
+        List<CompletableFuture<Void>> futures = members.stream()
+            .map(member -> CompletableFuture.runAsync(() -> nodeAvailability.put(
+                member.getAddress(), checkMemberPluginAvailability(member, pluginId))))
+            .collect(Collectors.toList());
+        awaitCompletion(futures);
+        return Result.success(nodeAvailability);
+    }
+    
+    private boolean checkMemberPluginAvailability(Member member, String pluginId) {
+        if (memberManager.getSelf().equals(member)) {
+            return unifiedPluginManager.isPluginAvailable(pluginId);
+        }
+        if (!NodeState.UP.equals(member.getState())) {
+            return false;
+        }
+        try {
+            PluginAvailabilityRequest request = new PluginAvailabilityRequest();
+            request.setPluginId(pluginId);
+            PluginAvailabilityResponse response =
+                (PluginAvailabilityResponse) rpcClientProxy.sendRequest(member, request);
+            if (response == null) {
+                LOGGER.warn(
+                    "Received null response when querying plugin {} availability from node {}",
+                    pluginId, member.getAddress());
+                return false;
+            }
+            return response.isAvailable();
+        } catch (Exception e) {
+            LOGGER.warn("Failed to query plugin {} availability from node {}: {}",
+                pluginId, member.getAddress(), e.getMessage());
+            return false;
+        }
+    }
+    
+    private void awaitCompletion(List<CompletableFuture<Void>> futures) {
+        try {
+            CompletableFuture.allOf(futures.toArray(new CompletableFuture[0]))
+                .get(5, TimeUnit.SECONDS);
+        } catch (TimeoutException e) {
+            LOGGER.warn("Timeout waiting for plugin availability responses from some nodes");
+        } catch (Exception e) {
+            LOGGER.error("Error collecting plugin availability from cluster", e);
+        }
     }
     
     private void validatePluginIdentifier(String pluginType, String pluginName)
