@@ -24,6 +24,7 @@ import com.alibaba.nacos.naming.core.InstanceOperatorClientImpl;
 import com.alibaba.nacos.naming.core.ServiceOperatorV2Impl;
 import com.alibaba.nacos.naming.core.v2.ServiceManager;
 import com.alibaba.nacos.naming.core.v2.pojo.Service;
+import io.kubernetes.client.custom.IntOrString;
 import io.kubernetes.client.informer.ResourceEventHandler;
 import io.kubernetes.client.informer.SharedIndexInformer;
 import io.kubernetes.client.informer.SharedInformerFactory;
@@ -51,8 +52,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -158,8 +161,7 @@ public class K8sSyncServer {
                     String namespace = service.getMetadata().getNamespace();
                     List<V1ServicePort> servicePorts = service.getSpec().getPorts();
                     try {
-                        registerService(namespace, serviceName, servicePorts, false,
-                            endpointInformer);
+                        registerService(namespace, serviceName, servicePorts, endpointInformer);
                         Loggers.MAIN.info("add service, namespace:" + namespace
                             + " serviceName: " + serviceName);
                     } catch (Exception e) {
@@ -176,13 +178,11 @@ public class K8sSyncServer {
                         || newService.getSpec() == null) {
                         return;
                     }
-                    List<V1ServicePort> oldServicePorts = oldService.getSpec().getPorts();
                     String serviceName = newService.getMetadata().getName();
                     String namespace = newService.getMetadata().getNamespace();
                     List<V1ServicePort> newServicePorts = newService.getSpec().getPorts();
-                    boolean portChanged = compareServicePorts(oldServicePorts, newServicePorts);
                     try {
-                        registerService(namespace, serviceName, newServicePorts, portChanged,
+                        registerService(namespace, serviceName, newServicePorts,
                             endpointInformer);
                         Loggers.MAIN.info("update service, namespace: " + namespace
                             + " serviceName: " + serviceName);
@@ -215,47 +215,37 @@ public class K8sSyncServer {
             
             @Override
             public void onAdd(V1Endpoints obj) {
-                if (obj.getMetadata() == null) {
-                    return;
-                }
-                String serviceName = obj.getMetadata().getName();
-                String namespace = obj.getMetadata().getNamespace();
-                Set<String> addIpSet = getIpFromEndpoints(obj);
-                
-                //TODO 因为需要指定namespace，这里servicelister需要重新new，是否可以优化,比如说作为单例的放到map中
-                Lister<V1Service> serviceLister =
-                    new Lister<>(serviceInformer.getIndexer(), namespace);
-                V1Service service = serviceLister.get(serviceName);
-                List<V1ServicePort> servicePorts = service.getSpec().getPorts();
-                try {
-                    registerInstances(addIpSet, namespace, serviceName, servicePorts);
-                    Loggers.MAIN.info("add instances, namespace:" + namespace + " serviceName: "
-                        + serviceName);
-                } catch (NacosException e) {
-                    Loggers.MAIN.warn("add instances fail, message:" + e.getMessage()
-                        + " namespace:" + namespace + ", serviceName: " + serviceName);
-                }
+                syncEndpoints(obj);
             }
             
             @Override
             public void onUpdate(V1Endpoints oldObj, V1Endpoints newObj) {
-                if (newObj.getMetadata() == null) {
+                syncEndpoints(newObj);
+            }
+            
+            private void syncEndpoints(V1Endpoints endpoints) {
+                if (endpoints.getMetadata() == null) {
                     return;
                 }
-                String serviceName = newObj.getMetadata().getName();
-                String namespace = newObj.getMetadata().getNamespace();
+                String serviceName = endpoints.getMetadata().getName();
+                String namespace = endpoints.getMetadata().getNamespace();
                 Lister<V1Service> serviceLister =
                     new Lister<>(serviceInformer.getIndexer(), namespace);
                 V1Service service = serviceLister.get(serviceName);
+                if (service == null || service.getSpec() == null) {
+                    return;
+                }
                 List<V1ServicePort> servicePorts = service.getSpec().getPorts();
+                if (servicePorts == null) {
+                    return;
+                }
                 try {
-                    registerService(namespace, serviceName, servicePorts, false, endpointInformer);
-                    Loggers.MAIN.info("update instances, namespace:" + namespace + " serviceName: "
+                    registerService(namespace, serviceName, servicePorts, endpointInformer);
+                    Loggers.MAIN.info("sync instances, namespace:" + namespace + " serviceName: "
                         + serviceName);
                 } catch (NacosException e) {
-                    Loggers.MAIN
-                        .warn("update instances fail, message:" + e.getMessage() + " namespace:"
-                            + namespace + ", serviceName: " + serviceName);
+                    Loggers.MAIN.warn("sync instances fail, message:" + e.getMessage()
+                        + " namespace:" + namespace + ", serviceName: " + serviceName);
                 }
             }
             
@@ -327,11 +317,11 @@ public class K8sSyncServer {
      * @param namespace service namespace
      * @param serviceName service name
      * @param servicePorts service ports
-     * @param portChanged port is changed or not
+     * @param endpointInformer endpoint informer for this service
      * @throws NacosException nacos exception during registering
      */
     public void registerService(String namespace, String serviceName,
-        List<V1ServicePort> servicePorts, boolean portChanged,
+        List<V1ServicePort> servicePorts,
         SharedIndexInformer<V1Endpoints> endpointInformer) throws NacosException {
         //TODO defaultnamespace 常量
         
@@ -342,28 +332,47 @@ public class K8sSyncServer {
         //NotifyCenter.publishEvent(new NamingTraceEvent.RegisterServiceTraceEvent(System.currentTimeMillis(),
         //        namespace, Constants.DEFAULT_GROUP, serviceName));
         
-        Set<String> oldIpSet = new HashSet<>();
+        Map<InstanceKey, Instance> oldInstanceMap = new HashMap<>();
         List<? extends Instance> oldInstanceList =
             instanceOperatorClient.listAllInstances(namespace, serviceName);
         for (Instance instance : oldInstanceList) {
-            oldIpSet.add(instance.getIp());
+            oldInstanceMap.put(new InstanceKey(instance.getIp(), instance.getPort()), instance);
         }
         Lister<V1Endpoints> endpointLister = new Lister<>(endpointInformer.getIndexer(), namespace);
         V1Endpoints endpoints = endpointLister.get(serviceName);
         Set<String> newIpSet = getIpFromEndpoints(endpoints);
-        
-        //unregister deleted instance
-        Set<String> deleteIpSet = new HashSet<>();
-        deleteIpSet.addAll(oldIpSet);
-        deleteIpSet.removeAll(newIpSet);
-        unregisterInstances(deleteIpSet, namespace, serviceName, oldInstanceList);
-        //register added instance
-        Set<String> addIpSet = new HashSet<>();
-        addIpSet.addAll(newIpSet);
-        if (!portChanged) {
-            addIpSet.removeAll(oldIpSet);
+        Map<InstanceKey, Integer> newInstanceMap = buildNewInstanceMap(newIpSet, servicePorts);
+        Map<InstanceKey, Integer> addInstanceMap = new HashMap<>();
+        for (Map.Entry<InstanceKey, Integer> entry : newInstanceMap.entrySet()) {
+            Instance current = oldInstanceMap.remove(entry.getKey());
+            String servicePort = String.valueOf(entry.getValue());
+            if (current != null && current.getMetadata() != null
+                && servicePort.equals(current.getMetadata().get("servicePort"))) {
+                continue;
+            }
+            addInstanceMap.put(entry.getKey(), entry.getValue());
         }
-        registerInstances(addIpSet, namespace, serviceName, servicePorts);
+        
+        //register added instance
+        registerInstancesByKey(addInstanceMap, namespace, serviceName);
+        //unregister deleted instance
+        unregisterInstancesByKey(oldInstanceMap, namespace, serviceName);
+    }
+    
+    private Map<InstanceKey, Integer> buildNewInstanceMap(Set<String> newIpSet,
+        List<V1ServicePort> servicePorts) {
+        Map<InstanceKey, Integer> newInstanceMap = new HashMap<>();
+        for (V1ServicePort servicePort : servicePorts) {
+            IntOrString target = servicePort.getTargetPort();
+            if (target != null && !target.isInteger()) {
+                continue;
+            }
+            int targetPort = target == null ? servicePort.getPort() : target.getIntValue();
+            for (String ip : newIpSet) {
+                newInstanceMap.put(new InstanceKey(ip, targetPort), servicePort.getPort());
+            }
+        }
+        return newInstanceMap;
     }
     
     /**
@@ -382,29 +391,15 @@ public class K8sSyncServer {
         serviceOperatorV2.delete(namespace, serviceName);
     }
     
-    /**
-     * register instances.
-     *
-     * @param addIpSet add ip set
-     * @param namespace service namespace
-     * @param serviceName service name
-     * @param servicePorts servie ports
-     * @throws NacosException nacos exception during registering instances
-     */
-    public void registerInstances(Set<String> addIpSet, String namespace, String serviceName,
-        List<V1ServicePort> servicePorts) throws NacosException {
-        for (V1ServicePort servicePort : servicePorts) {
-            int port = servicePort.getPort();
-            if (!servicePort.getTargetPort().isInteger()) {
-                continue;
-            }
-            int targetPort = servicePort.getTargetPort().getIntValue();
-            for (String ip : addIpSet) {
-                Instance instance = createInstance(ip, targetPort, serviceName, port);
-                instanceOperatorClient.registerInstance(namespace, serviceName, instance);
-            }
+    private void registerInstancesByKey(Map<InstanceKey, Integer> addInstanceMap, String namespace,
+        String serviceName) throws NacosException {
+        for (Map.Entry<InstanceKey, Integer> entry : addInstanceMap.entrySet()) {
+            InstanceKey key = entry.getKey();
+            Instance instance =
+                createInstance(key.ip(), key.targetPort(), serviceName, entry.getValue());
+            instanceOperatorClient.registerInstance(namespace, Constants.DEFAULT_GROUP,
+                serviceName, instance);
         }
-        //TODO：register instance后是否需要发布事件
     }
     
     /**
@@ -424,6 +419,14 @@ public class K8sSyncServer {
         }
     }
     
+    private void unregisterInstancesByKey(Map<InstanceKey, Instance> deleteInstanceMap,
+        String namespace, String serviceName) throws NacosException {
+        for (Instance instance : deleteInstanceMap.values()) {
+            instanceOperatorClient.removeInstance(namespace, Constants.DEFAULT_GROUP,
+                serviceName, instance);
+        }
+    }
+    
     public Set<String> getIpFromEndpoints(V1Endpoints endpoints) {
         Set<String> ipSet = new HashSet<>();
         List<V1EndpointSubset> endpointSubsetList = endpoints.getSubsets();
@@ -433,21 +436,6 @@ public class K8sSyncServer {
             }
         }
         return ipSet;
-    }
-    
-    /**
-     * compare oldServicePorts and newServicePorts.
-     *
-     * @param oldServicePorts old service ports list
-     * @param newServicePorts new service ports list
-     */
-    public boolean compareServicePorts(List<V1ServicePort> oldServicePorts,
-        List<V1ServicePort> newServicePorts) {
-        if (oldServicePorts.size() != newServicePorts.size()) {
-            return false;
-        }
-        return oldServicePorts.containsAll(newServicePorts)
-            && newServicePorts.containsAll(oldServicePorts);
     }
     
     /**
@@ -475,5 +463,8 @@ public class K8sSyncServer {
         if (factory != null) {
             factory.stopAllRegisteredInformers();
         }
+    }
+    
+    private record InstanceKey(String ip, int targetPort) {
     }
 }
