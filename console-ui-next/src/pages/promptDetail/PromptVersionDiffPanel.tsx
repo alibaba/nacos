@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactElement } from 'react';
-import { DiffEditor } from '@monaco-editor/react';
+import { DiffEditor } from '@/components/LazyMonaco';
 import { useTranslation } from 'react-i18next';
 import {
   ArrowRightLeft,

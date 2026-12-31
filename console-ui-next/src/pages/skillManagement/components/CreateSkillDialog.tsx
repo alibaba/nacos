@@ -1,8 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import MDEditor from '@uiw/react-md-editor';
-import Markdown from 'react-markdown';
+import { Markdown, MDEditor } from '@/components/LazyMarkdown';
 import remarkGfm from 'remark-gfm';
 import remarkFrontmatter from 'remark-frontmatter';
 import { useServerStore } from '@/stores/server-store';

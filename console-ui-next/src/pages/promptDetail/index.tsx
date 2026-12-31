@@ -2,7 +2,7 @@ import { useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
-import { Editor } from '@monaco-editor/react';
+import { Editor } from '@/components/LazyMonaco';
 import {
   ArrowLeft,
   MessageSquare,

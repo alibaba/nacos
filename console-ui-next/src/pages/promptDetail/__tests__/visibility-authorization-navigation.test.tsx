@@ -107,7 +107,7 @@ vi.mock('@/api/prompt', () => ({
   },
 }));
 
-vi.mock('@monaco-editor/react', () => ({ Editor: () => null }));
+vi.mock('@/components/LazyMonaco', () => ({ Editor: () => null }));
 vi.mock('@/pages/promptManagement/components/PromptVersionTimeline', () => ({
   PromptVersionTimeline: () => null,
 }));

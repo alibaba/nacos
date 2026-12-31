@@ -1,4 +1,4 @@
-import { Editor } from '@monaco-editor/react';
+import { Editor } from '@/components/LazyMonaco';
 import { type ConfigType, MONACO_LANGUAGE_MAP } from '@/types/config';
 
 interface MonacoEditorProps {

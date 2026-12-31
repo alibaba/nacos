@@ -16,3 +16,5 @@ self.MonacoEnvironment = {
 };
 
 loader.config({ monaco: monaco as unknown as Monaco });
+
+export { Editor, DiffEditor } from '@monaco-editor/react';

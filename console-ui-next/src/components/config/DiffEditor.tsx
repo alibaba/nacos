@@ -1,4 +1,4 @@
-import { DiffEditor as MonacoDiffEditor } from '@monaco-editor/react';
+import { DiffEditor as MonacoDiffEditor } from '@/components/LazyMonaco';
 import { type ConfigType, MONACO_LANGUAGE_MAP } from '@/types/config';
 
 interface DiffEditorProps {

@@ -82,25 +82,20 @@ export default defineConfig(({ command }) => ({
         entryFileNames: 'js/main.js',
         chunkFileNames: 'js/[name].js',
         assetFileNames: (info) => {
-          if (info.name?.endsWith('.css')) return 'css/main.css';
+          if (info.name === 'index.css') return 'css/main.css';
+          if (info.name?.endsWith('.css')) return 'css/[name][extname]';
           return 'assets/[name]-[hash][extname]';
         },
-        manualChunks(id) {
-          // Merge all lucide-react icons into one chunk
-          if (id.includes('lucide-react')) {
-            return 'vendor-icons';
-          }
-          // Merge Monaco Editor core + languages into one chunk
-          if (id.includes('monaco-editor')) {
-            return 'vendor-monaco';
-          }
-          // Merge major vendor libs
-          if (id.includes('node_modules')) {
-            if (id.includes('react-dom')) return 'vendor-react';
-            if (id.includes('/react/') || id.includes('react-router') || id.includes('react-i18next') || id.includes('i18next')) return 'vendor-react';
-            if (id.includes('@radix-ui') || id.includes('class-variance-authority') || id.includes('clsx') || id.includes('tailwind-merge')) return 'vendor-ui';
-            if (id.includes('react-markdown') || id.includes('remark') || id.includes('rehype') || id.includes('unified') || id.includes('mdast') || id.includes('hast') || id.includes('micromark') || id.includes('@uiw/react-md-editor')) return 'vendor-markdown';
-          }
+        codeSplitting: {
+          // Claim shared runtimes and preload helper before grouping lazy editor dependencies.
+          groups: [
+            { name: 'vendor-react', test: /\/node_modules\/(react|react-dom|react-router(-dom)?|react-i18next|i18next)\// },
+            { name: 'vendor-icons', test: /\/node_modules\/lucide-react\// },
+            { name: 'vendor-ui', test: /\/node_modules\/(@radix-ui|class-variance-authority|clsx|tailwind-merge)\// },
+            { name: 'preload-helper', test: /vite\/preload-helper/ },
+            { name: 'oxc-runtime', test: /@oxc-project[+/]runtime/ },
+            { name: 'vendor-monaco', test: /\/node_modules\/(@monaco-editor|monaco-editor)\// },
+          ],
         },
       },
     },
