@@ -712,6 +712,34 @@ class AiResourceManagerTest {
     }
     
     @Test
+    void metaEnableDisableShouldRefreshVersionInfoOnCasRetry() throws NacosException {
+        AiResource meta = buildMeta("res");
+        meta.setStatus(AiResourceConstants.META_STATUS_DISABLE);
+        meta.setVersionInfo("{\"labels\":{\"latest\":\"1.0.0\"},\"onlineCnt\":1}");
+        
+        AiResource latestMeta = buildMeta("res");
+        latestMeta.setMetaVersion(2L);
+        latestMeta.setVersionInfo("{\"labels\":{\"latest\":\"2.0.0\"},\"onlineCnt\":2}");
+        
+        when(aiResourcePersistService.updateMetaCas(eq(NAMESPACE_ID), eq("res"), eq(RESOURCE_TYPE),
+            eq(1L), any())).thenReturn(false);
+        when(aiResourcePersistService.find(NAMESPACE_ID, "res", RESOURCE_TYPE))
+            .thenReturn(latestMeta);
+        when(aiResourcePersistService.updateMetaCas(eq(NAMESPACE_ID), eq("res"), eq(RESOURCE_TYPE),
+            eq(2L), any())).thenReturn(true);
+        
+        manager.metaEnableDisable(NAMESPACE_ID, meta, true);
+        
+        ArgumentCaptor<AiResource> captor = ArgumentCaptor.forClass(AiResource.class);
+        verify(aiResourcePersistService).updateMetaCas(eq(NAMESPACE_ID), eq("res"),
+            eq(RESOURCE_TYPE), eq(2L), captor.capture());
+        AiResource written = captor.getValue();
+        assertEquals(AiResourceConstants.META_STATUS_ENABLE, written.getStatus());
+        assertEquals("2.0.0", AiResourceManager.parseVersionInfo(written.getVersionInfo())
+            .getLabels().get(AiResourceConstants.LABEL_LATEST));
+    }
+    
+    @Test
     void metaEnableDisableShouldThrowWhenRetryFindReturnsNull() {
         AiResource meta = buildMeta("res");
         when(aiResourcePersistService.updateMetaCas(eq(NAMESPACE_ID), eq("res"), eq(RESOURCE_TYPE),
