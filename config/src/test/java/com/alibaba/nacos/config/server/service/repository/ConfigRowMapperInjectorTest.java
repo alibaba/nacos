@@ -668,6 +668,33 @@ class ConfigRowMapperInjectorTest {
         assertEquals("content", result.getContent());
     }
     
+    @Test
+    void testNullContentMappedToEmptyString() throws SQLException {
+        // Oracle stores an empty string as NULL, so the content read back from the DB can be null.
+        ResultSetImpl resultSet = Mockito.mock(ResultSetImpl.class);
+        Mockito.when(resultSet.getString(eq("data_id"))).thenReturn("dataId");
+        Mockito.when(resultSet.getString(eq("group_id"))).thenReturn("group");
+        Mockito.when(resultSet.getString(eq("tenant_id"))).thenReturn("tenant");
+        Mockito.when(resultSet.getString(eq("gray_name"))).thenReturn("gray");
+        Mockito.when(resultSet.getString(eq("content"))).thenReturn(null);
+        Mockito.when(resultSet.getTimestamp(eq("gmt_modified"))).thenReturn(new Timestamp(1L));
+        Mockito.when(resultSet.getTimestamp(eq("gmt_create"))).thenReturn(new Timestamp(1L));
+        
+        assertEquals("",
+            new ConfigRowMapperInjector.ConfigInfoWrapperRowMapper().mapRow(resultSet, 0)
+                .getContent());
+        assertEquals("", new ConfigRowMapperInjector.ConfigInfoRowMapper().mapRow(resultSet, 0)
+            .getContent());
+        assertEquals("", new ConfigRowMapperInjector.ConfigInfoBaseRowMapper().mapRow(resultSet, 0)
+            .getContent());
+        assertEquals("", new ConfigRowMapperInjector.ConfigAllInfoRowMapper().mapRow(resultSet, 0)
+            .getContent());
+        assertEquals("",
+            new ConfigRowMapperInjector.ConfigInfoGrayWrapperRowMapper().mapRow(resultSet, 0)
+                .getContent());
+        assertEquals("", new ConfigHistoryDetailRowMapper().mapRow(resultSet, 0).getContent());
+    }
+    
     private ResultSetImpl mockResultSetWithConfigKey() throws SQLException {
         ResultSetImpl resultSet = Mockito.mock(ResultSetImpl.class);
         Mockito.when(resultSet.getString(eq("data_id"))).thenReturn("d");
