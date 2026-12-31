@@ -19,10 +19,13 @@ package com.alibaba.nacos.ai.utils;
 import com.alibaba.nacos.api.ai.model.skills.SkillResource;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.api.parallel.Resources;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.Locale;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
@@ -82,6 +85,29 @@ class ResourceContentEncoderTest {
         assertTrue(ResourceContentEncoder.isText("README.MD"));
         assertTrue(ResourceContentEncoder.isText("DOCKERFILE"));
         assertTrue(ResourceContentEncoder.isText("Notes.JSON"));
+    }
+    
+    @Test
+    @ResourceLock(Resources.LOCALE)
+    void encodeShouldRecognizeTextFilesUnderTurkishLocale() {
+        Locale original = Locale.getDefault();
+        Locale display = Locale.getDefault(Locale.Category.DISPLAY);
+        Locale format = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            byte[] data = "ok".getBytes(StandardCharsets.UTF_8);
+            for (String name : Arrays.asList("LICENSE", "DOCKERFILE", "settings.INI")) {
+                ResourceContentEncoder.EncodedContent encoded =
+                    ResourceContentEncoder.encode(data, name);
+                assertEquals("ok", encoded.getContent(), name);
+                assertNull(encoded.getMetadata(), name);
+            }
+            assertTrue(ResourceContentEncoder.isBinary("logo.png"));
+        } finally {
+            Locale.setDefault(original);
+            Locale.setDefault(Locale.Category.DISPLAY, display);
+            Locale.setDefault(Locale.Category.FORMAT, format);
+        }
     }
     
     @Test
