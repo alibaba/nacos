@@ -45,7 +45,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * for conditional download. When the server returns 304 ({@link NacosException#NOT_MODIFIED})
  * the local cache is preserved and no callback fires; when the response carries new content
  * (different MD5) a {@link SkillChangedEvent} is published so {@code AiChangeNotifier} can
- * dispatch it to all registered listeners.
+ * dispatch it to all registered listeners. A {@code 404} / {@link NacosException#NOT_FOUND}
+ * after a previously cached skill must evict the MD5 entry and publish a content-missing
+ * event (null ZIP / MD5), matching the Skill subscription contract.
  *
  * @author nacos
  */
@@ -97,6 +99,13 @@ public class NacosSkillCacheHolder implements Closeable {
     /**
      * Subscribe skill and return the initial query response, including its metadata.
      *
+     * <p>Query first, then tie silent cache warm-up to creation of the polling task via
+     * {@code updateTaskMap.computeIfAbsent}. Only the call that creates the task primes
+     * the MD5 cache without publishing an event ({@code NacosAiService} owns the initial
+     * sync callback). Concurrent or later subscribe that finds an existing task passes
+     * the query result through {@link #processSkill} so existing listeners still see
+     * content or deletion changes.
+     *
      * @param skillName skill name
      * @param version   skill version, optional
      * @param label     skill label, optional
@@ -114,20 +123,17 @@ public class NacosSkillCacheHolder implements Closeable {
         SkillQueryResponse queryResponse = null;
         try {
             queryResponse = aiClientProxy.querySkill(skillName, version, label, null);
-            // Only update cache during initial subscribe; do NOT publish event here.
-            // The caller (NacosAiService) handles the first listener notification to avoid
-            // duplicate callbacks racing with the async NotifyCenter dispatch.
-            String newMd5 = queryResponse.getMd5();
-            if (StringUtils.isNotBlank(newMd5)) {
-                skillMd5Cache.put(cacheKey, newMd5);
-            }
         } catch (NacosException e) {
             if (e.getErrCode() != NacosException.NOT_FOUND) {
                 throw e;
             }
-            skillMd5Cache.remove(cacheKey);
+            // NOT_FOUND: keep queryResponse null and continue so warm-up / processSkill can run.
         }
-        addSkillUpdateTask(skillName, version, label);
+        boolean createdTask = addSkillUpdateTask(skillName, version, label, queryResponse);
+        if (!createdTask) {
+            // Task already existed: notify existing listeners of content/delete changes.
+            processSkill(skillName, cacheKey, queryResponse);
+        }
         LOGGER.info("Subscribed skill: {}, version: {}, label: {}", skillName, version, label);
         return queryResponse;
     }
@@ -155,13 +161,28 @@ public class NacosSkillCacheHolder implements Closeable {
         this.updaterExecutor.shutdownNow();
     }
     
-    private void addSkillUpdateTask(String skillName, String version, String label) {
+    /**
+     * Create the polling task if absent. The creating call silently primes
+     * {@code skillMd5Cache} with the response MD5 (no NotifyCenter event).
+     *
+     * @return {@code true} if this call created the task, {@code false} if one already existed
+     */
+    private boolean addSkillUpdateTask(String skillName, String version, String label,
+        SkillQueryResponse response) {
         String key = CacheKeyUtils.buildSkillKey(skillName, version, label);
+        AtomicBoolean created = new AtomicBoolean(false);
         this.updateTaskMap.computeIfAbsent(key, s -> {
+            created.set(true);
+            if (response != null && StringUtils.isNotBlank(response.getMd5())) {
+                skillMd5Cache.put(key, response.getMd5());
+            } else {
+                skillMd5Cache.remove(key);
+            }
             SkillUpdater task = new SkillUpdater(skillName, version, label);
             updaterExecutor.schedule(task, updateIntervalMillis, TimeUnit.MILLISECONDS);
             return task;
         });
+        return created.get();
     }
     
     private void removeSkillUpdateTask(String skillName, String version, String label) {
@@ -172,6 +193,10 @@ public class NacosSkillCacheHolder implements Closeable {
         }
     }
     
+    /**
+     * Apply a poll or re-subscribe result to the local MD5 cache and publish when content
+     * changed, including present → missing ({@code response == null} after a cached MD5).
+     */
     private void processSkill(String skillName, String cacheKey, SkillQueryResponse response) {
         String oldMd5 = skillMd5Cache.get(cacheKey);
         String newMd5 = response == null ? null : response.getMd5();
@@ -180,9 +205,11 @@ public class NacosSkillCacheHolder implements Closeable {
         } else if (StringUtils.isNotBlank(newMd5)) {
             skillMd5Cache.put(cacheKey, newMd5);
         }
-        if (response != null && !StringUtils.equals(oldMd5, newMd5)) {
-            NotifyCenter.publishEvent(new SkillChangedEvent(skillName, cacheKey,
-                response.getZipBytes(), newMd5, response.getResolvedVersion()));
+        if (!StringUtils.equals(oldMd5, newMd5)) {
+            byte[] zipBytes = response == null ? null : response.getZipBytes();
+            String resolvedVersion = response == null ? null : response.getResolvedVersion();
+            NotifyCenter.publishEvent(
+                new SkillChangedEvent(skillName, cacheKey, zipBytes, newMd5, resolvedVersion));
         }
     }
     
