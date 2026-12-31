@@ -203,7 +203,7 @@ class MySqlMapperCoverageTest {
                 + "ext,c_from,version_info,meta_version,scope,owner,download_count "
                 + "FROM ai_resource WHERE namespace_id = ? AND name LIKE ? "
                 + "AND biz_tags LIKE ? AND type = ? AND scope = ? AND owner = ? "
-                + "ORDER BY download_count DESC LIMIT ?,?",
+                + "ORDER BY download_count DESC, id DESC LIMIT ?,?",
             namespaceId, "nacos", "tag", "mcp", "public", "owner", startRow, pageSize);
         
         MapperContext alwaysEmptyContext = new MapperContext(startRow, pageSize);
@@ -213,7 +213,7 @@ class MySqlMapperCoverageTest {
             "SELECT id,gmt_create,gmt_modified,name,type,c_desc,status,namespace_id,biz_tags,"
                 + "ext,c_from,version_info,meta_version,scope,owner,download_count "
                 + "FROM ai_resource WHERE namespace_id = ? AND 1 = ? "
-                + "ORDER BY gmt_modified DESC LIMIT ?,?",
+                + "ORDER BY gmt_modified DESC, id DESC LIMIT ?,?",
             namespaceId, 0, startRow, pageSize);
         
         MapperContext orContext = new MapperContext(startRow, pageSize);
@@ -226,7 +226,7 @@ class MySqlMapperCoverageTest {
             "SELECT id,gmt_create,gmt_modified,name,type,c_desc,status,namespace_id,biz_tags,"
                 + "ext,c_from,version_info,meta_version,scope,owner,download_count "
                 + "FROM ai_resource WHERE namespace_id = ? AND ( status = ? OR type IN (?, ?) ) "
-                + "ORDER BY gmt_modified DESC LIMIT ?,?",
+                + "ORDER BY gmt_modified DESC, id DESC LIMIT ?,?",
             namespaceId, "stable", "mcp", "a2a", startRow, pageSize);
     }
     
@@ -240,7 +240,7 @@ class MySqlMapperCoverageTest {
             "SELECT id,gmt_create,gmt_modified,type,author,name,c_desc,status,version,namespace_id,"
                 + "storage,publish_pipeline_info,download_count FROM ai_resource_version "
                 + "WHERE namespace_id = ? AND name = ? AND type = ? AND status = ? "
-                + "AND version = ? ORDER BY gmt_modified DESC LIMIT ?,?",
+                + "AND version = ? ORDER BY gmt_modified DESC, id DESC LIMIT ?,?",
             namespaceId, "nacos", "mcp", "stable", "1.0.0", startRow, pageSize);
         
         MapperContext minimalContext = new MapperContext(startRow, pageSize);
@@ -252,7 +252,7 @@ class MySqlMapperCoverageTest {
         assertResult(mapper.findAiResourceVersionFetchRows(minimalContext),
             "SELECT id,gmt_create,gmt_modified,type,author,name,c_desc,status,version,namespace_id,"
                 + "storage,publish_pipeline_info,download_count FROM ai_resource_version "
-                + "WHERE namespace_id = ? AND name = ? ORDER BY gmt_modified DESC LIMIT ?,?",
+                + "WHERE namespace_id = ? AND name = ? ORDER BY gmt_modified DESC, id DESC LIMIT ?,?",
             namespaceId, "nacos", startRow, pageSize);
     }
     

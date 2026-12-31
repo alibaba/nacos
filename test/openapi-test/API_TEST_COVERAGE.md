@@ -647,6 +647,14 @@ parser tests cover folded scalars, chomping, indentation, and colons in the text
 Historical backfill and frontmatter search are out of scope. Existing `pageSize`
 behavior is unchanged.
 
+## Skill and AgentSpec ZIP validation (#16268)
+
+Admin and Console upload tests verify that a lone quote in a Skill description
+produces an `INVALID_SKILL` item during precheck and batch upload while valid
+folders still succeed. AgentSpec upload tests distinguish unreadable ZIPs
+(`PARSING_DATA_FAILED`) from missing or blank manifests
+(`PARAMETER_VALIDATE_ERROR` with distinct messages).
+
 ## Skill runtime metadata query (#15970)
 
 `SkillClientOpenApiITCase` covers `GET /v3/client/ai/skills/info`: resolved

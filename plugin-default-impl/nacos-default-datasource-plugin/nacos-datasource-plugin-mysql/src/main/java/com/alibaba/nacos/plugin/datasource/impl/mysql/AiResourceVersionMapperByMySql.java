@@ -57,7 +57,7 @@ public class AiResourceVersionMapperByMySql extends AbstractMapperByMysql
         }
         
         MapperResult built = where.build();
-        String sql = built.getSql() + " ORDER BY gmt_modified DESC LIMIT ?,?";
+        String sql = built.getSql() + " ORDER BY gmt_modified DESC, id DESC LIMIT ?,?";
         List<Object> params = new ArrayList<>(built.getParamList());
         params.add(context.getStartRow());
         params.add(context.getPageSize());

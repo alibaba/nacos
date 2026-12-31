@@ -21,9 +21,11 @@ import com.alibaba.nacos.api.ai.model.skills.Skill;
 import com.alibaba.nacos.api.ai.model.skills.SkillResource;
 import com.alibaba.nacos.api.ai.model.skills.SkillUtils;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
+import com.alibaba.nacos.api.model.v2.ErrorCode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -186,6 +188,22 @@ class SkillZipParserTest {
         // When & Then
         assertThrows(NacosApiException.class,
             () -> SkillZipParser.parseSkillFromZip(zipBytes, "test-namespace"));
+    }
+    
+    @ParameterizedTest
+    @ValueSource(strings = {"'", "\""})
+    void testParseSkillFromZipRejectsLoneQuote(String quote) throws IOException {
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(bytes)) {
+            zos.putNextEntry(new ZipEntry("SKILL.md"));
+            String markdown = "---\nname: broken\ndescription: " + quote + "\n---\nInstructions";
+            zos.write(markdown.getBytes());
+        }
+        
+        NacosApiException error = assertThrows(NacosApiException.class,
+            () -> SkillZipParser.parseSkillFromZip(bytes.toByteArray(), "test-namespace"));
+        assertEquals(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(), error.getDetailErrCode());
+        assertEquals("Invalid YAML front matter in SKILL.md", error.getErrMsg());
     }
     
     @Test

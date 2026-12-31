@@ -880,6 +880,7 @@ public abstract class AiAdminApiBaseITCase extends OpenApiBaseITCase {
         Map<String, String> entries = new LinkedHashMap<>();
         entries.put(validSkillName + "/SKILL.md", skillMarkdown(validSkillName, "1.0.0", validBody));
         entries.put("invalid-skill/SKILL.md", "Broken instructions without YAML front matter");
+        entries.put("lone-quote/SKILL.md", "---\nname: lone-quote\ndescription: \"\n---\nInstructions");
         entries.put("not-a-skill/readme.md", "This folder does not contain SKILL.md");
         return zipEntries(entries);
     }
@@ -1075,6 +1076,10 @@ public abstract class AiAdminApiBaseITCase extends OpenApiBaseITCase {
             entries.put(root + "/config/SOUL.md", "seed soul for " + agentSpecName);
         });
         return zipEntries(entries);
+    }
+
+    protected byte[] buildZipWithBlankAgentSpecManifest() throws Exception {
+        return zipEntries(Collections.singletonMap("manifest.json", "  "));
     }
 
     protected byte[] buildZipWithoutAgentSpecManifest() throws Exception {

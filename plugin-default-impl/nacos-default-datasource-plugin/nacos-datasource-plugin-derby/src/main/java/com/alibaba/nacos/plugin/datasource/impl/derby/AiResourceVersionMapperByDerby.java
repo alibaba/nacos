@@ -54,8 +54,9 @@ public class AiResourceVersionMapperByDerby extends AbstractMapperByDerby
         }
         
         MapperResult built = where.build();
-        String sql = built.getSql() + " ORDER BY gmt_modified DESC OFFSET " + context.getStartRow()
-            + " ROWS FETCH NEXT " + context.getPageSize() + " ROWS ONLY";
+        String sql =
+            built.getSql() + " ORDER BY gmt_modified DESC, id DESC OFFSET " + context.getStartRow()
+                + " ROWS FETCH NEXT " + context.getPageSize() + " ROWS ONLY";
         return new MapperResult(sql, built.getParamList());
     }
     

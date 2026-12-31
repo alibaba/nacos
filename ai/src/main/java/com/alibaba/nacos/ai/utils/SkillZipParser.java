@@ -21,7 +21,7 @@ import com.alibaba.nacos.api.ai.model.skills.Skill;
 import com.alibaba.nacos.api.ai.model.skills.SkillResource;
 import com.alibaba.nacos.api.ai.model.skills.SkillUtils;
 import com.alibaba.nacos.api.exception.api.NacosApiException;
-import com.alibaba.nacos.api.exception.runtime.NacosRuntimeException;
+import com.alibaba.nacos.api.exception.runtime.NacosDeserializationException;
 import com.alibaba.nacos.api.model.v2.ErrorCode;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.common.utils.StringUtils;
@@ -31,6 +31,7 @@ import org.slf4j.LoggerFactory;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
+import org.yaml.snakeyaml.error.YAMLException;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -207,7 +208,8 @@ public class SkillZipParser {
             }
             String resolved = String.valueOf(metaVersion).trim();
             return StringUtils.isBlank(resolved) ? null : resolved;
-        } catch (Exception e) {
+        } catch (IOException | ZipValidationException | NacosDeserializationException
+            | YAMLException e) {
             LOGGER.warn("Failed to resolve version from zip (fallback to default later): {}",
                 e.getMessage());
             return null;
@@ -263,13 +265,12 @@ public class SkillZipParser {
             skill.setResource(resources);
             
             return skill;
-        } catch (NacosApiException e) {
-            throw e;
-        } catch (Exception e) {
-            LOGGER.error("Failed to parse skill zip file", e);
+        } catch (ZipValidationException e) {
+            throw e.asApiException();
+        } catch (IOException e) {
+            LOGGER.warn("Failed to parse skill zip file", e);
             throw new NacosApiException(NacosApiException.INVALID_PARAM,
-                ErrorCode.PARSING_DATA_FAILED,
-                "Failed to parse zip file: " + e.getMessage());
+                ErrorCode.PARSING_DATA_FAILED, e, "Failed to parse zip file");
         }
     }
     
@@ -412,7 +413,7 @@ public class SkillZipParser {
                         parseResources(scopedEntries, skill.getName(), SKILL_MD_FILE);
                     skill.setResource(resources);
                     parseResult.addSkill(skill, prefix);
-                } catch (Exception e) {
+                } catch (NacosApiException e) {
                     LOGGER.warn("Skipping invalid skill folder [{}]: {}", prefix, e.getMessage());
                     parseResult.addFailure(extractFolderName(prefix), prefix, e.getMessage());
                 }
@@ -421,11 +422,12 @@ public class SkillZipParser {
             // Intentionally allow returning when getSkills() is empty so callers can expose
             // per-folder failures instead of replacing them with a generic HTTP 400.
             return parseResult;
-        } catch (Exception e) {
-            LOGGER.error("Failed to parse multi-skill zip file", e);
+        } catch (ZipValidationException e) {
+            throw e.asApiException();
+        } catch (IOException e) {
+            LOGGER.warn("Failed to parse multi-skill zip file", e);
             throw new NacosApiException(NacosApiException.INVALID_PARAM,
-                ErrorCode.PARSING_DATA_FAILED,
-                "Failed to parse zip file: " + e.getMessage());
+                ErrorCode.PARSING_DATA_FAILED, e, "Failed to parse zip file");
         }
     }
     
@@ -690,12 +692,16 @@ public class SkillZipParser {
      *       {@value #CONFIG_MAX_ZIP_ENTRIES}, default {@link #DEFAULT_MAX_ZIP_ENTRIES})</li>
      * </ul>
      *
-     * <p>Security-limit violations are reported as {@link NacosRuntimeException} (not {@link IOException})
+     * <p>Security-limit violations are reported as {@link ZipValidationException} (not {@link IOException})
      * because they represent invalid user input rather than an underlying I/O failure. The caller
      * {@link #parseSkillFromZip(byte[], String)} translates them into a {@link NacosApiException}
      * for the HTTP layer.
      */
     private static List<ZipEntryData> unzipToEntries(byte[] zipBytes) throws IOException {
+        // A short stream may be treated as an empty archive by the streaming reader.
+        if (zipBytes.length < 22 || !ZipArchiveInputStream.matches(zipBytes, zipBytes.length)) {
+            throw new IOException("Invalid ZIP header");
+        }
         final int maxEntries = resolveMaxZipEntries();
         final long maxUncompressedBytes = resolveMaxUncompressedBytes();
         List<ZipEntryData> result = new ArrayList<>();
@@ -710,15 +716,15 @@ public class SkillZipParser {
             while ((entry = zis.getNextEntry()) != null) {
                 entryCount++;
                 if (entryCount > maxEntries) {
-                    throw new NacosRuntimeException(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(),
+                    throw new ZipValidationException(
                         "ZIP file contains too many entries (max " + maxEntries + ")");
                 }
                 String name = entry.getName();
                 String normalizedName = normalizeEntryName(name);
-                SkillUtils.validatePathSafety(normalizedName);
+                ZipValidationException.validatePath(normalizedName);
                 if (StringUtils.isNotBlank(normalizedName)
                     && !seenEntryNames.add(normalizedName)) {
-                    throw new NacosRuntimeException(ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(),
+                    throw new ZipValidationException(
                         "ZIP file contains duplicate entry path: " + normalizedName);
                 }
                 boolean shouldStore = !entry.isDirectory()
@@ -728,10 +734,8 @@ public class SkillZipParser {
                 while ((n = zis.read(buffer)) != -1) {
                     totalSize += n;
                     if (totalSize > maxUncompressedBytes) {
-                        throw new NacosRuntimeException(
-                            ErrorCode.PARAMETER_VALIDATE_ERROR.getCode(),
-                            "ZIP decompressed size exceeds limit ("
-                                + (maxUncompressedBytes / 1024 / 1024) + "MB)");
+                        throw new ZipValidationException("ZIP decompressed size exceeds limit ("
+                            + (maxUncompressedBytes / 1024 / 1024) + "MB)");
                     }
                     if (out != null) {
                         out.write(buffer, 0, n);
@@ -1003,7 +1007,13 @@ public class SkillZipParser {
         
         String yamlContent = matcher.group(1);
         
-        Map<String, String> yamlMap = parseYamlFrontMatter(yamlContent);
+        Map<String, String> yamlMap;
+        try {
+            yamlMap = parseYamlFrontMatter(yamlContent);
+        } catch (YAMLException e) {
+            throw new NacosApiException(NacosApiException.INVALID_PARAM,
+                ErrorCode.PARAMETER_VALIDATE_ERROR, e, "Invalid YAML front matter in SKILL.md");
+        }
         
         String name = yamlMap.get("name");
         String description = yamlMap.get("description");
@@ -1103,6 +1113,9 @@ public class SkillZipParser {
     private static String parseYamlScalarValue(String value) {
         if (value == null) {
             return null;
+        }
+        if (DOUBLE_QUOTE.equals(value) || SINGLE_QUOTE.equals(value)) {
+            throw new YAMLException("Unterminated quoted scalar");
         }
         String result = value;
         boolean hasDoubleQuotes = result.startsWith(DOUBLE_QUOTE) && result.endsWith(DOUBLE_QUOTE);

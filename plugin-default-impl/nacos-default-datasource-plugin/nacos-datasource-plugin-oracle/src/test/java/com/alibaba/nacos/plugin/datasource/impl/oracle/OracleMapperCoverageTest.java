@@ -175,7 +175,7 @@ class OracleMapperCoverageTest {
                 + "biz_tags,ext,c_from,version_info,meta_version,scope,owner,"
                 + "download_count FROM ai_resource WHERE namespace_id = ? "
                 + "AND name LIKE ? ESCAPE '\\' AND biz_tags LIKE ? ESCAPE '\\' AND type = ? "
-                + "AND scope = ? AND owner = ? ORDER BY download_count DESC "
+                + "AND scope = ? AND owner = ? ORDER BY download_count DESC, id DESC "
                 + "OFFSET 3 ROWS FETCH NEXT 7 ROWS ONLY",
             namespaceId, "nacos", "tag", "mcp", "public", "owner");
         
@@ -186,7 +186,7 @@ class OracleMapperCoverageTest {
             "SELECT id,gmt_create,gmt_modified,name,type,c_desc,status,namespace_id,"
                 + "biz_tags,ext,c_from,version_info,meta_version,scope,owner,"
                 + "download_count FROM ai_resource WHERE namespace_id = ? "
-                + "AND 1 = ? ORDER BY gmt_modified DESC OFFSET 3 ROWS "
+                + "AND 1 = ? ORDER BY gmt_modified DESC, id DESC OFFSET 3 ROWS "
                 + "FETCH NEXT 7 ROWS ONLY",
             namespaceId, 0);
         
@@ -201,7 +201,7 @@ class OracleMapperCoverageTest {
                 + "biz_tags,ext,c_from,version_info,meta_version,scope,owner,"
                 + "download_count FROM ai_resource WHERE namespace_id = ? "
                 + "AND ( status = ? OR type IN (?, ?) ) "
-                + "ORDER BY gmt_modified DESC OFFSET 3 ROWS FETCH NEXT 7 ROWS ONLY",
+                + "ORDER BY gmt_modified DESC, id DESC OFFSET 3 ROWS FETCH NEXT 7 ROWS ONLY",
             namespaceId, "stable", "mcp", "a2a");
     }
     
@@ -214,7 +214,7 @@ class OracleMapperCoverageTest {
                 + "namespace_id,storage,publish_pipeline_info,download_count "
                 + "FROM ai_resource_version WHERE namespace_id = ? AND name = ? "
                 + "AND type = ? AND status = ? AND version = ? "
-                + "ORDER BY gmt_modified DESC OFFSET 3 ROWS FETCH NEXT 7 ROWS ONLY",
+                + "ORDER BY gmt_modified DESC, id DESC OFFSET 3 ROWS FETCH NEXT 7 ROWS ONLY",
             namespaceId, "nacos", "mcp", "stable", "1.0.0");
         
         MapperContext minimalContext = new MapperContext(startRow, pageSize);
@@ -227,7 +227,7 @@ class OracleMapperCoverageTest {
             "SELECT id,gmt_create,gmt_modified,type,author,name,c_desc,status,version,"
                 + "namespace_id,storage,publish_pipeline_info,download_count "
                 + "FROM ai_resource_version WHERE namespace_id = ? AND name = ? "
-                + "ORDER BY gmt_modified DESC OFFSET 3 ROWS FETCH NEXT 7 ROWS ONLY",
+                + "ORDER BY gmt_modified DESC, id DESC OFFSET 3 ROWS FETCH NEXT 7 ROWS ONLY",
             namespaceId, "nacos");
     }
     
