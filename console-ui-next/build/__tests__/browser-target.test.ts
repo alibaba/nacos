@@ -74,12 +74,28 @@ describe('browser compatibility target', () => {
     expect(code).not.toMatch(/\bstatic\s*\{/);
   });
 
-  it('emits an Object.hasOwn polyfill banner for Chromium 90 runtimes', () => {
+  it('emits Object.hasOwn and Array.prototype.at polyfill banners for Chromium 90 runtimes', () => {
     const config = viteConfig({ command: 'build', mode: 'production' });
     const banner = config.build?.rollupOptions?.output;
     const output = Array.isArray(banner) ? banner[0] : banner;
-    expect(String(output?.banner ?? '')).toMatch(/Object\.hasOwn/);
-    expect(String(output?.banner ?? '')).toMatch(/hasOwnProperty/);
+    const bannerText = String(output?.banner ?? '');
+    expect(bannerText).toMatch(/Object\.hasOwn/);
+    expect(bannerText).toMatch(/hasOwnProperty/);
+    expect(bannerText).toMatch(/Array\.prototype\.at/);
+  });
+
+  it('polyfills Array.prototype.at for Chromium 90 runtimes', () => {
+    const config = viteConfig({ command: 'build', mode: 'production' });
+    const banner = config.build?.rollupOptions?.output;
+    const output = Array.isArray(banner) ? banner[0] : banner;
+    const context = vm.createContext({});
+    vm.runInContext(`Array.prototype.at = undefined;\n${String(output?.banner ?? '')}`, context);
+    expect(
+      vm.runInContext(
+        '[1, 2, 3].at(0) === 1 && [1, 2, 3].at(-1) === 3 && [1, 2, 3].at(-4) === undefined && [1, 2, 3].at(3) === undefined && [1, 2, 3].at("1") === 2',
+        context,
+      ),
+    ).toBe(true);
   });
 
   it('runs a built worker when Object.hasOwn is unavailable', async () => {

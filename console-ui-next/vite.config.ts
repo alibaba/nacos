@@ -5,8 +5,9 @@ import tailwindcss from '@tailwindcss/vite';
 import path from 'path';
 
 const isTest = !!process.env.VITEST;
-const objectHasOwnPolyfillBanner =
-  "if(typeof Object.hasOwn!=='function'){Object.defineProperty(Object,'hasOwn',{configurable:true,writable:true,value:function(o,p){return Object.prototype.hasOwnProperty.call(Object(o),p);}});}";
+const chrome90PolyfillBanner =
+  "if(typeof Object.hasOwn!=='function'){Object.defineProperty(Object,'hasOwn',{configurable:true,writable:true,value:function(o,p){return Object.prototype.hasOwnProperty.call(Object(o),p);}});}" +
+  "if(typeof Array.prototype.at!=='function'){Object.defineProperty(Array.prototype,'at',{configurable:true,writable:true,value:function(i){var a=Object(this),l=a.length;if(!l)return;var k=Math.trunc(+i)||0;if(k<0)k+=l;return k<0||k>=l?void 0:a[k];}});}";
 
 export default defineConfig(({ command }) => ({
   base: command === 'build' ? './' : '/',
@@ -65,7 +66,7 @@ export default defineConfig(({ command }) => ({
   worker: {
     rolldownOptions: {
       output: {
-        banner: objectHasOwnPolyfillBanner,
+        banner: chrome90PolyfillBanner,
       },
     },
   },
@@ -78,7 +79,7 @@ export default defineConfig(({ command }) => ({
     rollupOptions: {
       output: {
         // Workers use their own build options and receive the same banner above.
-        banner: objectHasOwnPolyfillBanner,
+        banner: chrome90PolyfillBanner,
         entryFileNames: 'js/main.js',
         chunkFileNames: 'js/[name].js',
         assetFileNames: (info) => {
