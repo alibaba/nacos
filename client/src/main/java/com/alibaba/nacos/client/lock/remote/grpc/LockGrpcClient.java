@@ -313,10 +313,8 @@ public class LockGrpcClient extends AbstractLockClient {
     /**
      * Block until a server push notification arrives for the specified lock and owner.
      *
-     * <p>If an existing pending future is already registered for this waitKey, it is reused
-     * instead of creating a new one. This prevents race conditions where a notification
-     * arrives between two consecutive waitForNotification calls but is lost because the
-     * first future was replaced.
+     * <p>Reuse the registered future even if the server has already completed it.
+     * A local wait timeout keeps the same future so the next wait can read a later notification.
      *
      * @param lockKey lock key
      * @param owner lock owner identifier
@@ -331,23 +329,19 @@ public class LockGrpcClient extends AbstractLockClient {
         }
         String waitKey = buildWaitKey(lockKey, owner);
         CompletableFuture<LockNotificationType> future =
-            notificationFutures.compute(waitKey, (k, existing) -> {
-                if (existing != null && !existing.isDone()) {
-                    return existing;
-                }
-                return new CompletableFuture<>();
-            });
+            notificationFutures.computeIfAbsent(waitKey, k -> new CompletableFuture<>());
+        LockNotificationType notification;
         try {
-            if (timeoutMs <= 0) {
-                return future.get();
-            }
-            return future.get(timeoutMs, TimeUnit.MILLISECONDS);
+            notification =
+                timeoutMs <= 0 ? future.get() : future.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             return null;
         } catch (ExecutionException e) {
             LOGGER.warn("Notification wait failed for key={}, owner={}", lockKey, owner, e);
-            return null;
+            notification = null;
         }
+        notificationFutures.replace(waitKey, future, new CompletableFuture<>());
+        return notification;
     }
     
     /**

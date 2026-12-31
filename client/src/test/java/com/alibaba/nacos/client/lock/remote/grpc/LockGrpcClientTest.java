@@ -41,6 +41,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -56,6 +58,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -330,6 +333,37 @@ class LockGrpcClientTest {
         completeNotificationLater("key", "owner", LockNotificationType.AVAILABLE);
         
         assertEquals(LockNotificationType.AVAILABLE, waiting.get(2, TimeUnit.SECONDS));
+    }
+    
+    @ParameterizedTest
+    @EnumSource(LockNotificationType.class)
+    void waitForNotificationConsumesEarlyPushOnce(LockNotificationType notification)
+        throws Exception {
+        ServerRequestHandler handler = registerAndCaptureServerRequestHandler();
+        lockGrpcClient.registerForNotification("key", "owner");
+        handler
+            .requestReply(new LockNotificationRequest("key", LockConstants.NACOS_LOCK_TYPE, "owner",
+                notification), null);
+        
+        assertEquals(notification, lockGrpcClient.waitForNotification("key", "owner", 1L));
+        assertNull(lockGrpcClient.waitForNotification("key", "owner", 1L));
+    }
+    
+    @Test
+    void waitForNotificationKeepsPendingFutureOnLocalTimeout() throws Exception {
+        ServerRequestHandler handler = registerAndCaptureServerRequestHandler();
+        lockGrpcClient.registerForNotification("key", "owner");
+        CompletableFuture<LockNotificationType> future = getNotificationFutures().get("key:owner");
+        
+        assertNull(lockGrpcClient.waitForNotification("key", "owner", 1L));
+        assertSame(future, getNotificationFutures().get("key:owner"));
+        
+        handler
+            .requestReply(new LockNotificationRequest("key", LockConstants.NACOS_LOCK_TYPE, "owner",
+                LockNotificationType.AVAILABLE), null);
+        
+        assertEquals(LockNotificationType.AVAILABLE,
+            lockGrpcClient.waitForNotification("key", "owner", 1L));
     }
     
     @Test

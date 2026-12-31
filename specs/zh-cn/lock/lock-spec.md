@@ -143,6 +143,9 @@ Naming 领域数据那样受[持久化与 Dump 规范](../design/foundation-pers
 SDK 不应将 CP group 名称、snapshot 文件、lock manager map 或底层 request processor 等
 服务端内部实现暴露为稳定用户契约。
 
+Java 客户端会保留在开始等待前收到的锁通知。如果客户端本地等待先超时，下次使用同一登记
+等待时仍可收到该通知。
+
 ## 8. 扩展边界
 
 服务端提供以 `lockType` 为键的 `LockFactory` SPI。内置实现注册 `NACOS_LOCK`，并创建互斥锁。
