@@ -23,8 +23,9 @@ import com.alibaba.nacos.common.notify.Event;
  *
  * <p>Published by {@code NacosSkillCacheHolder} whenever the polling loop detects that the
  * server-side published skill content has changed (i.e. the response MD5 is different from the
- * locally cached MD5). {@code AiChangeNotifier} consumes the event and dispatches it to all
- * registered {@code AbstractNacosSkillListener}s for the same cache key.
+ * locally cached MD5), including when a previously cached skill disappears ({@code 404} /
+ * content-missing, with null ZIP / MD5). {@code AiChangeNotifier} consumes the event and
+ * dispatches it to all registered {@code AbstractNacosSkillListener}s for the same cache key.
  *
  * @author nacos
  */
