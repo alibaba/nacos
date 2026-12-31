@@ -1297,6 +1297,7 @@ const I18N_CONF = {
     pleaseEnterImportData: 'Please enter import data',
   },
   McpDetail: {
+    sharedConfig: 'Shared configuration',
     basicInformation: 'Basic Information',
     serviceRef: 'Service Reference',
     mcpServerDetail: 'MCP Server Details',
@@ -1383,6 +1384,10 @@ const I18N_CONF = {
     defaultCredential: 'Default Credential',
   },
   NewMcpServer: {
+    sharedConfig: 'Shared configuration',
+    sharedConfigFormat: 'Shared configuration format',
+    sharedConfigTip: 'Optional settings for all tools in this version. Anyone who can read the server details can see these settings. Keep secrets out of this field.',
+    invalidSharedConfig: 'Enter a valid {{format}} object with unique keys.',
     pleaseComplete: 'Please complete the basic configuration first',
     localServerTips1: '[Automatic Installation and Deployment] In conjunction with ',
     localServerTips2: ' can be automatically installed to the corresponding environment;',

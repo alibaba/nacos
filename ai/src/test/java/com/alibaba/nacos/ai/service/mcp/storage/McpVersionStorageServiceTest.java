@@ -150,6 +150,16 @@ class McpVersionStorageServiceTest {
     }
     
     @Test
+    void testLoadServerSkipsReferencedToolsAndResources() throws Exception {
+        givenStorage();
+        McpVersionStorageDescriptor descriptor = descriptor(true, true);
+        when(storage.get(any(StorageKey.class))).thenAnswer(invocation -> contentFor(
+            descriptor, invocation.getArgument(0)));
+        assertArrayEquals(SERVER, service.loadServer(descriptor));
+        verify(storage).get(any(StorageKey.class));
+    }
+    
+    @Test
     void testLoadReadsEveryReferencedObject() throws Exception {
         givenStorage();
         McpVersionStorageDescriptor descriptor = descriptor(true, true);

@@ -28,6 +28,7 @@ import com.alibaba.nacos.api.ai.model.mcp.McpServerBasicInfo;
 import com.alibaba.nacos.api.ai.model.mcp.McpServerDetailInfo;
 import com.alibaba.nacos.api.ai.model.mcp.McpServerRemoteServiceConfig;
 import com.alibaba.nacos.api.ai.model.mcp.McpServerVersionDetail;
+import com.alibaba.nacos.api.ai.model.mcp.McpSharedConfig;
 import com.alibaba.nacos.api.ai.model.mcp.McpTool;
 import com.alibaba.nacos.api.ai.model.mcp.McpToolSpecification;
 import com.alibaba.nacos.api.ai.model.mcp.registry.ServerVersionDetail;
@@ -46,6 +47,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -73,6 +75,34 @@ class McpHttpClientJavaSdkITCase extends JavaSdkBaseITCase {
     private static final String LOCALHOST = "127.0.0.1";
 
     private static final String STATUS_DRAFT = "draft";
+
+    @Test
+    void shouldRoundTripSharedConfigByVersion() throws Exception {
+        McpMaintainerService maintainer = createMcpMaintainerService();
+        for (String transport : new String[] {"HTTP", "GRPC"}) {
+            Properties properties = sdkProperties();
+            properties.setProperty(AiConstants.AI_MCP_TRANSPORT_MODE, transport);
+            AiService client = createAiService(properties);
+            String name = randomServiceName("shared-config");
+            McpServerBasicInfo server = stdioServer(name, VERSION);
+            McpSharedConfig config = new McpSharedConfig();
+            config.setFormat("yaml");
+            config.setContent("route: [");
+            server.setSharedConfig(config);
+            assertInvalid(() -> client.releaseMcpServer(server, toolSpecification(name), false));
+
+            String content = "# business settings\nroute: west\n";
+            config.setContent(content);
+            String id = client.releaseMcpServer(server, toolSpecification(name), false);
+            addCleanup(() -> maintainer.deleteMcpServer(Constants.DEFAULT_NAMESPACE_ID,
+                    name, id, null));
+            client.releaseMcpServer(stdioServer(name, "2.0.0"), toolSpecification(name), false);
+            assertNull(client.getMcpServer(name, "2.0.0").getSharedConfig());
+            McpSharedConfig result = client.getMcpServer(name, VERSION).getSharedConfig();
+            assertEquals("yaml", result.getFormat());
+            assertEquals(content, result.getContent());
+        }
+    }
 
     @Test
     void shouldShareMcpAcrossUsersWithBothTransports() throws Exception {

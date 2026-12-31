@@ -158,12 +158,12 @@ public class NacosMcpServerCacheHolder implements Closeable {
         try {
             String newJson = JsonUtils.toCanonicalJson(detailInfo);
             if (null == oldMcpServer) {
-                LOGGER.info("init new mcp service: {} -> {}", detailInfo.getName(), newJson);
+                LOGGER.info("init new mcp service: {}", detailInfo.getName());
                 return true;
             }
             String oldJson = JsonUtils.toCanonicalJson(oldMcpServer);
             if (!StringUtils.equals(oldJson, newJson)) {
-                LOGGER.info("mcp service changed: {} -> {}", oldJson, newJson);
+                LOGGER.info("mcp service changed: {}", detailInfo.getName());
                 return true;
             }
         } catch (NacosSerializationException e) {

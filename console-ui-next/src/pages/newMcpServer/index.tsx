@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import {
+  FileCode2,
   ArrowLeft,
   Plus,
   Trash2,
@@ -41,6 +42,7 @@ import type {
   McpSecurityScheme,
   McpServerDetailInfo,
   McpServerVersionDetail,
+  McpSharedConfig,
   McpToolSpecification,
 } from '@/types/mcp';
 import { cn } from '@/lib/utils';
@@ -51,6 +53,7 @@ import {
   shouldUseExistingService,
 } from '@/lib/mcp-endpoint-utils';
 import { loadServiceOptions } from './service-options';
+import { isValidSharedConfig } from './shared-config';
 import { nextMcpVersion } from './version-utils';
 
 const PROTOCOL_CARD_CONFIG: Record<string, { icon: typeof Terminal; label: string; color: string; bg: string; dot: string; ring: string }> = {
@@ -137,6 +140,12 @@ export default function NewMcpServerPage() {
   // Stdio config
   const [localServerConfig, setLocalServerConfig] = useState('');
 
+  // Shared configuration for this server version
+  const [sharedConfig, setSharedConfig] = useState<McpSharedConfig>();
+  const [sharedConfigError, setSharedConfigError] = useState(false);
+  const format = sharedConfig?.format ?? 'json';
+  const content = sharedConfig?.content ?? '';
+
   // Security schemes
   const [securitySchemes, setSecuritySchemes] = useState<McpSecurityScheme[]>([]);
   const [securityExtensions, setSecurityExtensions] = useState<SecurityExtensions>({});
@@ -160,6 +169,8 @@ export default function NewMcpServerPage() {
     setDescription(data.description || '');
     setVersion(data.versionDetail?.version || data.version || '1.0.0');
     setEnabled(data.enabled);
+    setSharedConfig(lifecycle ? lifecycle.serverSpecification.sharedConfig : data.sharedConfig);
+    setSharedConfigError(false);
     setResourceSpec(lifecycle?.resourceSpecification || data.resourceSpec);
 
     const resolvedFrontProtocol = data.frontProtocol || 'stdio';
@@ -289,6 +300,11 @@ export default function NewMcpServerPage() {
       toast.error(t('mcp.versionRequired'));
       return false;
     }
+    if (sharedConfig && !isValidSharedConfig(sharedConfig)) {
+      setSharedConfigError(true);
+      toast.error(t('mcp.invalidSharedConfig', { format: format.toUpperCase() }));
+      return false;
+    }
     if (isStdio) {
       if (!localServerConfig.trim()) {
         toast.error(t('mcp.localConfigRequired'));
@@ -327,6 +343,7 @@ export default function NewMcpServerPage() {
       protocol: isStdio ? 'stdio' : restToMcpSwitch ? transportProtocol : frontProtocol,
       description: description.trim() || undefined,
       enabled,
+      sharedConfig: isEdit || content.trim() ? sharedConfig : undefined,
       versionDetail: { version: version.trim() },
     };
 
@@ -914,6 +931,53 @@ export default function NewMcpServerPage() {
           </CardContent>
         </Card>
       )}
+
+      <Card className="overflow-hidden py-0 gap-0">
+        <div className="px-5 py-3 border-b bg-muted/30 flex items-center justify-between gap-3">
+          <h2 className="text-sm font-semibold flex items-center gap-2">
+            <FileCode2 className="h-4 w-4 text-teal-600" />
+            <Label htmlFor="mcp-shared-config">{t('mcp.sharedConfig')}</Label>
+          </h2>
+          <Select
+            value={format}
+            onValueChange={(value: McpSharedConfig['format']) => {
+              setSharedConfig({ format: value, content });
+              setSharedConfigError(false);
+            }}
+          >
+            <SelectTrigger className="w-28" aria-label={t('mcp.sharedConfigFormat')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="json">JSON</SelectItem>
+              <SelectItem value="yaml">YAML</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <CardContent className="p-5 space-y-3">
+          <p id="mcp-shared-tip" className="text-xs text-muted-foreground">
+            {t('mcp.sharedConfigTip')}
+          </p>
+          <Textarea
+            id="mcp-shared-config"
+            aria-describedby="mcp-shared-tip"
+            aria-invalid={sharedConfigError}
+            value={content}
+            onChange={(event) => {
+              setSharedConfig({ format, content: event.target.value });
+              setSharedConfigError(false);
+            }}
+            placeholder={format === 'json' ? '{\n  "region": "west"\n}' : 'region: west'}
+            spellCheck={false}
+            className="font-mono min-h-32 max-h-96"
+          />
+          {sharedConfigError && (
+            <p role="alert" className="text-sm text-destructive">
+              {t('mcp.invalidSharedConfig', { format: format.toUpperCase() })}
+            </p>
+          )}
+        </CardContent>
+      </Card>
 
       {/* Security Schemes - non-stdio with restToMcp */}
       {!isStdio && restToMcpSwitch && (

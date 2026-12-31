@@ -28,6 +28,7 @@ import com.alibaba.nacos.ai.service.skills.SkillClientOperationService;
 import com.alibaba.nacos.ai.service.skills.SkillQueryResult;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
 import com.alibaba.nacos.api.ai.model.skills.SkillResource;
+import com.alibaba.nacos.api.ai.model.mcp.McpSharedConfig;
 import com.alibaba.nacos.api.ai.model.mcp.McpServerDetailInfo;
 import com.alibaba.nacos.api.ai.model.a2a.AgentCapabilities;
 import com.alibaba.nacos.api.ai.model.a2a.AgentCard;
@@ -55,6 +56,7 @@ import java.util.zip.ZipInputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.doThrow;
@@ -88,6 +90,7 @@ class ArdArtifactServiceTest {
     @ValueSource(strings = {"weather-tool", "4d7939c0-72ea-4ef4-b232-418d1e16b45c"})
     void getShouldResolveMcpArtifactByCanonicalName(String name) throws Exception {
         McpServerDetailInfo detail = new McpServerDetailInfo();
+        detail.setSharedConfig(new McpSharedConfig());
         detail.setName(name);
         detail.setVersion("1.0.0");
         when(mcpServerOperationService.getMcpServerDetail("public", null, name, "1.0.0"))
@@ -98,7 +101,11 @@ class ArdArtifactServiceTest {
             ArdArtifact artifact = service.get("public", AiResourceConstants.RESOURCE_TYPE_MCP,
                 name, "1.0.0", mcpName);
             assertEquals(ArdProtocolConstants.MEDIA_TYPE_MCP, artifact.getMediaType());
-            assertSame(detail, artifact.getBody());
+            McpServerDetailInfo body = (McpServerDetailInfo) artifact.getBody();
+            assertEquals(name, body.getName());
+            assertEquals(detail.getVersion(), body.getVersion());
+            assertNull(body.getSharedConfig());
+            assertNotSame(detail, body);
         }
     }
     

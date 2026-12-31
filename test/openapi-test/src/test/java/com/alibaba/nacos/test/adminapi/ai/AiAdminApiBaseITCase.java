@@ -24,6 +24,7 @@ import com.alibaba.nacos.common.http.param.Query;
 import com.alibaba.nacos.common.utils.JacksonUtils;
 import com.alibaba.nacos.test.openapi.OpenApiBaseITCase;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.node.MissingNode;
 
 import java.io.ByteArrayInputStream;
@@ -200,6 +201,43 @@ public abstract class AiAdminApiBaseITCase extends OpenApiBaseITCase {
         form.put("toolSpecification", mcpToolSpecification(toolName));
         form.put("resourceSpecification", mcpResourceSpecification(resourceName));
         return form;
+    }
+
+    protected void setMcpSharedConfig(Map<String, String> form, String format, String content) {
+        ObjectNode server = (ObjectNode) JacksonUtils.toObj(form.get("serverSpecification"));
+        server.putObject("sharedConfig").put("format", format).put("content", content);
+        form.put("serverSpecification", server.toString());
+    }
+
+    protected void assertMcpSharedConfigOnDraft(String basePath) throws Exception {
+        String name = randomAiName("shared-config");
+        String version = "1.0.0";
+        Map<String, String> form = mcpServerForm(name, version, "shared", "lookup", "doc");
+        form.put("version", version);
+        String original = form.get("serverSpecification");
+        setMcpSharedConfig(form, "yaml", "routing: [");
+        assertError(postFormRaw(basePath + "/draft", form), 400,
+                ErrorCode.PARAMETER_VALIDATE_ERROR, "sharedConfig");
+
+        String yaml = "# policy\nrouting:\n  region: west\n";
+        setMcpSharedConfig(form, "yaml", yaml);
+        JsonNode created = postFormOk(basePath + "/draft", form).path("data");
+        addCleanup(() -> deleteQuietly(basePath, mcpIdentityQuery(name, null, null)));
+        assertEquals("yaml", created.at("/serverSpecification/sharedConfig/format").asText());
+        form.put("serverSpecification", original);
+        putFormOk(basePath + "/draft", form);
+        JsonNode retained = getJsonOk(basePath + "/version",
+                mcpLifecycleVersionQuery(name, version)).path("data");
+        assertEquals(yaml, retained.at("/serverSpecification/sharedConfig/content").asText());
+
+        String json = "{\"region\":\"east\"}";
+        setMcpSharedConfig(form, "json", json);
+        JsonNode updated = putFormOk(basePath + "/draft", form).path("data");
+        assertEquals(json, updated.at("/serverSpecification/sharedConfig/content").asText());
+        assertEquals("lookup", updated.at("/toolSpecification/tools/0/name").asText());
+        setMcpSharedConfig(form, "json", "");
+        JsonNode cleared = putFormOk(basePath + "/draft", form).path("data");
+        assertFalse(cleared.path("serverSpecification").hasNonNull("sharedConfig"));
     }
 
     protected Query mcpLifecycleVersionQuery(String mcpName, String version) {

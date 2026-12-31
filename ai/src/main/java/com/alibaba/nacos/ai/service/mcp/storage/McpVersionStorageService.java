@@ -100,6 +100,18 @@ public class McpVersionStorageService {
     }
     
     /**
+     * Read the Server definition without fetching the separate Tools and Resources payloads.
+     *
+     * @param descriptor persisted Version storage descriptor
+     * @return Server content bytes
+     * @throws NacosException when the Server is missing or cannot be read
+     */
+    public byte[] loadServer(McpVersionStorageDescriptor descriptor) throws NacosException {
+        checkedDescriptor(descriptor);
+        return loadRequired(descriptor, descriptor.getServerKey(), "Server");
+    }
+    
+    /**
      * Load the Server and every optional object selected by the persisted descriptor.
      *
      * @param descriptor Version storage descriptor
@@ -108,8 +120,7 @@ public class McpVersionStorageService {
      */
     public McpVersionStorageContents load(McpVersionStorageDescriptor descriptor)
         throws NacosException {
-        checkedDescriptor(descriptor);
-        byte[] server = loadRequired(descriptor, descriptor.getServerKey(), "Server");
+        byte[] server = loadServer(descriptor);
         byte[] tools = descriptor.getToolKey() == null ? null
             : loadRequired(descriptor, descriptor.getToolKey(), "Tools");
         byte[] resources = descriptor.getResourceKey() == null ? null
