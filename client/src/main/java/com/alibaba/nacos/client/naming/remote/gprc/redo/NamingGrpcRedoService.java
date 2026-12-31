@@ -285,14 +285,27 @@ public class NamingGrpcRedoService implements ConnectionEventListener {
     /**
      * Subscriber register successfully, mark registered status as {@code true}.
      *
-     * @param serviceName service name
-     * @param groupName   group name
-     * @param cluster     cluster
+     * <p>{@code connectionEpochWhenRequest} is the connection generation snapshot taken before the subscribe
+     * request was sent. If the connection has changed by the time the response arrives, this result belongs
+     * to a dead connection and must be discarded, otherwise it would overwrite the redo mark set by
+     * {@link #onDisConnect(Connection)} and the subscription would never be re-subscribed after reconnect.
+     *
+     * @param serviceName                service name
+     * @param groupName                  group name
+     * @param cluster                    cluster
+     * @param connectionEpochWhenRequest connection generation when the subscribe request was sent
      */
-    public void subscriberRegistered(String serviceName, String groupName, String cluster) {
+    public void subscriberRegistered(String serviceName, String groupName, String cluster,
+        long connectionEpochWhenRequest) {
         String key =
             ServiceInfo.getKey(NamingUtils.getGroupedName(serviceName, groupName), cluster);
         synchronized (subscribes) {
+            if (connectionEpochWhenRequest != connectionEpoch.get()) {
+                LogUtils.NAMING_LOGGER.warn(
+                    "Connection changed when subscribe {}, ignore stale result (epoch {} -> {}) and wait for redo.",
+                    key, connectionEpochWhenRequest, connectionEpoch.get());
+                return;
+            }
             SubscriberRedoData redoData = subscribes.get(key);
             if (null != redoData) {
                 redoData.setRegistered(true);

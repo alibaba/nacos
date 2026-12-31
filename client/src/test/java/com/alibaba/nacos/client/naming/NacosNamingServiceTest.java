@@ -659,7 +659,8 @@ class NacosNamingServiceTest {
         ExecutorService queryWorker = Executors.newSingleThreadExecutor();
         try {
             redoService.cacheSubscriberForRedo(serviceName, groupName, "");
-            redoService.subscriberRegistered(serviceName, groupName, "");
+            redoService.subscriberRegistered(serviceName, groupName, "",
+                redoService.getCurrentConnectionEpoch());
             TestConnection connection = new TestConnection(new RpcClient.ServerInfo());
             redoService.onDisConnect(connection);
             redoService.onConnected(connection);
@@ -702,7 +703,8 @@ class NacosNamingServiceTest {
             assertTrue(redoService.hasSubscriptionIntent(serviceName, groupName, ""));
             assertEquals(1, redoService.findSubscriberRedoData().size());
             doAnswer(invocation -> {
-                redoService.subscriberRegistered(serviceName, groupName, "");
+                redoService.subscriberRegistered(serviceName, groupName, "",
+                    redoService.getCurrentConnectionEpoch());
                 return cached;
             }).when(recoveryProxy).doSubscribe(serviceName, groupName, "");
             task.run();
