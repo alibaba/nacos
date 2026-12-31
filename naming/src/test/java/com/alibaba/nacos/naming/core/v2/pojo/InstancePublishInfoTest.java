@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InstancePublishInfoTest {
@@ -32,5 +33,19 @@ class InstancePublishInfoTest {
         assertEquals("1.1.1.1:8848:cluster", instancePublishInfo.getMetadataId());
         assertTrue(instancePublishInfo.equals(instancePublishInfo));
         assertFalse(instancePublishInfo.equals("other"));
+    }
+    
+    @Test
+    void testSyncedPublicationDetectsClusterChangeAtSameAddress() {
+        HealthCheckInstancePublishInfo local = new HealthCheckInstancePublishInfo("10.0.0.1", 8848);
+        local.setCluster("blue");
+        InstancePublishInfo incoming = new InstancePublishInfo(local.getIp(), local.getPort());
+        incoming.setCluster(local.getCluster());
+        
+        assertEquals(incoming, local);
+        assertEquals(incoming.hashCode(), local.hashCode());
+        
+        incoming.setCluster("green");
+        assertNotEquals(incoming, local);
     }
 }

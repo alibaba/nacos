@@ -105,13 +105,13 @@ public class InstancePublishInfo implements Serializable {
         }
         InstancePublishInfo that = (InstancePublishInfo) o;
         return port == that.port && healthy == that.healthy && Objects.equals(ip, that.ip)
-            && Objects
-                .equals(extendDatum, that.extendDatum);
+            && Objects.equals(cluster, that.cluster)
+            && Objects.equals(extendDatum, that.extendDatum);
     }
     
     @Override
     public int hashCode() {
-        return Objects.hash(ip, port, extendDatum, healthy);
+        return Objects.hash(ip, port, cluster, extendDatum, healthy);
     }
     
     @Override
