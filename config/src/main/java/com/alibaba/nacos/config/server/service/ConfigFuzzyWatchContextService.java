@@ -185,7 +185,7 @@ public class ConfigFuzzyWatchContextService {
                     groupKeyPattern, groupKey);
                 if (reachToUpLimit(matchedGroupKeys.size())) {
                     LogUtil.DEFAULT_LOG.warn(
-                        "[fuzzy-watch] pattern {] matched config count is over limit ,makeup group keys skip.",
+                        "[fuzzy-watch] pattern {} matched config count is over limit ,makeup group keys skip.",
                         groupKeyPattern);
                     return;
                 }

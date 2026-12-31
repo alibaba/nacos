@@ -90,7 +90,7 @@ class FuzzyWatchChangeNotifyTask implements Runnable {
         } else if (connectionManager.getConnection(connectionId) == null) {
             // Client is already offline, ignore the task.
             Loggers.REMOTE_PUSH.warn(
-                "Client is already offline, ignore the task. dataId={},groupKey={},tenant={},clientId={}",
+                "Client is already offline, ignore the task. groupKey={},clientId={}",
                 notifyRequest.getGroupKey(), connectionId);
             return;
         }
