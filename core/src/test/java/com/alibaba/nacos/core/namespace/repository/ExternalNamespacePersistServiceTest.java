@@ -40,6 +40,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -55,6 +56,7 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -117,19 +119,22 @@ class ExternalNamespacePersistServiceTest {
         when(mapperManager.findMapper(anyString(), anyString())).thenReturn(tenantInfoMapper);
         when(tenantInfoMapper.insert(any())).thenReturn("INSERT INTO tenant_info ...");
         
+        long time = 1234567890123L;
         externalNamespacePersistService.insertTenantInfoAtomic(kp, namespaceId, namespaceName,
-            namespaceDesc, "nacos",
-            System.currentTimeMillis());
+            namespaceDesc, "nacos", time);
+        Timestamp expectedTime = new Timestamp(time);
+        verify(jt).update(eq("INSERT INTO tenant_info ..."), eq(kp), eq(namespaceId),
+            eq(namespaceName),
+            eq(namespaceDesc), eq("nacos"), eq(expectedTime), eq(expectedTime));
         
         when(jt.update(anyString(), anyString(), anyString(), anyString(), anyString(), anyString(),
-            anyLong(),
-            anyLong())).thenThrow(
+            any(Timestamp.class),
+            any(Timestamp.class))).thenThrow(
                 new NJdbcException("test"));
         assertThrows(DataAccessException.class,
             () -> externalNamespacePersistService.insertTenantInfoAtomic(kp, namespaceId,
                 namespaceName,
-                namespaceDesc, "nacos",
-                System.currentTimeMillis()));
+                namespaceDesc, "nacos", time));
         
     }
     
