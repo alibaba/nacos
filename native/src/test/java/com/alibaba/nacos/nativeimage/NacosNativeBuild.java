@@ -29,7 +29,12 @@ import javax.tools.ToolProvider;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
@@ -47,6 +52,12 @@ public final class NacosNativeBuild {
     
     private static final String AUTO_CONFIGURATION_EXCLUSIONS = "spring.autoconfigure.exclude";
     
+    private static final String ADDITIONAL_OPTIONS_PROPERTY = "nacos.native.options";
+    
+    private static final String LEGACY_HEAP_PROPERTY = "nacos.native.build.heap";
+    
+    private static final String LEGACY_PARALLELISM_PROPERTY = "nacos.native.build.parallelism";
+    
     private NacosNativeBuild() {
     }
     
@@ -61,8 +72,15 @@ public final class NacosNativeBuild {
             throw new IllegalArgumentException(
                 "Expected native output, application classes and Derby options");
         }
+        rejectLegacyBuildProperties();
         Path output = Path.of(args[0]);
         Path generated = output.resolve("aot");
+        AdditionalOptions additional = loadAdditionalOptions();
+        for (String warning : additional.warnings) {
+            System.out.println("WARNING: " + warning);
+        }
+        Path optionsFile = output.resolve("options.args");
+        Files.deleteIfExists(optionsFile);
         boolean derby = Boolean.getBoolean("nacos.native.derby.experimental");
         NacosApplicationAotProcessor.generate(generated,
             context -> configureDatasourceAutoConfiguration(context, derby));
@@ -72,9 +90,9 @@ public final class NacosNativeBuild {
             manifest.load(input);
         }
         validateCapabilities(manifest, derby);
-        Files.writeString(output.resolve("options.args"),
-            derby ? Files.readString(Path.of(args[2]))
-                : "# No experimental runtime class loading.\n");
+        String baseOptions = derby ? Files.readString(Path.of(args[2]))
+            : "# No experimental runtime class loading.\n";
+        Files.writeString(optionsFile, appendAdditionalOptions(baseOptions, additional.content));
         writeClasspath(output.resolve("classpath.args"),
             System.getProperty("nacos.native.classpath"));
         Path classes = output.resolve("classes");
@@ -92,6 +110,230 @@ public final class NacosNativeBuild {
         try (OutputStream stream = Files.newOutputStream(output.resolve("build.properties"))) {
             build.store(stream, "Native build platform");
         }
+    }
+    
+    static void rejectLegacyBuildProperties() {
+        rejectLegacyProperty(LEGACY_HEAP_PROPERTY,
+            "Build property nacos.native.build.heap has been removed. Use a -J-Xmx option "
+                + "in the file configured by nacos.native.options instead "
+                + "(the default remains -J-Xmx8g).");
+        rejectLegacyProperty(LEGACY_PARALLELISM_PROPERTY,
+            "Build property nacos.native.build.parallelism has been removed. Use a "
+                + "--parallelism option in the file configured by nacos.native.options "
+                + "instead (the default remains --parallelism=2).");
+    }
+    
+    private static void rejectLegacyProperty(String key, String message) {
+        if (System.getProperty(key) != null) {
+            throw new IllegalArgumentException(message);
+        }
+    }
+    
+    static AdditionalOptions loadAdditionalOptions() throws IOException {
+        String configured = System.getProperty(ADDITIONAL_OPTIONS_PROPERTY);
+        if (configured == null || configured.isBlank()) {
+            return AdditionalOptions.EMPTY;
+        }
+        Path file;
+        try {
+            file = Path.of(configured);
+        } catch (InvalidPathException e) {
+            throw new IllegalArgumentException(
+                "Invalid nacos.native.options path: " + configured, e);
+        }
+        return loadAdditionalOptions(file);
+    }
+    
+    static AdditionalOptions loadAdditionalOptions(Path file) throws IOException {
+        if (!Files.exists(file)) {
+            throw new IllegalArgumentException(
+                "nacos.native.options file does not exist: " + file);
+        }
+        if (!Files.isRegularFile(file)) {
+            throw new IllegalArgumentException(
+                "nacos.native.options must be a regular file: " + file);
+        }
+        String content;
+        try {
+            content = readAdditionalOptions(file);
+        } catch (IOException e) {
+            throw new IllegalArgumentException(
+                "Cannot read nacos.native.options file " + file + ": " + e.getMessage(), e);
+        }
+        List<String> warnings = new ArrayList<>();
+        validateAdditionalArguments(file, content, warnings);
+        return new AdditionalOptions(content, warnings);
+    }
+    
+    private static String readAdditionalOptions(Path file) throws IOException {
+        byte[] bytes = Files.readAllBytes(file);
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes)).toString();
+        } catch (CharacterCodingException e) {
+            throw new IllegalArgumentException(
+                "nacos.native.options file is not valid UTF-8: " + file, e);
+        }
+    }
+    
+    private static void validateAdditionalArguments(Path file, String content,
+        List<String> warnings) {
+        if (content.indexOf('\0') >= 0) {
+            throw malformedOptions(file, "contains a NUL character");
+        }
+        if (content.startsWith("\uFEFF")) {
+            throw malformedOptions(file, "UTF-8 BOM is not supported");
+        }
+        List<String> tokens = parseAdditionalArguments(file, content);
+        for (String token : tokens) {
+            rejectNestedArgumentFile(file, token);
+            if (!token.startsWith("-")) {
+                throw unsupportedOption(file, token,
+                    "positional arguments are not supported; the entry point and image name "
+                        + "are managed by the Nacos build");
+            }
+            String option = optionName(token);
+            String conflict = conflictReason(option);
+            if (conflict != null) {
+                throw unsupportedOption(file, token, conflict);
+            }
+            warnExactReachabilityMetadata(file, option, warnings);
+        }
+    }
+    
+    private static List<String> parseAdditionalArguments(Path file, String content) {
+        List<String> tokens = new ArrayList<>();
+        for (String rawLine : content.split("\\r\\n|\\r|\\n", -1)) {
+            String line = rawLine.trim();
+            if (line.isEmpty()) {
+                continue;
+            }
+            if (line.startsWith("#")) {
+                if (line.startsWith("# native-image:")) {
+                    throw malformedOptions(file,
+                        "Native Image argument-file directives are not supported");
+                }
+                continue;
+            }
+            if (line.indexOf('"') >= 0 || line.indexOf('\'') >= 0
+                || line.indexOf('\\') >= 0) {
+                throw malformedOptions(file,
+                    "quoting and escape sequences are not supported; put one unquoted option "
+                        + "per line");
+            }
+            if (line.indexOf('#') >= 0) {
+                throw malformedOptions(file,
+                    "inline comments are not supported; put comments on their own line");
+            }
+            for (int i = 0; i < line.length(); i++) {
+                if (Character.isWhitespace(line.charAt(i))) {
+                    throw malformedOptions(file,
+                        "multiple arguments or values on one line are not supported; use one "
+                            + "--option=value per line");
+                }
+            }
+            tokens.add(line);
+        }
+        return tokens;
+    }
+    
+    private static String optionName(String token) {
+        int equals = token.indexOf('=');
+        return equals < 0 ? token : token.substring(0, equals);
+    }
+    
+    private static String conflictReason(String option) {
+        switch (option) {
+            case "-cp":
+            case "-classpath":
+            case "--class-path":
+            case "-p":
+            case "--module-path":
+            case "--upgrade-module-path":
+            case "-m":
+            case "--module":
+            case "--add-modules":
+            case "--limit-modules":
+            case "--exclude-config":
+                return "classpath, module and metadata exclusion options are managed by the "
+                    + "Nacos build; use nacos.native.metadata for additional metadata directories";
+            case "-o":
+            case "--output":
+            case "-H:Name":
+            case "-H:Path":
+            case "--shared":
+            case "-shared":
+            case "-H:+SharedLibrary":
+            case "--dry-run":
+            case "--print-options":
+            case "--fallback":
+            case "--no-fallback":
+            case "--main-class":
+            case "-H:MainClass":
+            case "-H:Class":
+            case "-H:Method":
+            case "-H:Module":
+                return "image output, entry point, option reporting and packaging options are "
+                    + "managed by the Nacos build";
+            default:
+                if (option.startsWith("-H:") && option.contains("ConfigurationFile")) {
+                    return "reachability metadata configuration is managed by the Nacos build; "
+                        + "use nacos.native.metadata for additional metadata directories";
+                }
+                return null;
+        }
+    }
+    
+    private static void warnExactReachabilityMetadata(Path file, String option,
+        List<String> warnings) {
+        if (!"--exact-reachability-metadata".equals(option)
+            && !option.contains("ExactReachabilityMetadata")) {
+            return;
+        }
+        String warning = "nacos.native.options file " + file + " uses " + option
+            + "; exact reachability metadata mode is diagnostic and not recommended for "
+            + "release builds.";
+        if (!warnings.contains(warning)) {
+            warnings.add(warning);
+        }
+    }
+    
+    private static void rejectNestedArgumentFile(Path file, String token) {
+        if (token.startsWith("@")) {
+            throw unsupportedOption(file, token,
+                "nested argument files (@file) are not supported; pass a single options file "
+                    + "via nacos.native.options");
+        }
+    }
+    
+    private static IllegalArgumentException unsupportedOption(Path file, String token,
+        String reason) {
+        return new IllegalArgumentException(
+            "Unsupported option in nacos.native.options file " + file + ": " + token + " ("
+                + reason + ")");
+    }
+    
+    private static IllegalArgumentException malformedOptions(Path file, String reason) {
+        return new IllegalArgumentException(
+            "Malformed nacos.native.options file " + file + ": " + reason);
+    }
+    
+    static String appendAdditionalOptions(String baseOptions, String additionalOptions) {
+        String base = baseOptions == null ? "" : baseOptions;
+        if (additionalOptions == null || additionalOptions.isEmpty()) {
+            return base;
+        }
+        StringBuilder result = new StringBuilder(base);
+        if (!base.isEmpty() && !base.endsWith("\n")) {
+            result.append('\n');
+        }
+        result.append(additionalOptions);
+        if (!additionalOptions.endsWith("\n")) {
+            result.append('\n');
+        }
+        return result.toString();
     }
     
     static void configureDatasourceAutoConfiguration(ConfigurableApplicationContext context,
@@ -188,6 +430,20 @@ public final class NacosNativeBuild {
             if (!compiled) {
                 throw new IllegalStateException("Generated AOT source compilation failed");
             }
+        }
+    }
+    
+    static final class AdditionalOptions {
+        
+        static final AdditionalOptions EMPTY = new AdditionalOptions("", List.of());
+        
+        final String content;
+        
+        final List<String> warnings;
+        
+        AdditionalOptions(String content, List<String> warnings) {
+            this.content = content;
+            this.warnings = List.copyOf(warnings);
         }
     }
 }

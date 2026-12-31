@@ -84,8 +84,7 @@
                 <nacos.native.standalone>false</nacos.native.standalone>
                 <nacos.native.embedded-storage>false</nacos.native.embedded-storage>
                 <nacos.native.derby.experimental>false</nacos.native.derby.experimental>
-                <nacos.native.build.heap>8g</nacos.native.build.heap>
-                <nacos.native.build.parallelism>2</nacos.native.build.parallelism>
+                <nacos.native.options></nacos.native.options>
             </properties>
             <dependencies>
                 <!-- The plugins of the Native build are selected one by one, so that nacos-default-plugin-all
@@ -166,6 +165,10 @@
                                 <configuration>
                                     <exportAntProperties>true</exportAntProperties>
                                     <target>
+                                        <fail if="nacos.native.build.heap"
+                                              message="nacos.native.build.heap has been removed. Use a -J-Xmx option in the file configured by nacos.native.options instead (the default is still -J-Xmx8g)."/>
+                                        <fail if="nacos.native.build.parallelism"
+                                              message="nacos.native.build.parallelism has been removed. Use a --parallelism option in the file configured by nacos.native.options instead (the default is still --parallelism=2)."/>
                                         <!-- Build tools are isolated from both application and test output. -->
                                         <delete file="${project.build.directory}/native/nacos-server"/>
                                         <delete file="${project.build.directory}/native/nacos-server.exe"/>
@@ -213,6 +216,7 @@
                                             <sysproperty key="nacos.standalone" value="${nacos.native.standalone}"/>
                                             <sysproperty key="embeddedStorage" value="${nacos.native.embedded-storage}"/>
                                             <sysproperty key="nacos.native.derby.experimental" value="${nacos.native.derby.experimental}"/>
+                                            <sysproperty key="nacos.native.options" value="${nacos.native.options}"/>
                                             <arg value="${project.build.directory}/native"/>
                                             <arg value="${project.build.outputDirectory}"/>
                                             <arg value="${project.basedir}/src/test/resources/aot/derby-experimental.args"/>
@@ -272,12 +276,14 @@
                             <useArgFile>false</useArgFile>
                             <buildArgs>
                                 <buildArg>@${project.basedir}/src/test/resources/aot/native-image.args</buildArg>
-                                <buildArg>@${project.build.directory}/native/options.args</buildArg>
                                 <buildArg>@${project.build.directory}/native/classpath.args</buildArg>
                                 <buildArg>-H:ConfigurationFileDirectories=${nacos.native.metadata}</buildArg>
                                 <buildArg>--no-fallback</buildArg>
-                                <buildArg>-J-Xmx${nacos.native.build.heap}</buildArg>
-                                <buildArg>--parallelism=${nacos.native.build.parallelism}</buildArg>
+                                <buildArg>-J-Xmx8g</buildArg>
+                                <buildArg>--parallelism=2</buildArg>
+                                <!-- Appended last so options from nacos.native.options can override
+                                     the tunable defaults above; structural options are rejected there. -->
+                                <buildArg>@${project.build.directory}/native/options.args</buildArg>
                             </buildArgs>
                         </configuration>
                     </plugin>
