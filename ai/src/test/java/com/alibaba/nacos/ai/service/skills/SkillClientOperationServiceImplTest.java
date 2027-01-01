@@ -43,7 +43,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -117,7 +120,7 @@ class SkillClientOperationServiceImplTest {
         assertNull(result.getSkill());
         assertEquals("md5-1", result.getMd5());
         assertEquals("1.0.0", result.getResolvedVersion());
-        verify(skillOperationService, never()).querySkill("public", "skill-a", null, "latest");
+        verify(skillOperationService, never()).querySkill(any(), any(), any(), any(), any());
     }
     
     @Test
@@ -127,7 +130,8 @@ class SkillClientOperationServiceImplTest {
             Constants.Skills.RESOURCE_TYPE_SKILL, "1.0.0"))
             .thenReturn(versionRow("{\"contentMd5\":\"md5-2\"}"));
         Skill skill = newSkill();
-        when(skillOperationService.querySkill("public", "skill-a", null, "latest"))
+        when(skillOperationService.querySkill(eq("public"), eq("skill-a"), isNull(),
+            eq("latest"), any()))
             .thenReturn(skill);
         
         SkillQueryResult result = service.querySkill("public", "skill-a", null, "latest",
@@ -137,6 +141,8 @@ class SkillClientOperationServiceImplTest {
         assertSame(skill, result.getSkill());
         assertEquals("md5-2", result.getMd5());
         assertEquals("1.0.0", result.getResolvedVersion());
+        verify(aiResourceVersionPersistService, times(1)).find("public", "skill-a",
+            Constants.Skills.RESOURCE_TYPE_SKILL, "1.0.0");
     }
     
     @Test
@@ -145,7 +151,8 @@ class SkillClientOperationServiceImplTest {
         when(aiResourceVersionPersistService.find("public", "skill-a",
             Constants.Skills.RESOURCE_TYPE_SKILL, "1.0.0")).thenReturn(versionRow("{}"));
         Skill skill = newSkill();
-        when(skillOperationService.querySkill("public", "skill-a", null, null)).thenReturn(skill);
+        when(skillOperationService.querySkill(eq("public"), eq("skill-a"), isNull(),
+            isNull(), any())).thenReturn(skill);
         
         SkillQueryResult result = service.querySkill("public", "skill-a", null, null, null);
         
@@ -164,7 +171,8 @@ class SkillClientOperationServiceImplTest {
             Constants.Skills.RESOURCE_TYPE_SKILL, "1.0.0"))
             .thenReturn(versionRow("{broken"));
         Skill skill = newSkill();
-        when(skillOperationService.querySkill("public", "skill-a", "1.0.0", null))
+        when(skillOperationService.querySkill(eq("public"), eq("skill-a"), eq("1.0.0"),
+            isNull(), any()))
             .thenReturn(skill);
         
         SkillQueryResult result = service.querySkill("public", "skill-a", "1.0.0", null,
@@ -209,10 +217,11 @@ class SkillClientOperationServiceImplTest {
             "canary", "md5-canary");
         assertTrue(notModified.isNotModified());
         assertEquals("CANARY", notModified.getResolvedVersion());
-        verify(skillOperationService, never()).querySkill("public", "skill-a", null, "canary");
+        verify(skillOperationService, never()).querySkill(any(), any(), any(), any(), any());
         
         Skill skill = newSkill();
-        when(skillOperationService.querySkill("public", "skill-a", null, "canary"))
+        when(skillOperationService.querySkill(eq("public"), eq("skill-a"), isNull(),
+            eq("canary"), any()))
             .thenReturn(skill);
         SkillQueryResult refreshed = extendedService.querySkill("public", "skill-a", null,
             "canary", "stale-md5");
@@ -253,7 +262,8 @@ class SkillClientOperationServiceImplTest {
             Constants.Skills.RESOURCE_TYPE_SKILL, "1.0.0")).thenReturn(versionRow("{}"));
         Skill brokenSkill = mock(Skill.class);
         when(brokenSkill.getSkillMd()).thenThrow(new IllegalStateException("digest boom"));
-        when(skillOperationService.querySkill("public", "skill-bad", null, null))
+        when(skillOperationService.querySkill(eq("public"), eq("skill-bad"), isNull(),
+            isNull(), any()))
             .thenReturn(brokenSkill);
         SkillQueryResult digestFailure =
             providerService.querySkill("public", "skill-bad", null, null, null);
@@ -287,7 +297,8 @@ class SkillClientOperationServiceImplTest {
         when(aiResourceVersionPersistService.find("public", "skill-ext",
             Constants.Skills.RESOURCE_TYPE_SKILL, "CANARY")).thenReturn(versionRow("{}"));
         Skill okSkill = newSkill();
-        when(skillOperationService.querySkill("public", "skill-ext", null, "canary"))
+        when(skillOperationService.querySkill(eq("public"), eq("skill-ext"), isNull(),
+            eq("canary"), any()))
             .thenReturn(okSkill);
         SkillQueryResult extResult =
             extService.querySkill("public", "skill-ext", null, "canary", null);
@@ -338,7 +349,8 @@ class SkillClientOperationServiceImplTest {
         
         // 2. Explicit version + special label (200 path): content, version, and MD5 stay consistent
         Skill v1Skill = newSkill();
-        when(skillOperationService.querySkill("public", "skill-a", "1.0.0", "canary"))
+        when(skillOperationService.querySkill(eq("public"), eq("skill-a"), eq("1.0.0"),
+            eq("canary"), any()))
             .thenReturn(v1Skill);
         SkillQueryResult explicitLoaded = extendedService.querySkill("public", "skill-a",
             "1.0.0", "canary", "md5-other");
@@ -349,7 +361,8 @@ class SkillClientOperationServiceImplTest {
         assertEquals(0, fallbackCalls.get());
         
         // 3. Non-existent explicit version + special label: must NOT fall back to CANARY
-        when(skillOperationService.querySkill("public", "skill-a", "9.9.9", "canary"))
+        when(skillOperationService.querySkill(eq("public"), eq("skill-a"), eq("9.9.9"),
+            eq("canary"), any()))
             .thenThrow(new NacosApiException(NacosException.NOT_FOUND,
                 com.alibaba.nacos.api.model.v2.ErrorCode.RESOURCE_NOT_FOUND,
                 "Skill version not found"));

@@ -128,7 +128,8 @@ public class SkillClientOperationServiceImpl implements SkillClientOperationServ
         }
         
         // Step 2: Read the published content MD5 directly from the version row's storage JSON.
-        String storedMd5 = readStoredContentMd5(namespaceId, name, resolvedVersion);
+        AiResourceVersion versionRow = loadVersionRow(namespaceId, name, resolvedVersion);
+        String storedMd5 = readStoredContentMd5(name, resolvedVersion, versionRow);
         
         // Step 3: Fast path — client cache is fresh, no need to load skill bytes.
         if (StringUtils.isNotBlank(storedMd5) && StringUtils.isNotBlank(clientMd5)
@@ -136,9 +137,11 @@ public class SkillClientOperationServiceImpl implements SkillClientOperationServ
             return SkillQueryResult.notModified(storedMd5, resolvedVersion);
         }
         
-        // Step 4: Load the skill via the regular query path. This also validates meta visibility
+        // Step 4: Load the skill via the regular query path, reusing the version record loaded
+        // above so the same row is not queried twice. This also validates meta visibility
         // and produces the canonical NOT_FOUND error when the resource has been deleted in flight.
-        Skill skill = skillOperationService.querySkill(namespaceId, name, version, label);
+        Skill skill = skillOperationService.querySkill(namespaceId, name, version, label,
+            versionRow);
         
         // Step 5: Decide effective MD5. When the version row is missing the field (legacy publish
         // before the listener feature shipped), compute it from the loaded skill and back-fill the
@@ -190,12 +193,17 @@ public class SkillClientOperationServiceImpl implements SkillClientOperationServ
      * Returns {@code null} when the row is missing, the storage payload is blank, the JSON is
      * unparseable, or the {@code contentMd5} key is absent.
      */
-    private String readStoredContentMd5(String namespaceId, String name, String resolvedVersion) {
+    private AiResourceVersion loadVersionRow(String namespaceId, String name,
+        String resolvedVersion) {
         if (StringUtils.isBlank(resolvedVersion)) {
             return null;
         }
-        AiResourceVersion versionRow = aiResourceVersionPersistService.find(namespaceId, name,
+        return aiResourceVersionPersistService.find(namespaceId, name,
             Constants.Skills.RESOURCE_TYPE_SKILL, resolvedVersion);
+    }
+    
+    private String readStoredContentMd5(String name, String resolvedVersion,
+        AiResourceVersion versionRow) {
         if (versionRow == null || StringUtils.isBlank(versionRow.getStorage())) {
             return null;
         }

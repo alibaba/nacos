@@ -16,6 +16,7 @@
 
 package com.alibaba.nacos.ai.service.skills;
 
+import com.alibaba.nacos.ai.model.AiResourceVersion;
 import com.alibaba.nacos.api.ai.model.skills.BatchUploadResult;
 import com.alibaba.nacos.api.ai.model.skills.Skill;
 import com.alibaba.nacos.api.ai.model.skills.SkillInfo;
@@ -368,6 +369,24 @@ public interface SkillOperationService {
      */
     Skill querySkill(String namespaceId, String name, String version, String label)
         throws NacosException;
+    
+    /**
+     * Query skill for runtime client usage, reusing an already loaded version record.
+     *
+     * <p>When {@code versionRow} is not {@code null} and matches the resolved version, the
+     * regular query path uses it instead of querying the version record again. The record is
+     * only reused within this single call, never cached across requests.
+     *
+     * @param namespaceId namespace ID
+     * @param name skill name
+     * @param version explicit version (optional)
+     * @param label route label, e.g. latest/stable (optional)
+     * @param versionRow version record already loaded by the caller, or {@code null}
+     */
+    default Skill querySkill(String namespaceId, String name, String version, String label,
+        AiResourceVersion versionRow) throws NacosException {
+        return querySkill(namespaceId, name, version, label);
+    }
     
     /**
      * Get runtime metadata of one online skill version without loading the skill package.
