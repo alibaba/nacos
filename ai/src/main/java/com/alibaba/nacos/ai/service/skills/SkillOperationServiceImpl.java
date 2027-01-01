@@ -1332,6 +1332,12 @@ public class SkillOperationServiceImpl implements SkillOperationService {
     @Override
     public Skill querySkill(String namespaceId, String name, String version, String label)
         throws NacosException {
+        return querySkill(namespaceId, name, version, label, null);
+    }
+    
+    @Override
+    public Skill querySkill(String namespaceId, String name, String version, String label,
+        AiResourceVersion versionRow) throws NacosException {
         runtimeQueryExtension.validateQueryVersion(version);
         AiResource meta = resourceManager.findMeta(namespaceId, name, RESOURCE_TYPE_SKILL);
         if (meta == null) {
@@ -1371,14 +1377,18 @@ public class SkillOperationServiceImpl implements SkillOperationService {
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
                 "Skill version not found: " + name + "@" + resolved);
         }
-        AiResourceVersion versionRow = resourceManager.findVersion(namespaceId, name,
-            RESOURCE_TYPE_SKILL, resolved);
-        if (versionRow == null) {
+        AiResourceVersion resolvedVersionRow = versionRow;
+        if (resolvedVersionRow == null || !resolved.equals(resolvedVersionRow.getVersion())) {
+            resolvedVersionRow = resourceManager.findVersion(namespaceId, name,
+                RESOURCE_TYPE_SKILL, resolved);
+        }
+        if (resolvedVersionRow == null) {
             throw new NacosApiException(NacosException.NOT_FOUND, ErrorCode.RESOURCE_NOT_FOUND,
                 "Skill version not found: " + name + "@" + resolved);
         }
         
-        Skill skill = loadSkillFromStorage(namespaceId, name, resolved, versionRow.getStorage());
+        Skill skill = loadSkillFromStorage(namespaceId, name, resolved,
+            resolvedVersionRow.getStorage());
         NotifyCenter.publishEvent(
             new SkillDownloadEvent(namespaceId, name, RESOURCE_TYPE_SKILL, resolved));
         return skill;

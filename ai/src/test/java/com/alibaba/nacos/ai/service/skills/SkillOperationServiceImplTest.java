@@ -3575,8 +3575,8 @@ class SkillOperationServiceImplTest {
         com.alibaba.nacos.ai.model.AiResourceVersion vRow =
             new com.alibaba.nacos.ai.model.AiResourceVersion();
         vRow.setVersion("v1");
-        vRow.setStorage(
-            "{\"provider\":\"external\",\"scope\":\"test-ns:my-skill:v1\",\"files\":[\"SKILL.md\"]}");
+        vRow.setStorage("{\"provider\":\"external\",\"scope\":\"test-ns:my-skill:v1\","
+            + "\"files\":[\"SKILL.md\"]}");
         when(aiResourceVersionPersistService.find(eq(namespaceId), eq(skillName), anyString(),
             eq("v1")))
             .thenReturn(vRow);
@@ -3603,6 +3603,48 @@ class SkillOperationServiceImplTest {
         NacosApiException ex = assertThrows(NacosApiException.class,
             () -> skillOperationService.querySkill(namespaceId, skillName, null, null));
         assertEquals(NacosException.NOT_FOUND, ex.getErrCode());
+    }
+    
+    @Test
+    void testQuerySkillReusesGivenVersionRowWithinRequest() throws NacosException {
+        String namespaceId = "test-ns";
+        String skillName = "my-skill";
+        AiResource meta = new AiResource();
+        meta.setName(skillName);
+        meta.setType("skill");
+        meta.setStatus("enable");
+        meta.setScope(VisibilityConstants.SCOPE_PUBLIC);
+        when(aiResourcePersistService.find(eq(namespaceId), eq(skillName), anyString()))
+            .thenReturn(meta);
+        SkillIndexManifest manifest = new SkillIndexManifest();
+        manifest.setVersions(new HashMap<>(Map.of("v1", List.of("SKILL.md"))));
+        manifest.setLabels(new HashMap<>(Map.of("latest", "v1")));
+        when(manifestService.query(eq(namespaceId), eq(skillName))).thenReturn(manifest);
+        com.alibaba.nacos.ai.model.AiResourceVersion vRow =
+            new com.alibaba.nacos.ai.model.AiResourceVersion();
+        vRow.setVersion("v1");
+        vRow.setStorage("{\"provider\":\"external\",\"scope\":\"test-ns:my-skill:v1\","
+            + "\"files\":[\"SKILL.md\"]}");
+        when(externalStorage.get(any(StorageKey.class))).thenReturn(
+            ("---\nname: my-skill\ndescription: desc\n---\n\nbody").getBytes());
+        
+        Skill reused = skillOperationService.querySkill(namespaceId, skillName, "v1", null,
+            vRow);
+        assertEquals("my-skill", reused.getName());
+        verify(aiResourceVersionPersistService, never()).find(eq(namespaceId), eq(skillName),
+            anyString(), eq("v1"));
+        
+        // A version row resolved by the caller for another version is not reused.
+        com.alibaba.nacos.ai.model.AiResourceVersion other =
+            new com.alibaba.nacos.ai.model.AiResourceVersion();
+        other.setVersion("v2");
+        when(aiResourceVersionPersistService.find(eq(namespaceId), eq(skillName), anyString(),
+            eq("v1"))).thenReturn(vRow);
+        Skill queried = skillOperationService.querySkill(namespaceId, skillName, "v1", null,
+            other);
+        assertEquals("my-skill", queried.getName());
+        verify(aiResourceVersionPersistService).find(eq(namespaceId), eq(skillName),
+            anyString(), eq("v1"));
     }
     
     @Test
