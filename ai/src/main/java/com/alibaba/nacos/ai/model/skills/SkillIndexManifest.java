@@ -16,6 +16,7 @@
 
 package com.alibaba.nacos.ai.model.skills;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 
@@ -32,12 +33,17 @@ public class SkillIndexManifest {
     public static final String LABEL_LATEST = "latest";
     
     /**
+     * Minimal non-empty file marker stored for each online version.
+     */
+    public static final List<String> PRESENT_FILES = Collections.singletonList("SKILL.md");
+    
+    /**
      * Label-to-version mapping, e.g. {"latest": "v3"}.
      */
     private Map<String, String> labels;
     
     /**
-     * Version-to-files mapping, e.g. {"v1": ["SKILL.md", "script/run.sh"], "v3": ["SKILL.md"]}.
+     * Online version keys with a minimal non-empty file marker, e.g. {"v1": ["SKILL.md"]}.
      */
     private Map<String, List<String>> versions;
     

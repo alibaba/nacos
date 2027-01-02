@@ -37,7 +37,10 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 import static com.alibaba.nacos.ai.model.skills.SkillIndexManifest.LABEL_LATEST;
 
@@ -55,6 +58,8 @@ import static com.alibaba.nacos.ai.model.skills.SkillIndexManifest.LABEL_LATEST;
 public class SkillIndexManifestService {
     
     private static final Logger LOGGER = LoggerFactory.getLogger(SkillIndexManifestService.class);
+    
+    private static final int WARN_SIZE_BYTES = 64 * 1024;
     
     private final ConfigQueryChainService configQueryChainService;
     
@@ -158,7 +163,14 @@ public class SkillIndexManifestService {
         form.setDataId(SkillUtils.SKILL_INDEX_DATA_ID);
         form.setGroup(physicalGroup(skillName));
         form.setNamespaceId(namespaceId);
-        form.setContent(JacksonUtils.toJson(manifest));
+        compactManifestFiles(manifest);
+        String content = JacksonUtils.toJson(manifest);
+        int contentBytes = content.getBytes(StandardCharsets.UTF_8).length;
+        if (contentBytes >= WARN_SIZE_BYTES) {
+            LOGGER.warn("Skill index manifest for {} is large: {} bytes", skillName,
+                contentBytes);
+        }
+        form.setContent(content);
         form.setSrcUser("nacos");
         form.setType(ConfigType.JSON.getType());
         ConfigRequestInfo requestInfo = new ConfigRequestInfo();
@@ -183,6 +195,19 @@ public class SkillIndexManifestService {
     public void delete(String namespaceId, String skillName) throws NacosException {
         configOperationService.deleteConfig(SkillUtils.SKILL_INDEX_DATA_ID,
             physicalGroup(skillName), namespaceId, null, null, "nacos", null);
+    }
+    
+    private static void compactManifestFiles(SkillIndexManifest manifest) {
+        if (manifest == null || manifest.getVersions() == null) {
+            return;
+        }
+        Map<String, List<String>> versions = new HashMap<>(manifest.getVersions().size());
+        for (Map.Entry<String, List<String>> entry : manifest.getVersions().entrySet()) {
+            List<String> files = entry.getValue();
+            versions.put(entry.getKey(),
+                files != null && !files.isEmpty() ? SkillIndexManifest.PRESENT_FILES : files);
+        }
+        manifest.setVersions(versions);
     }
     
     private static String physicalGroup(String skillName) {
