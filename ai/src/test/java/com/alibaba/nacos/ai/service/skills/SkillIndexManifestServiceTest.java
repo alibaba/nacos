@@ -35,6 +35,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.beans.factory.ObjectProvider;
 
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -253,6 +254,28 @@ class SkillIndexManifestServiceTest {
         manifestService.write(NAMESPACE_ID, SKILL_NAME, manifest);
         
         verify(configOperationService).publishConfig(any(), any(), any());
+    }
+    
+    @Test
+    void testWriteReplacesFileListsWithPresenceMarker() throws NacosException {
+        SkillIndexManifest manifest = new SkillIndexManifest();
+        manifest.setLabels(new HashMap<>(Map.of("latest", "v2")));
+        Map<String, List<String>> versions = new HashMap<>();
+        versions.put("v2", List.of("SKILL.md", "references/doc.md"));
+        versions.put("v1", List.of("SKILL.md"));
+        versions.put("v3", Collections.emptyList());
+        manifest.setVersions(versions);
+        
+        manifestService.write(NAMESPACE_ID, SKILL_NAME, manifest);
+        
+        ArgumentCaptor<ConfigForm> formCaptor = ArgumentCaptor.forClass(ConfigForm.class);
+        verify(configOperationService).publishConfig(formCaptor.capture(), any(), any());
+        SkillIndexManifest written = JacksonUtils.toObj(formCaptor.getValue().getContent(),
+            SkillIndexManifest.class);
+        assertEquals(List.of("SKILL.md"), written.getVersions().get("v2"));
+        assertEquals(List.of("SKILL.md"), written.getVersions().get("v1"));
+        assertTrue(written.getVersions().get("v3").isEmpty());
+        assertEquals("v2", written.getLabels().get("latest"));
     }
     
     @Test
